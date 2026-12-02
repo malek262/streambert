@@ -7,7 +7,9 @@ import { imgUrl, tmdbFetch } from "../utils/api";
 import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { isRestricted } from "../utils/ageRating";
 import { storage } from "../utils/storage";
-import { loadHomeLayout, loadHomeViewMode } from "../utils/homeLayout";
+import { HOME_ROWS, loadHomeLayout, loadHomeViewMode } from "../utils/homeLayout";
+import { dedupeMediaItems } from "../utils/discovery.mjs";
+import ShelfHeader from "../components/ShelfHeader";
 
 /**
  * Extract up to `count` unique, recently watched items from the user's
@@ -47,12 +49,14 @@ export default function HomePage({
   onMarkUnwatched,
   history,
   apiKey,
+  onOpenCategory,
 }) {
   const { t } = useTranslation();
   const hero = trending[0];
 
   const [recommendedItems, setRecommendedItems] = useState([]);
   const [topRatedItems, setTopRatedItems] = useState([]);
+  const [customShelfItems, setCustomShelfItems] = useState({});
 
   // Load layout config (order + visibility) once on mount
   const [layout] = useState(() => loadHomeLayout());
@@ -68,8 +72,16 @@ export default function HomePage({
       ...trendingTV.map((i) => ({ ...i, media_type: "tv" })),
       ...recommendedItems,
       ...topRatedItems,
+      ...Object.values(customShelfItems).flat(),
     ],
-    [inProgress, trending, trendingTV, recommendedItems, topRatedItems],
+    [
+      inProgress,
+      trending,
+      trendingTV,
+      recommendedItems,
+      topRatedItems,
+      customShelfItems,
+    ],
   );
 
   const { ratingsMap, ageLimitSetting } = useRatings(allItems);
@@ -198,6 +210,63 @@ export default function HomePage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiKey, offline]);
 
+  // Home only loads the first small page of built-in TMDB Discover shelves.
+  // Full results and filters are handled by DiscoverPage on demand.
+  useEffect(() => {
+    if (!apiKey || offline) return;
+    const controller = new AbortController();
+    const rows = HOME_ROWS.filter(
+      (row) => row.kind === "discover" && rowVisible[row.id],
+    );
+
+    Promise.all(
+      rows.map(async (row) => {
+        try {
+          const type = row.mediaType === "tv" ? "tv" : "movie";
+          const params = new URLSearchParams({
+            page: "1",
+            sort_by: row.filters.sortBy || "popularity.desc",
+          });
+          const values = {
+            with_genres: row.filters.withGenres,
+            without_genres: row.filters.withoutGenres,
+            with_origin_country: row.filters.originCountry,
+            with_original_language: row.filters.originalLanguage,
+            "vote_average.gte": row.filters.voteAverageGte,
+            "vote_count.gte": row.filters.voteCountGte,
+          };
+          Object.entries(values).forEach(([key, value]) => {
+            if (value !== undefined && value !== null && value !== "") {
+              params.set(key, String(value));
+            }
+          });
+          const data = await tmdbFetch(
+            `/discover/${type}?${params.toString()}`,
+            apiKey,
+            { signal: controller.signal },
+          );
+          return [
+            row.id,
+            dedupeMediaItems(
+              (data.results || []).slice(0, 12).map((item) => ({
+                ...item,
+                media_type: type,
+              })),
+            ),
+          ];
+        } catch (error) {
+          return [row.id, error?.name === "AbortError" ? [] : []];
+        }
+      }),
+    ).then((entries) => {
+      if (!controller.signal.aborted) {
+        setCustomShelfItems(Object.fromEntries(entries));
+      }
+    });
+
+    return () => controller.abort();
+  }, [apiKey, offline, rowVisible]);
+
   // Stable pre-built item arrays for carousels, capped at 10
   const trendingMovieItems = useMemo(
     () => trending.slice(0, 10).map((i) => ({ ...i, media_type: "movie" })),
@@ -321,11 +390,11 @@ export default function HomePage({
         }
 
         // Render a section as a flat cards-grid (list view)
-        const renderList = (key, title, titleHighlight, items) => {
+        const renderList = (key, title, titleHighlight, items, onViewAll) => {
           if (!items || items.length === 0) return null;
           return (
             <div key={key} className="section">
-              <div className="section-title">
+              <ShelfHeader title={title} onViewAll={onViewAll}>
                 {titleHighlight ? (
                   <>
                     {title}&nbsp;
@@ -336,7 +405,7 @@ export default function HomePage({
                 ) : (
                   title
                 )}
-              </div>
+              </ShelfHeader>
               <div className="cards-grid">
                 {items.map((item) => {
                   const type = item.media_type === "tv" ? "tv" : "movie";
@@ -369,6 +438,12 @@ export default function HomePage({
               t("home.rows.recommended"),
               null,
               filteredRecommendedItems,
+              () =>
+                onOpenCategory?.({
+                  kind: "recommended",
+                  mediaType: "movie",
+                  title: t("home.rows.recommended"),
+                }),
             );
           return (
             <TrendingCarousel
@@ -377,6 +452,13 @@ export default function HomePage({
               title={t("home.rows.recommended")}
               onSelect={onSelect}
               ratingsMap={enrichedRatingsMap}
+              onViewAll={() =>
+                onOpenCategory?.({
+                  kind: "recommended",
+                  mediaType: "movie",
+                  title: t("home.rows.recommended"),
+                })
+              }
             />
           );
         }
@@ -389,6 +471,12 @@ export default function HomePage({
               t("home.rows.trendingMovies"),
               null,
               trendingMovieItems,
+              () =>
+                onOpenCategory?.({
+                  kind: "trending",
+                  mediaType: "movie",
+                  title: t("home.rows.trendingMovies"),
+                }),
             );
           return (
             <TrendingCarousel
@@ -397,6 +485,13 @@ export default function HomePage({
               title={t("home.rows.trendingMovies")}
               onSelect={onSelect}
               ratingsMap={enrichedRatingsMap}
+              onViewAll={() =>
+                onOpenCategory?.({
+                  kind: "trending",
+                  mediaType: "movie",
+                  title: t("home.rows.trendingMovies"),
+                })
+              }
             />
           );
         }
@@ -409,6 +504,12 @@ export default function HomePage({
               t("home.rows.trendingTV"),
               null,
               trendingTVItems,
+              () =>
+                onOpenCategory?.({
+                  kind: "trending",
+                  mediaType: "tv",
+                  title: t("home.rows.trendingTV"),
+                }),
             );
           return (
             <TrendingCarousel
@@ -417,6 +518,13 @@ export default function HomePage({
               title={t("home.rows.trendingTV")}
               onSelect={onSelect}
               ratingsMap={enrichedRatingsMap}
+              onViewAll={() =>
+                onOpenCategory?.({
+                  kind: "trending",
+                  mediaType: "tv",
+                  title: t("home.rows.trendingTV"),
+                })
+              }
             />
           );
         }
@@ -424,7 +532,18 @@ export default function HomePage({
         if (id === "topRated") {
           if (topRatedItems.length === 0) return null;
           if (viewMode === "list")
-            return renderList("topRated", t("home.rows.topRated"), null, topRatedItems);
+            return renderList(
+              "topRated",
+              t("home.rows.topRated"),
+              null,
+              topRatedItems,
+              () =>
+                onOpenCategory?.({
+                  kind: "topRated",
+                  mediaType: "movie",
+                  title: t("home.rows.topRated"),
+                }),
+            );
           return (
             <TrendingCarousel
               key="topRated"
@@ -432,6 +551,54 @@ export default function HomePage({
               title={t("home.rows.topRated")}
               onSelect={onSelect}
               ratingsMap={enrichedRatingsMap}
+              onViewAll={() =>
+                onOpenCategory?.({
+                  kind: "topRated",
+                  mediaType: "movie",
+                  title: t("home.rows.topRated"),
+                })
+              }
+            />
+          );
+        }
+
+        const customRow = HOME_ROWS.find((row) => row.id === id);
+        if (customRow?.kind === "discover") {
+          const items = customShelfItems[id] || [];
+          if (items.length === 0) return null;
+          const title = t(customRow.labelKey, customRow.label);
+          if (viewMode === "list") {
+            return renderList(
+              id,
+              title,
+              null,
+              items,
+              () =>
+                onOpenCategory?.({
+                  kind: "discover",
+                  id,
+                  mediaType: customRow.mediaType,
+                  title,
+                  filters: customRow.filters,
+                }),
+            );
+          }
+          return (
+            <TrendingCarousel
+              key={id}
+              items={items}
+              title={title}
+              onSelect={onSelect}
+              ratingsMap={enrichedRatingsMap}
+              onViewAll={() =>
+                onOpenCategory?.({
+                  kind: "discover",
+                  id,
+                  mediaType: customRow.mediaType,
+                  title,
+                  filters: customRow.filters,
+                })
+              }
             />
           );
         }

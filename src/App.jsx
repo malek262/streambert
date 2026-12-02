@@ -43,6 +43,7 @@ const TVPage = lazy(() => import("./pages/TVPage"));
 const LibraryPage = lazy(() => import("./pages/LibraryPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const DownloadsPage = lazy(() => import("./pages/DownloadsPage"));
+const DiscoverPage = lazy(() => import("./pages/DiscoverPage"));
 import {
   checkForUpdatesWithFallback,
   DEFAULT_UPDATE_SOURCE,
@@ -787,6 +788,13 @@ export default function App() {
     [navigate],
   );
 
+  const handleOpenCategory = useCallback(
+    (category) => {
+      navigate("discover", category);
+    },
+    [navigate],
+  );
+
   const saveApiKey = useCallback((key) => {
     secureStorage.set("apikey", key);
     setApiKey(key);
@@ -1007,6 +1015,14 @@ export default function App() {
         <Sidebar
           page={page}
           onNavigate={navigate}
+          onDiscover={() =>
+            navigate("discover", {
+              kind: "discover",
+              mediaType: "movie",
+              title: t("discover.title"),
+              filters: {},
+            })
+          }
           onSearch={() => setShowSearch(true)}
           savedList={savedList}
           activeDownloads={activeDownloadCount}
@@ -1070,6 +1086,21 @@ export default function App() {
                 onMarkUnwatched={markUnwatched}
                 history={history}
                 apiKey={apiKey}
+                onOpenCategory={handleOpenCategory}
+              />
+            )}
+            {page === "discover" && selected && (
+              <DiscoverPage
+                key={`${selected.kind || "discover"}:${selected.id || "default"}:${selected.mediaType || "movie"}`}
+                category={selected}
+                apiKey={apiKey}
+                onSelect={handleSelectResult}
+                onBack={navigateBack}
+                history={history}
+                watched={watched}
+                onMarkWatched={markWatched}
+                onMarkUnwatched={markUnwatched}
+                offline={offline}
               />
             )}
             {page === "movie" && selected && (
@@ -1082,7 +1113,7 @@ export default function App() {
                 onHistory={addHistory}
                 progress={progress}
                 saveProgress={saveProgress}
-                onBack={() => navigate("home")}
+                onBack={navigateBack}
                 onSettings={(section) =>
                   navigate("settings", { section: section || null })
                 }
@@ -1105,7 +1136,7 @@ export default function App() {
                 onHistory={addHistory}
                 progress={progress}
                 saveProgress={saveProgress}
-                onBack={() => navigate("home")}
+                onBack={navigateBack}
                 onSettings={(section) =>
                   navigate("settings", { section: section || null })
                 }

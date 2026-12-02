@@ -16,6 +16,7 @@ export const BACKUP_KEYS = [
   "homeRowOrder",
   "homeRowVisible",
   "homeViewMode",
+  "homeCustomShelves",
   "startPage",
   // Player preferences
   "playerSource",
