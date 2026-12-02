@@ -59,6 +59,11 @@ jobs:
           key: linux-electron-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
         run: npm ci
+      - name: Install Linux packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools
+          bsdtar --version
       - name: Run lightweight tests
         run: npm test
       - name: Build Linux packages
