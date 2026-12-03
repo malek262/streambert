@@ -298,6 +298,7 @@ export default function DiscoverPage({
           onApply={applyFilters}
           onClear={clearFilters}
           onReset={category?.filters ? resetFilters : null}
+          presetBaseFilters={category?.filters || {}}
           apiKey={apiKey}
         />
       )}

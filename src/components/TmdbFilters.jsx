@@ -10,6 +10,7 @@ import {
   ORIGIN_COUNTRIES,
   TV_GENRES,
   WATCH_REGIONS,
+  normalizeDiscoverFilters,
 } from "../utils/discovery.mjs";
 
 const providerCache = new Map();
@@ -158,6 +159,7 @@ export default function TmdbFilters({
   onApply,
   onClear,
   onReset,
+  presetBaseFilters = {},
   apiKey,
 }) {
   const { t } = useTranslation();
@@ -209,10 +211,11 @@ export default function TmdbFilters({
   };
 
   const applyPreset = (preset) => {
-    const next = {
+    const next = normalizeDiscoverFilters({
+      ...presetBaseFilters,
       ...preset.filters,
       watchRegion: preset.filters.watchRegion || value.watchRegion,
-    };
+    });
     onChange(next);
     onApply(next);
     setOpen(false);

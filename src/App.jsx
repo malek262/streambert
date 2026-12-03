@@ -955,8 +955,7 @@ export default function App() {
   // Filter by progress/watched
   const inProgress = useMemo(
     () => {
-      const seenShows = new Set();
-      return [...historyWithKeys]
+      const candidates = historyWithKeys
         .filter((h) => !watched[h._pk])
         .filter((h) => {
           if (h.media_type === "tv" && (h.season == null || h.episode == null)) {
@@ -965,13 +964,15 @@ export default function App() {
           const pct = progress[h._pk];
           return pct != null && pct > 2 && pct < 98;
         })
-        .sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0))
-        .filter((h) => {
-          const showKey = `${h.media_type}_${h.id}`;
-          if (seenShows.has(showKey)) return false;
-          seenShows.add(showKey);
-          return true;
-        });
+        .sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0));
+
+      const seenShows = new Set();
+      return candidates.filter((h) => {
+        const showKey = `${h.media_type}_${h.id}`;
+        if (seenShows.has(showKey)) return false;
+        seenShows.add(showKey);
+        return true;
+      });
     },
     [historyWithKeys, progress, watched],
   );
@@ -1162,6 +1163,7 @@ export default function App() {
             )}
             {page === "history" && (
               <LibraryPage
+                apiKey={apiKey}
                 history={history}
                 inProgress={inProgress}
                 saved={savedList}
