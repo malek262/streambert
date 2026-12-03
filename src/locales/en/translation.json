@@ -711,6 +711,7 @@
   "movie": {
     "localPlayerFailed": "Failed to start local player",
     "notFoundOnHiAnime": "Movie not found on HiAnime",
+    "notFoundOnSource": "Movie not found on this source",
     "genericError": "Error",
     "runtimeMin": "{{runtime}} min",
     "inappropriateAge": "Inappropriate for your age setting",
@@ -1009,6 +1010,7 @@
     "errors": {
       "localPlayerFailed": "Failed to start local player",
       "episodeNotFound": "Episode not found on HiAnime",
+      "notFoundOnSource": "Episode not found on this source",
       "generic": "Error",
       "trySourceOrDub": "Try a different source, or switch sub/dub.",
       "resolveIdFailed": "Could not resolve the {{idLabel}} for this title",
@@ -1068,6 +1070,26 @@
       "playing": "Playing",
       "downloadingClickView": "Downloading… - click to view in Downloads",
       "downloadedClickView": "Downloaded - click to view in Downloads"
+    }
+  },
+  "sources": {
+    "groups": {
+      "arabic": "Arabic",
+      "anime": "Anime",
+      "foreign": "Foreign"
+    },
+    "resolving": "Looking for a matching title…",
+    "steps": {
+      "search": "Searching the provider",
+      "match": "Matching the title",
+      "episodes": "Reading seasons & episodes",
+      "stream": "Extracting the stream",
+      "player": "Starting the player"
+    },
+    "picker": {
+      "title": "Pick the title on {{source}}",
+      "hint": "Several titles matched. Choose the right one to continue.",
+      "cancel": "Cancel"
     }
   }
 }

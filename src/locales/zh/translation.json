@@ -708,6 +708,7 @@
   "movie": {
     "localPlayerFailed": "",
     "notFoundOnHiAnime": "",
+    "notFoundOnSource": "",
     "genericError": "",
     "runtimeMin": "",
     "inappropriateAge": "",
@@ -910,6 +911,7 @@
     "errors": {
       "localPlayerFailed": "",
       "episodeNotFound": "",
+      "notFoundOnSource": "",
       "generic": "",
       "trySourceOrDub": "",
       "resolveIdFailed": "",
@@ -969,6 +971,26 @@
       "playing": "",
       "downloadingClickView": "",
       "downloadedClickView": ""
+    }
+  },
+  "sources": {
+    "groups": {
+      "arabic": "",
+      "anime": "",
+      "foreign": ""
+    },
+    "resolving": "",
+    "steps": {
+      "search": "",
+      "match": "",
+      "episodes": "",
+      "stream": "",
+      "player": ""
+    },
+    "picker": {
+      "title": "",
+      "hint": "",
+      "cancel": ""
     }
   }
 }

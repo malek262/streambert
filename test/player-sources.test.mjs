@@ -3,11 +3,20 @@ import test from "node:test";
 import {
   NEEDS_INTERCEPT,
   PLAYER_SOURCES,
+  SOURCE_GROUPS,
   getAnimeSourceUrl,
+  getGroupedSources,
+  getNextSourceId,
   getSourceUrl,
   mapSubtitleLang,
+  sourceGroup,
+  sourceIsAsync,
+  sourceIsTitleResolved,
+  sourceNoDownload,
   sourceNoSandbox,
+  sourceNoSubtitles,
   sourceProgressViaFrames,
+  sourceSupportsProgress,
   sourceUsesProgressEvents,
 } from "../src/utils/playerSources.mjs";
 
@@ -76,4 +85,59 @@ test("builds anime route only for sources that expose one", () => {
 
 test("does not keep the dead Vidlove source in the source picker", () => {
   assert.equal(PLAYER_SOURCES.some(({ id }) => id === "vidlove"), false);
+});
+
+test("groups every source and keeps the picker order", () => {
+  assert.deepEqual(
+    SOURCE_GROUPS.map((group) => group.id),
+    ["arabic", "anime", "foreign"],
+  );
+  assert.ok(PLAYER_SOURCES.every((source) => SOURCE_GROUPS.some((g) => g.id === source.group)));
+
+  const grouped = getGroupedSources({ type: "tv" });
+  assert.deepEqual(
+    grouped.map((group) => group.id),
+    ["arabic", "anime", "foreign"],
+  );
+  // KinoHub is movie-only, so it must not appear on the series page
+  assert.equal(
+    grouped.flatMap((group) => group.sources).some((source) => source.id === "kinohub"),
+    false,
+  );
+  assert.deepEqual(
+    grouped[0].sources.map((source) => source.id),
+    ["cinemana", "akwam", "alooytv", "wecima", "mycima", "faselhd", "lodynet", "shahid4u"],
+  );
+});
+
+test("marks the title-resolved providers and their player constraints", () => {
+  for (const id of ["cinemana", "akwam", "alooytv", "wecima", "mycima", "faselhd", "lodynet", "shahid4u"]) {
+    assert.equal(sourceIsTitleResolved(id), true, id);
+    assert.equal(sourceIsAsync(id), true, id);
+    assert.equal(sourceNoDownload(id), true, id);
+    assert.equal(sourceNoSubtitles(id), true, id);
+    assert.equal(sourceSupportsProgress(id), true, id);
+    assert.equal(sourceGroup(id), "arabic", id);
+    assert.ok(NEEDS_INTERCEPT.includes(id), id);
+  }
+  assert.equal(sourceIsTitleResolved("vidsrc"), false);
+  assert.equal(sourceNoDownload("vidsrc"), false);
+  assert.equal(sourceGroup("hianime"), "anime");
+  assert.equal(sourceGroup("vidnest"), "anime");
+  assert.equal(sourceGroup("bingeapi"), "foreign");
+});
+
+test("walks the failover chain group by group without looping", () => {
+  // inside the Arabic group
+  assert.equal(getNextSourceId("cinemana", { type: "movie" }), "akwam");
+  // last Arabic source falls through to the next group
+  assert.equal(getNextSourceId("shahid4u", { type: "movie" }), "vidnest");
+  // a non-anime title never lands on the anime-only group
+  assert.equal(getNextSourceId("shahid4u", { type: "movie", isAnime: false }), "bingeapi");
+  // series skip movie-only sources
+  assert.equal(getNextSourceId("vidrift", { type: "tv" }), "devideosrc");
+  // nothing left after the last source
+  assert.equal(getNextSourceId("kinohub", { type: "movie" }), null);
+  // unknown ids start at the beginning of their group
+  assert.equal(getNextSourceId("does-not-exist", { type: "movie" }), "cinemana");
 });

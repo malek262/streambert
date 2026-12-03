@@ -45,6 +45,8 @@ const storageIpc = require("./src/ipc/storage");
 const downloadsIpc = require("./src/ipc/downloads");
 const subtitlesIpc = require("./src/ipc/subtitles");
 const hianimeIpc = require("./src/ipc/hianime");
+const arabicSourcesIpc = require("./src/ipc/arabicSources");
+const arabicPlayerIpc = require("./src/ipc/arabicPlayer");
 const playerIpc = require("./src/ipc/player");
 const discordRpc = require("./src/ipc/discordRpc");
 
@@ -632,6 +634,21 @@ subtitlesIpc.register({
   saveDownloads: downloadsIpc.saveDownloads,
 });
 hianimeIpc.register();
+arabicSourcesIpc.register();
+arabicPlayerIpc.setExpiredHandler((payload) => {
+  const mw = getMainWindow();
+  if (mw && !mw.isDestroyed()) {
+    mw.webContents.send("arabic-stream-expired", payload);
+  }
+});
+
+ipcMain.handle("set-arabic-player-video", async (_event, args = {}) => {
+  try {
+    return await arabicPlayerIpc.setPlayerVideo(args);
+  } catch (e) {
+    return { error: String(e?.message || e).slice(0, 200) };
+  }
+});
 playerIpc.register(getMainWindow, {
   writeSecretMigration: storageIpc.writeSecretMigration,
 });

@@ -74,6 +74,25 @@ contextBridge.exposeInMainWorld("electron", {
   },
   debugHiAnime: (args) => ipcRenderer.invoke("debug-hianime", args),
 
+  // title-resolved (Arabic / general) providers
+  resolveArabicSource: (args) => ipcRenderer.invoke("resolve-arabic-source", args),
+  listArabicEpisodes: (args) =>
+    ipcRenderer.invoke("list-arabic-episodes", args),
+  setArabicPlayerVideo: (args) =>
+    ipcRenderer.invoke("set-arabic-player-video", args),
+  // lookup stages: "search" | "match" | "episodes" | "stream"
+  onArabicProgress: (cb) => {
+    const h = (_, data) => cb(data?.stage, data?.sourceId);
+    ipcRenderer.on("arabic-progress", h);
+    return () => ipcRenderer.removeListener("arabic-progress", h);
+  },
+  // the origin rejected the media request (expired / IP-bound token)
+  onArabicStreamExpired: (cb) => {
+    const h = (_, data) => cb(data);
+    ipcRenderer.on("arabic-stream-expired", h);
+    return () => ipcRenderer.removeListener("arabic-stream-expired", h);
+  },
+
   // App version (from package.json via Electron)
   getAppVersion: () => ipcRenderer.invoke("get-app-version"),
 

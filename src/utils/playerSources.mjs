@@ -3,6 +3,7 @@
 // in plain node (see test/player-sources.test.mjs) and re-exported by api.js.
 //
 // Per-source flags
+//   group               "arabic" | "anime" | "foreign" (picker grouping)
 //   supportsProgress   progress can be read at all
 //   progressViaFrames  player lives in a nested cross-origin iframe -> the main
 //                      process frame query is needed to find the <video>
@@ -17,6 +18,10 @@
 //   subLangParam       query param for the provider's own subtitle language
 //                      (mapped through SUB_LANG_MAPS)
 //   eventOrigin        origin the postMessage events are expected to come from
+//   async              URL is resolved at play time in the main process
+//   resolver           "hianime" | "arabic" (which main-process resolver)
+//   noDownload         stream cannot be handed to the download manager
+//   noSubtitles        provider has no separate subtitle tracks
 //
 // Documentation:
 // https://vidsrc.sh/vidsrc/docs
@@ -30,10 +35,51 @@
 // https://devideosrc.co/docs
 // https://frembed.rest/api-docs
 // https://on.kinohub.vip/
+// Arabic / title-resolved providers: docs/ARABIC_SOURCES_REPORT.md
+
+// Order inside the picker. Arabic providers are searched by title, so they are
+// offered for every title (they also carry foreign films with Arabic subs).
+export const SOURCE_GROUPS = [
+  { id: "arabic", label: "Arabic" },
+  { id: "anime", label: "Anime" },
+  { id: "foreign", label: "Foreign" },
+];
+
+// Shared shape for the title-resolved providers. They are resolved in the main
+// process (src/ipc/arabicSources.js) and played in the app's own player, so
+// they never navigate the webview to a stream and have no download pipeline.
+const arabicSource = ({ id, label, note, home }) => ({
+  id,
+  label,
+  tag: null,
+  note,
+  group: "arabic",
+  resolver: "arabic",
+  async: true,
+  supportsProgress: true,
+  skipResetGuard: true,
+  noDownload: true,
+  noSubtitles: true,
+  params: {},
+  movieUrl: () => home,
+  tvUrl: () => home,
+});
+
+const ARABIC_SOURCES = [
+  arabicSource({ id: "cinemana", label: "Cinemana", note: "AR", home: "https://cinamana.online" }),
+  arabicSource({ id: "akwam", label: "Akwam", note: "AR", home: "https://akwam.ss" }),
+  arabicSource({ id: "alooytv", label: "AlooyTV", note: "AR", home: "https://bt.alooy-tv.xyz" }),
+  arabicSource({ id: "wecima", label: "Wecima", note: "AR", home: "https://wecima.sbs" }),
+  arabicSource({ id: "mycima", label: "Mycima", note: "AR", home: "https://mycima.house" }),
+  arabicSource({ id: "faselhd", label: "FaselHD", note: "AR", home: "https://web12318x.faselhdx.life" }),
+  arabicSource({ id: "lodynet", label: "Lodynet", note: "AR", home: "https://lodynet.watch" }),
+  arabicSource({ id: "shahid4u", label: "Shahid4u", note: "AR", home: "https://shahied-4u.net" }),
+];
 
 export const PLAYER_SOURCES = [
   {
     id: "bingeapi",
+    group: "foreign",
     label: "BingeAPI",
     tag: null,
     note: "12 servers, no ads",
@@ -61,6 +107,7 @@ export const PLAYER_SOURCES = [
   },
   {
     id: "vidsrc",
+    group: "foreign",
     label: "VidSrc",
     tag: null,
     note: null,
@@ -77,6 +124,7 @@ export const PLAYER_SOURCES = [
   },
   {
     id: "vidlink",
+    group: "foreign",
     label: "VidLink",
     tag: null,
     note: "13+ sources",
@@ -98,6 +146,7 @@ export const PLAYER_SOURCES = [
   },
   {
     id: "vixsrc",
+    group: "foreign",
     label: "VixSrc",
     tag: null,
     note: null,
@@ -116,6 +165,7 @@ export const PLAYER_SOURCES = [
   },
   {
     id: "vidfast",
+    group: "foreign",
     label: "Vidfast",
     tag: null,
     note: null,
@@ -135,6 +185,7 @@ export const PLAYER_SOURCES = [
   },
   {
     id: "aether",
+    group: "foreign",
     label: "Aether",
     tag: null,
     note: "Multi Lang", // Has multiple audio languages
@@ -148,6 +199,7 @@ export const PLAYER_SOURCES = [
   },
   {
     id: "vidrift",
+    group: "foreign",
     label: "Vidrift",
     tag: null,
     note: "Multi Lang, Anime ✓", // Has Anime sub/dub and multi language support but not with anilistId
@@ -164,6 +216,7 @@ export const PLAYER_SOURCES = [
   },
   {
     id: "vidnest",
+    group: "anime",
     label: "Vidnest",
     tag: null, // not anime-only -> works for movies/TV as well
     note: "Anime ✓",
@@ -181,6 +234,7 @@ export const PLAYER_SOURCES = [
   },
   {
     id: "devideosrc",
+    group: "foreign",
     label: "DeVideoSrc",
     tag: null,
     note: "🇩🇪",
@@ -201,6 +255,7 @@ export const PLAYER_SOURCES = [
   },
   {
     id: "frembed",
+    group: "foreign",
     label: "Frembed",
     tag: null, // movies, TV and anime (anime uses the normal movie/serie endpoints)
     note: "🇫🇷",
@@ -216,6 +271,7 @@ export const PLAYER_SOURCES = [
   },
   {
     id: "kinohub",
+    group: "foreign",
     label: "KinoHub",
     tag: null,
     note: "🇷🇺",
@@ -230,6 +286,7 @@ export const PLAYER_SOURCES = [
   },
   {
     id: "hianime",
+    group: "anime",
     label: "HiAnime",
     tag: "ANIME",
     note: null,
@@ -239,6 +296,7 @@ export const PLAYER_SOURCES = [
     movieUrl: (_id) => "https://hianime.fm",
     tvUrl: (_id, _season, _ep) => "https://hianime.fm",
   },
+  ...ARABIC_SOURCES,
 ];
 
 // Sources that use the native Fullscreen API and therefore need the app to
@@ -252,6 +310,7 @@ export const NEEDS_INTERCEPT = [
   "devideosrc",
   "frembed",
   "kinohub",
+  ...ARABIC_SOURCES.map((source) => source.id),
 ];
 
 // ISO 639-1 (app setting) -> provider subtitle language codes.
@@ -435,3 +494,62 @@ export const sourceIsAnimeCapable = (sourceId) => {
 // Default sources
 export const ANIME_DEFAULT_SOURCE = "hianime";
 export const NON_ANIME_DEFAULT_SOURCE = "vidrift";
+
+// ── Grouping / failover helpers ──────────────────────────────────────────────
+
+export const sourceGroup = (sourceId) =>
+  findSource(sourceId)?.group ?? "foreign";
+
+// Source is resolved by title in the main process (Arabic / general tier)
+export const sourceIsTitleResolved = (sourceId) =>
+  findSource(sourceId)?.resolver === "arabic";
+
+// Stream cannot be handed to the download manager (direct MP4/HLS with
+// per-source headers; the m3u8 interceptor never sees it)
+export const sourceNoDownload = (sourceId) => flag(sourceId, "noDownload");
+
+// Provider has no separate subtitle tracks (Arabic is burned in / dubbed)
+export const sourceNoSubtitles = (sourceId) => flag(sourceId, "noSubtitles");
+
+/**
+ * Sources grouped for the picker, in SOURCE_GROUPS order.
+ * @param {{movieOnly?: boolean}} [options] movieOnly: hide series-only-unusable
+ *   sources (i.e. keep only sources that can play the given type)
+ */
+export const getGroupedSources = ({ type = "movie" } = {}) =>
+  SOURCE_GROUPS.map((group) => ({
+    ...group,
+    sources: PLAYER_SOURCES.filter(
+      (source) =>
+        source.group === group.id && !(type === "tv" && source.movieOnly),
+    ),
+  })).filter((group) => group.sources.length > 0);
+
+/**
+ * Next source to try after `currentId` failed: the rest of the current group
+ * first, then the following groups in picker order. It never wraps around, so
+ * a failover chain always terminates.
+ * @param {string} currentId
+ * @param {{type?: "movie"|"tv", isAnime?: boolean}} [options] isAnime=false
+ *   skips the anime-only group, which cannot serve a non-anime title.
+ */
+export const getNextSourceId = (currentId, { type = "movie", isAnime } = {}) => {
+  const usable = PLAYER_SOURCES.filter(
+    (source) => !(type === "tv" && source.movieOnly),
+  );
+  const known = PLAYER_SOURCES.some((source) => source.id === currentId);
+  const startIndex = known
+    ? SOURCE_GROUPS.findIndex((group) => group.id === sourceGroup(currentId))
+    : 0;
+
+  for (let i = startIndex; i < SOURCE_GROUPS.length; i++) {
+    const group = SOURCE_GROUPS[i];
+    if (isAnime === false && group.id === "anime" && i !== startIndex) continue;
+    const inGroup = usable.filter((source) => source.group === group.id);
+    if (!inGroup.length) continue;
+    const index = inGroup.findIndex((source) => source.id === currentId);
+    const rest = i === startIndex && index >= 0 ? inGroup.slice(index + 1) : inGroup;
+    if (rest.length) return rest[0].id;
+  }
+  return null;
+};
