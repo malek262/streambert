@@ -40,6 +40,7 @@ const _bench = (label) =>
 // -- Sub-modules ---------------------------------------------------------------
 const blockStats = require("./src/ipc/blockStats");
 const siteTweaks = require("./src/ipc/siteTweaks");
+const playerGuards = require("./src/ipc/playerGuards");
 const storageIpc = require("./src/ipc/storage");
 const downloadsIpc = require("./src/ipc/downloads");
 const subtitlesIpc = require("./src/ipc/subtitles");
@@ -276,6 +277,14 @@ const BLOCKED_HOSTS = [
   "*://*.varnishtala.cyou/*",
   "*://1037973644.rsc.cdn77.org/*",
   "*://cdn.pncloudfl.com.cdn.cloudflare.net/*",
+  // Analytics / telemetry used by the current embed providers
+  "*://umami.vidfast.vc/*",
+  "*://analytics.vixcloud.cc/*",
+  "*://www.clarity.ms/*",
+  "*://*.clarity.ms/*",
+  "*://sstatic1.histats.com/*",
+  "*://*.histats.com/*",
+  "*://www.gstatic.com/*",
 ];
 
 // -- Module-level state --------------------------------------------------------
@@ -563,6 +572,8 @@ function createWindow() {
         wc.once("destroyed", () => playerWcIds.delete(wc.id));
         // Per-site CSS (e.g. show only the player on KinoHub)
         siteTweaks.attach(wc);
+        // Neutralize popup-gated click shields in every frame
+        playerGuards.attach(wc);
       }
     } catch {}
 
@@ -739,6 +750,7 @@ ipcMain.handle("open-pip-window", (_, { url, title, userAgent }) => {
   // Block all popup windows from the streaming site and any nested frames
   installPopupHandler(pipWindow.webContents);
   siteTweaks.attach(pipWindow.webContents);
+  playerGuards.attach(pipWindow.webContents);
 
   // If the site uses <webview> elements (unlikely but safe), block there too
   pipWindow.webContents.on("did-attach-webview", (_, wc) => {

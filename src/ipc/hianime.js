@@ -1,4 +1,4 @@
-// ── IPC: HiAnime (hianime.at) episode resolver + local player server ──────────
+// ── IPC: HiAnime (hianime.fm) episode resolver + local player server ──────────
 // Re-implementation of the scraping method used by ani-cli (v5.1.6):
 //   1. GET  /search?keyword=…                       → HTML, parse <h3 class="film-name">
 //   2. GET  /api/theme/episode/list/{numericId}      → episode list (data-id / data-number)
@@ -19,7 +19,7 @@ const dns = require("dns").promises;
 const netMod = require("net");
 const crypto = require("crypto");
 
-const BASE_URL = "https://hianime.at";
+const BASE_URL = "https://hianime.fm";
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const OBFUSCATION_KEY = Buffer.from("otaku-embed-v1", "utf8");

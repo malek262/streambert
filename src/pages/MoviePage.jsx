@@ -15,6 +15,7 @@ import {
   sourceSupportsProgress,
   sourceSkipsResetGuard,
   sourceProgressViaFrames,
+  sourceNoSandbox,
   sourceIsAsync,
   sourceSupportsAnime,
   sourceIsAnimeCapable,
@@ -73,6 +74,7 @@ import {
   GAMEPAD_CLEANUP_JS,
 } from "../utils/playerGamepadScript";
 import { useSourceId } from "../utils/useSourceId";
+import { usePlayerEvents } from "../utils/playerEvents";
 import { setPlayerGamepadActive } from "../utils/gamepadPlayerState";
 import HiAnimeLoader from "../components/HiAnimeLoader";
 import { useTranslation } from "react-i18next";
@@ -120,6 +122,16 @@ export default function MoviePage({
     () => sourceProgressViaFrames(playerSource),
     [playerSource],
   );
+  // Providers with a documented postMessage API (BingeAPI, VidLink, VixSrc)
+  const readPlayerEvents = usePlayerEvents(playerSource, playing);
+
+  // A source can disappear between releases (e.g. a dead provider domain):
+  // fall back to the default instead of rendering an empty player.
+  useEffect(() => {
+    if (PLAYER_SOURCES.some((s) => s.id === playerSource)) return;
+    setPlayerSource(NON_ANIME_DEFAULT_SOURCE);
+    storage.set("playerSource", NON_ANIME_DEFAULT_SOURCE);
+  }, [playerSource]);
   const [showSourceMenu, setShowSourceMenu] = useState(false);
   const [dubMode, setDubMode] = useState(
     () => storage.get(STORAGE_KEYS.HIANIME_DUB_MODE) || "sub",
@@ -420,7 +432,7 @@ export default function MoviePage({
             window.electron
               .setPlayerVideo({
                 url: res.url,
-                referer: res.referer || "https://hianime.at/",
+                referer: res.referer || "https://hianime.fm/",
                 subtitle: res.subtitle || null,
                 startTime,
               })
@@ -620,6 +632,7 @@ export default function MoviePage({
           const wv = webviewRef.current;
           if (!wv) return;
           let result;
+          const eventResult = readPlayerEvents();
           // When the pop-out window is open the main webview shows about:blank
           // -> query the pip window's webContents directly.
           if (
@@ -629,6 +642,9 @@ export default function MoviePage({
             result = await window.electron.queryVideoProgress(
               pipWebContentsIdRef.current,
             );
+          } else if (eventResult) {
+            // Documented provider postMessage events (fresh data only)
+            result = eventResult;
           } else if (progressViaFrames && window.electron?.queryVideoProgress) {
             result = await window.electron.queryVideoProgress(
               wv.getWebContentsId(),
@@ -716,7 +732,7 @@ export default function MoviePage({
       clearTimeout(timer);
       clearInterval(interval);
     };
-  }, [playing, progressKey, watchedThreshold, playerSource, progressViaFrames]);
+  }, [playing, progressKey, watchedThreshold, playerSource, progressViaFrames, readPlayerEvents]);
 
   const handlePlay = useCallback(() => {
     setM3u8Url(null);
@@ -1135,7 +1151,12 @@ export default function MoviePage({
               }
               partition="persist:player"
               allowpopups="false"
-              sandbox="allow-scripts allow-same-origin allow-forms"
+              allowfullscreen="true"
+              sandbox={
+                sourceNoSandbox(playerSource)
+                  ? undefined
+                  : "allow-scripts allow-same-origin allow-forms"
+              }
               style={{
                 position: "absolute",
                 inset: 0,

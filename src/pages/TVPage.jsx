@@ -22,6 +22,7 @@ import {
   sourceSupportsProgress,
   sourceSkipsResetGuard,
   sourceProgressViaFrames,
+  sourceNoSandbox,
   sourceIsAsync,
   sourceSupportsAnime,
   sourceIsAnimeCapable,
@@ -84,6 +85,7 @@ import {
   GAMEPAD_CLEANUP_JS,
 } from "../utils/playerGamepadScript";
 import { useSourceId } from "../utils/useSourceId";
+import { usePlayerEvents } from "../utils/playerEvents";
 import { setPlayerGamepadActive } from "../utils/gamepadPlayerState";
 import HiAnimeLoader from "../components/HiAnimeLoader";
 
@@ -466,6 +468,16 @@ export default function TVPage({
     () => sourceProgressViaFrames(playerSource),
     [playerSource],
   );
+  // Providers with a documented postMessage API (BingeAPI, VidLink, VixSrc)
+  const readPlayerEvents = usePlayerEvents(playerSource, playing);
+
+  // A source can disappear between releases (e.g. a dead provider domain):
+  // fall back to the default instead of rendering an empty player.
+  useEffect(() => {
+    if (PLAYER_SOURCES.some((s) => s.id === playerSource)) return;
+    setPlayerSource(NON_ANIME_DEFAULT_SOURCE);
+    storage.set("playerSource", NON_ANIME_DEFAULT_SOURCE);
+  }, [playerSource]);
   const [dubMode, setDubMode] = useState(
     () => storage.get(STORAGE_KEYS.HIANIME_DUB_MODE) || "sub",
   );
@@ -819,7 +831,7 @@ export default function TVPage({
             window.electron
               .setPlayerVideo({
                 url: res.url,
-                referer: res.referer || "https://hianime.at/",
+                referer: res.referer || "https://hianime.fm/",
                 subtitle: res.subtitle || null,
                 startTime,
               })
@@ -1385,6 +1397,7 @@ export default function TVPage({
           if (!wv) return;
 
           let result;
+          const eventResult = readPlayerEvents();
           // When the pop-out window is open the main webview shows about:blank
           // -> query the pip window's webContents directly.
           if (
@@ -1394,6 +1407,9 @@ export default function TVPage({
             result = await window.electron.queryVideoProgress(
               pipWebContentsIdRef.current,
             );
+          } else if (eventResult) {
+            // Documented provider postMessage events (fresh data only)
+            result = eventResult;
           } else if (progressViaFrames && window.electron?.queryVideoProgress) {
             result = await window.electron.queryVideoProgress(
               wv.getWebContentsId(),
@@ -1533,6 +1549,7 @@ export default function TVPage({
     currentProgressKey,
     watchedThreshold,
     progressViaFrames,
+    readPlayerEvents,
   ]);
 
   // Skip backward/forward by N seconds via webview JS injection
@@ -2248,7 +2265,12 @@ export default function TVPage({
                   }
                   partition="persist:player"
                   allowpopups="false"
-                  sandbox="allow-scripts allow-same-origin allow-forms"
+                  allowfullscreen="true"
+                  sandbox={
+                    sourceNoSandbox(playerSource)
+                      ? undefined
+                      : "allow-scripts allow-same-origin allow-forms"
+                  }
                   style={{
                     position: "absolute",
                     inset: 0,
