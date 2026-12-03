@@ -10,7 +10,7 @@ import {
   findUrl,
   metaContent,
   safeJsonParse,
-} from "../src/utils/arabicHtml.mjs";
+} from "../src/ipc/arabicHtml.js";
 
 test("reads attributes and resolves relative URLs", () => {
   assert.equal(attr(' href="x" data-id="7"', "data-id"), "7");

@@ -1,15 +1,15 @@
 // ── Small HTML helpers for the provider parsers ──────────────────────────────
 // Pure, dependency-free, unit-tested through the parser tests.
 
-import {
+const {
   cleanText,
   decodeEntities,
   looksLikeUrl,
   slugToText,
-} from "./arabicTitle.mjs";
+} = require("./arabicTitle.js");
 
 /** JSON.parse that never throws. Accepts a string or an already-parsed value. */
-export function safeJsonParse(value) {
+function safeJsonParse(value) {
   if (value == null) return null;
   if (typeof value !== "string") return value;
   const trimmed = value.trim();
@@ -22,7 +22,7 @@ export function safeJsonParse(value) {
 }
 
 /** Resolve a possibly relative href against a base URL. */
-export function absoluteUrl(base, href) {
+function absoluteUrl(base, href) {
   if (!href) return null;
   const raw = decodeEntities(String(href).trim());
   if (/^https?:\/\//i.test(raw)) return raw;
@@ -35,7 +35,7 @@ export function absoluteUrl(base, href) {
 }
 
 /** Read one attribute out of a tag's attribute string. */
-export function attr(attrs, name) {
+function attr(attrs, name) {
   if (!attrs) return null;
   const re = new RegExp(`${name}\\s*=\\s*"([^"]*)"`, "i");
   const dq = attrs.match(re);
@@ -48,7 +48,7 @@ export function attr(attrs, name) {
  * Every <a> in a document, with its href, attribute string, inner HTML and a
  * best-effort human title (anchor text → img alt → title attr → slug).
  */
-export function collectAnchors(html) {
+function collectAnchors(html) {
   const out = [];
   const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
   let m;
@@ -77,7 +77,7 @@ export function collectAnchors(html) {
  * element, so the thumbnail alt / title attribute (which carry only the title)
  * win over the anchor text; the text is truncated as a last resort.
  */
-export function anchorTitle(anchor) {
+function anchorTitle(anchor) {
   const candidates = [
     anchor.imgAlt,
     anchor.titleAttr,
@@ -97,7 +97,7 @@ export function anchorTitle(anchor) {
 }
 
 /** Content of <meta name="…" content="…">. */
-export function metaContent(html, name) {
+function metaContent(html, name) {
   const re = new RegExp(
     `<meta[^>]+name=["']${name}["'][^>]*content=["']([^"']*)["']`,
     "i",
@@ -114,7 +114,7 @@ export function metaContent(html, name) {
 }
 
 /** All JSON-LD objects embedded in a document (flattened, @graph aware). */
-export function extractJsonLd(html) {
+function extractJsonLd(html) {
   const out = [];
   const re = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let m;
@@ -134,7 +134,7 @@ export function extractJsonLd(html) {
 }
 
 /** Deep search for the first string value of `key` inside JSON-LD objects. */
-export function findJsonLdValue(objects, key) {
+function findJsonLdValue(objects, key) {
   const seen = new Set();
   const walk = (value) => {
     if (!value || typeof value !== "object" || seen.has(value)) return null;
@@ -154,7 +154,7 @@ export function findJsonLdValue(objects, key) {
 }
 
 /** First absolute URL in a document that matches `test`. */
-export function findUrl(html, test) {
+function findUrl(html, test) {
   const re = /https?:\/\/[^"'\\\s<>]+/gi;
   let m;
   while ((m = re.exec(String(html ?? "")))) {
@@ -163,3 +163,15 @@ export function findUrl(html, test) {
   }
   return null;
 }
+
+module.exports = {
+  safeJsonParse,
+  absoluteUrl,
+  attr,
+  collectAnchors,
+  anchorTitle,
+  metaContent,
+  extractJsonLd,
+  findJsonLdValue,
+  findUrl,
+};

@@ -12,7 +12,7 @@ import {
   parseTitleParts,
   slugToText,
   toAsciiDigits,
-} from "../src/utils/arabicTitle.mjs";
+} from "../src/ipc/arabicTitle.js";
 
 test("normalises Arabic titles: diacritics, alef/ta-marbuta/ya, noise, markers", () => {
   assert.equal(normalizeArabicTitle("فيلم Oppenheimer 2023 مترجم"), "oppenheimer");

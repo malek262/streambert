@@ -17,18 +17,17 @@ const {
   request,
 } = require("./arabicHttp");
 
-// Pure helpers live in .mjs modules; they are imported lazily so this file
-// stays CommonJS and works on every Electron/Node version.
-let _mods = null;
-async function loadModules() {
-  if (_mods) return _mods;
-  const [title, match, parsers, html] = await Promise.all([
-    import("../utils/arabicTitle.mjs"),
-    import("../utils/arabicMatch.mjs"),
-    import("../utils/arabicParsers.mjs"),
-    import("../utils/arabicHtml.mjs"),
-  ]);
-  _mods = { ...title, ...match, ...parsers, ...html };
+// Pure helpers are CommonJS and live next to this file: everything the main
+// process loads at runtime must stay inside the packaged roots (src/ipc/**),
+// and an asar cannot resolve ESM imports from src/utils.
+const _mods = {
+  ...require("./arabicTitle.js"),
+  ...require("./arabicMatch.js"),
+  ...require("./arabicParsers.js"),
+  ...require("./arabicHtml.js"),
+};
+
+function loadModules() {
   return _mods;
 }
 
@@ -1119,7 +1118,7 @@ async function verifyStream(result, ctx) {
  * @param {{jar?: Map, report?: (stage: string) => void}} [context]
  */
 async function resolveArabicSource(args, context = {}) {
-  const mods = await loadModules();
+  const mods = loadModules();
   const sourceId = String(args?.sourceId || "");
   const resolver = SOURCES[sourceId];
   if (!resolver) return { ok: false, error: `Unknown source: ${sourceId}` };
@@ -1179,7 +1178,7 @@ async function resolveArabicSource(args, context = {}) {
 // ── Episode index (used by the disambiguation picker) ───────────────────────
 
 async function listArabicEpisodes(args) {
-  const mods = await loadModules();
+  const mods = loadModules();
   const sourceId = String(args?.sourceId || "");
   const url = String(args?.url || "");
   if (!url) return { ok: false, error: "Missing url" };

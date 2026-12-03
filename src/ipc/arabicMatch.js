@@ -3,25 +3,25 @@
 // test/arabic-match.test.mjs. Turns a TMDB title into provider queries and
 // ranks provider results, refusing to guess when the match is ambiguous.
 
-import {
+const {
   diceScore,
   looksLikeUrl,
   normalizeArabicTitle,
   parseTitleParts,
-} from "./arabicTitle.mjs";
+} = require("./arabicTitle.js");
 
 /** Below this score a candidate is rejected outright. */
-export const MATCH_THRESHOLD = 0.5;
+const MATCH_THRESHOLD = 0.5;
 
 /** Two different titles this close to each other are treated as ambiguous. */
-export const AMBIGUOUS_DELTA = 0.07;
+const AMBIGUOUS_DELTA = 0.07;
 
 /**
  * Ordered query candidates for a title-only provider search.
  * Original title first (Arabic content is indexed under its Arabic name),
  * then the localised/English title, then year-suffixed variants.
  */
-export function buildQueryTitles({ title, originalTitle, year } = {}) {
+function buildQueryTitles({ title, originalTitle, year } = {}) {
   const base = [];
   const push = (value) => {
     const text = String(value ?? "").trim();
@@ -46,7 +46,7 @@ export function buildQueryTitles({ title, originalTitle, year } = {}) {
  * @param {{title: string}} candidate
  * @param {{type?: "movie"|"tv", year?: number|string|null, season?: number|null, episode?: number|null}} opts
  */
-export function scoreCandidate(query, candidate, opts = {}) {
+function scoreCandidate(query, candidate, opts = {}) {
   const { type, year, season, episode } = opts;
   const q = normalizeArabicTitle(query);
   const parts = parseTitleParts(candidate?.title ?? "");
@@ -85,7 +85,7 @@ export function scoreCandidate(query, candidate, opts = {}) {
  *   is what series episode lists need)
  * @returns {{best: object|null, ambiguous: boolean, ranked: Array, matched: object|null, reason: string|null}}
  */
-export function pickBestCandidate(candidates, queries, opts = {}) {
+function pickBestCandidate(candidates, queries, opts = {}) {
   const {
     threshold = MATCH_THRESHOLD,
     delta = AMBIGUOUS_DELTA,
@@ -144,7 +144,7 @@ function titleQuality(candidate) {
  * the most usable title: the same card often appears several times in a page,
  * once with a decorative anchor ("-->") and once with the real title.
  */
-export function dedupeCandidates(candidates) {
+function dedupeCandidates(candidates) {
   const index = new Map();
   for (const candidate of candidates || []) {
     const key = candidate?.url || candidate?.id || candidate?.title;
@@ -160,3 +160,12 @@ export function dedupeCandidates(candidates) {
   }
   return [...index.values()];
 }
+
+module.exports = {
+  buildQueryTitles,
+  scoreCandidate,
+  pickBestCandidate,
+  dedupeCandidates,
+  MATCH_THRESHOLD,
+  AMBIGUOUS_DELTA,
+};

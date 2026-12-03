@@ -18,14 +18,14 @@ const HTML_ENTITIES = {
   "&nbsp;": " ",
 };
 
-export function decodeEntities(text) {
+function decodeEntities(text) {
   return String(text ?? "").replace(
     /&(?:amp|lt|gt|quot|apos|nbsp|#0?39);/gi,
     (m) => HTML_ENTITIES[m.toLowerCase()] ?? m,
   );
 }
 
-export function stripHtml(html) {
+function stripHtml(html) {
   return decodeEntities(
     String(html ?? "")
       .replace(/<script[\s\S]*?<\/script>/gi, " ")
@@ -34,7 +34,7 @@ export function stripHtml(html) {
   );
 }
 
-export function cleanText(text) {
+function cleanText(text) {
   return decodeEntities(String(text ?? ""))
     .replace(/<[^>]*>/g, " ")
     .replace(/\s+/g, " ")
@@ -65,12 +65,12 @@ const ARABIC_INDIC = {
 };
 
 /** Arabic-Indic and Persian digits → ASCII digits. */
-export function toAsciiDigits(text) {
+function toAsciiDigits(text) {
   return String(text ?? "").replace(/[٠-٩۰-۹]/g, (d) => ARABIC_INDIC[d] ?? d);
 }
 
 /** Decode a percent-encoded slug; never throws. */
-export function safeDecodeUri(text) {
+function safeDecodeUri(text) {
   const raw = String(text ?? "");
   try {
     return decodeURIComponent(raw);
@@ -80,7 +80,7 @@ export function safeDecodeUri(text) {
 }
 
 /** "مشاهدة-فيلم-باب-الحارة" → "مشاهدة فيلم باب الحارة" */
-export function slugToText(slug) {
+function slugToText(slug) {
   return safeDecodeUri(String(slug ?? ""))
     .replace(/[_\-+]+/g, " ")
     .replace(/\s+/g, " ")
@@ -88,7 +88,7 @@ export function slugToText(slug) {
 }
 
 /** True for values that are URLs / hostnames rather than titles. */
-export function looksLikeUrl(text) {
+function looksLikeUrl(text) {
   const value = String(text ?? "").trim();
   if (!value) return false;
   if (/^(https?:)?\/\//i.test(value)) return true;
@@ -165,7 +165,7 @@ const NOISE_WORDS = [
  * diacritics removed, alef/ta-marbuta/ya variants folded, season/episode/year
  * markers and site noise words dropped, punctuation collapsed.
  */
-export function normalizeArabicTitle(text) {
+function normalizeArabicTitle(text) {
   let s = cleanText(text);
   s = toAsciiDigits(s);
   s = s.replace(DIACRITICS, "");
@@ -298,7 +298,7 @@ const stripAl = (word) => (word.startsWith("ال") ? word.slice(2) : word);
  * Parse an Arabic ordinal phrase ("التاسع", "الحادي والعشرون", "الثالث عشر").
  * Returns a number or null.
  */
-export function parseArabicOrdinal(phrase) {
+function parseArabicOrdinal(phrase) {
   if (!phrase) return null;
   let s = toAsciiDigits(cleanText(phrase));
   s = s.replace(DIACRITICS, "");
@@ -337,7 +337,7 @@ export function parseArabicOrdinal(phrase) {
  * Season number from a label or slug: "موسم 2", "الموسم التاسع",
  * "الموسم-الثالث-عشر", "season 3", "S02".
  */
-export function parseSeasonLabel(text) {
+function parseSeasonLabel(text) {
   if (!text) return null;
   const raw = toAsciiDigits(safeDecodeUri(String(text)));
   const norm = raw
@@ -374,7 +374,7 @@ export function parseSeasonLabel(text) {
  * "الحلقة 31", "حلقة 10", "EP 8", "Ep#1", "-الحلقة-4", "E04",
  * "الحلقة الحادية والثلاثون".
  */
-export function parseEpisodeNumber(text) {
+function parseEpisodeNumber(text) {
   if (!text) return null;
   const raw = toAsciiDigits(safeDecodeUri(String(text)));
   const norm = raw
@@ -406,7 +406,7 @@ export function parseEpisodeNumber(text) {
 }
 
 /** Four digit release year, if present. */
-export function extractYear(text) {
+function extractYear(text) {
   const m = toAsciiDigits(String(text ?? "")).match(/\b(19\d{2}|20\d{2})\b/);
   return m ? Number(m[1]) : null;
 }
@@ -415,7 +415,7 @@ export function extractYear(text) {
  * Split a provider title into its parts.
  * @returns {{ base: string, raw: string, season: number|null, episode: number|null, year: number|null, isMovie: boolean|null }}
  */
-export function parseTitleParts(text) {
+function parseTitleParts(text) {
   const raw = cleanText(text);
   const season = parseSeasonLabel(raw);
   const episode = parseEpisodeNumber(raw);
@@ -445,7 +445,7 @@ function bigrams(text) {
  * Sørensen–Dice coefficient over character bigrams of the normalised titles.
  * Robust for Arabic (no stemming needed) and returns 1 for identical titles.
  */
-export function diceScore(a, b) {
+function diceScore(a, b) {
   const x = normalizeArabicTitle(a);
   const y = normalizeArabicTitle(b);
   if (!x || !y) return 0;
@@ -492,7 +492,7 @@ function decodeBase64(value) {
  * which makes a naive decode fail with a padding error.
  * @returns {string|null} an absolute http(s) URL, or null
  */
-export function decodeMaybeBase64(value) {
+function decodeMaybeBase64(value) {
   if (!value) return null;
   const raw = String(value).trim();
   if (/^https?:\/\//i.test(raw)) return raw;
@@ -514,7 +514,7 @@ export function decodeMaybeBase64(value) {
 }
 
 /** True when a stream URL looks truncated/broken (e.g. "https://vid6.0"). */
-export function isTruncatedStreamUrl(url) {
+function isTruncatedStreamUrl(url) {
   if (!url) return true;
   let parsed;
   try {
@@ -527,3 +527,22 @@ export function isTruncatedStreamUrl(url) {
   const hasPath = parsed.pathname.replace(/\/+/g, "").length > 0;
   return !hasMediaExtension && !hasPath;
 }
+
+module.exports = {
+  decodeEntities,
+  stripHtml,
+  cleanText,
+  toAsciiDigits,
+  safeDecodeUri,
+  slugToText,
+  looksLikeUrl,
+  normalizeArabicTitle,
+  parseArabicOrdinal,
+  parseSeasonLabel,
+  parseEpisodeNumber,
+  extractYear,
+  parseTitleParts,
+  diceScore,
+  decodeMaybeBase64,
+  isTruncatedStreamUrl,
+};

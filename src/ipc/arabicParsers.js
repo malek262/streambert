@@ -4,14 +4,14 @@
 //
 // Shapes were verified live against each site (see docs/ARABIC_SOURCES_REPORT.md).
 
-import {
+const {
   cleanText,
   decodeMaybeBase64,
   parseEpisodeNumber,
   parseSeasonLabel,
   slugToText,
-} from "./arabicTitle.mjs";
-import {
+} = require("./arabicTitle.js");
+const {
   absoluteUrl,
   anchorTitle,
   attr,
@@ -21,7 +21,7 @@ import {
   findUrl,
   metaContent,
   safeJsonParse,
-} from "./arabicHtml.mjs";
+} = require("./arabicHtml.js");
 
 const isStreamUrl = (url) => /\.(m3u8|mp4|mkv|webm)(\?|$)/i.test(url || "");
 
@@ -34,7 +34,7 @@ const streamResult = (url) => ({
 // ── Cinemana (cinamana.online) ───────────────────────────────────────────────
 
 /** Typesense search payload → [{ id, title, url, image }] */
-export function parseCinemanaSearch(body) {
+function parseCinemanaSearch(body) {
   const json = safeJsonParse(body);
   const hits = json?.hits;
   if (!Array.isArray(hits)) return [];
@@ -61,7 +61,7 @@ export function parseCinemanaSearch(body) {
  *   5. legacy PHP dump with [file] => <url>
  *   6. RE_RENDER_NOW (no stream, treat as failure)
  */
-export function parseCinemanaServer(html) {
+function parseCinemanaServer(html) {
   const text = String(html ?? "");
   if (!text.trim()) return { type: "none", reason: "empty" };
   if (/^\s*RE_RENDER_NOW\s*$/.test(text)) {
@@ -90,7 +90,7 @@ export function parseCinemanaServer(html) {
 }
 
 /** Episode anchors inside one season block → [{ id, url, number }] */
-export function parseCinemanaEpisodeAnchors(chunk) {
+function parseCinemanaEpisodeAnchors(chunk) {
   const out = [];
   const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
   let m;
@@ -112,7 +112,7 @@ export function parseCinemanaEpisodeAnchors(chunk) {
  *            episodes: Record<string, Array<{id: string, url: string, number: number}>>,
  *            loadMore: Array<{seasonId: string, page: number, current: string}>}}
  */
-export function parseCinemanaSeasons(html) {
+function parseCinemanaSeasons(html) {
   const text = String(html ?? "");
   const seasons = [];
   const buttonRe = /<button\b([^>]*data-target=["']season-(\d+)["'][^>]*)>([\s\S]*?)<\/button>/gi;
@@ -154,7 +154,7 @@ export function parseCinemanaSeasons(html) {
 // ── Akwam (akwam.ss) ─────────────────────────────────────────────────────────
 
 /** Search results → [{ url, title, kind, season }] */
-export function parseAkwamSearch(html, base = "https://akwam.ss") {
+function parseAkwamSearch(html, base = "https://akwam.ss") {
   const out = [];
   for (const anchor of collectAnchors(html)) {
     const href = anchor.href;
@@ -175,7 +175,7 @@ export function parseAkwamSearch(html, base = "https://akwam.ss") {
 }
 
 /** Series page → [{ url, number, title }] */
-export function parseAkwamEpisodes(html, base = "https://akwam.ss") {
+function parseAkwamEpisodes(html, base = "https://akwam.ss") {
   const out = [];
   for (const anchor of collectAnchors(html)) {
     const href = anchor.href;
@@ -192,7 +192,7 @@ export function parseAkwamEpisodes(html, base = "https://akwam.ss") {
 }
 
 /** Watch page → direct MP4 from JSON-LD contentUrl. */
-export function parseAkwamContentUrl(html) {
+function parseAkwamContentUrl(html) {
   const fromLd = findJsonLdValue(extractJsonLd(html), "contentUrl");
   if (fromLd && /^https?:\/\//i.test(fromLd)) return fromLd;
   const inline = String(html ?? "").match(/"contentUrl"\s*:\s*"([^"]+)"/);
@@ -200,7 +200,7 @@ export function parseAkwamContentUrl(html) {
 }
 
 /** Episode page → the /watch/<fileId>/… link. */
-export function parseAkwamWatchLink(html, base = "https://akwam.ss") {
+function parseAkwamWatchLink(html, base = "https://akwam.ss") {
   for (const anchor of collectAnchors(html)) {
     if (anchor.href && /\/watch\//.test(anchor.href)) {
       return absoluteUrl(base, anchor.href);
@@ -215,7 +215,7 @@ export function parseAkwamWatchLink(html, base = "https://akwam.ss") {
  * Movie pages carry no JSON-LD contentUrl themselves; the stream lives on the
  * watch page each quality links to.
  */
-export function parseAkwamWatchLinks(html, base = "https://akwam.ss") {
+function parseAkwamWatchLinks(html, base = "https://akwam.ss") {
   const out = [];
   for (const anchor of collectAnchors(html)) {
     if (!anchor.href || !/\/watch\//.test(anchor.href)) continue;
@@ -228,7 +228,7 @@ export function parseAkwamWatchLinks(html, base = "https://akwam.ss") {
 // ── Mycima (mycima.house) ────────────────────────────────────────────────────
 
 /** Homepage → the live-search endpoint the theme exposes. */
-export function parseMycimaEndpoint(html) {
+function parseMycimaEndpoint(html) {
   const m = String(html ?? "").match(/MycimaLiveSearch\s*=\s*(\{[\s\S]*?\})\s*;/);
   if (!m) return null;
   const json = safeJsonParse(m[1]);
@@ -236,7 +236,7 @@ export function parseMycimaEndpoint(html) {
 }
 
 /** Live-search fragment → [{ url, title }] */
-export function parseMycimaSearch(html, base = "https://mycima.house") {
+function parseMycimaSearch(html, base = "https://mycima.house") {
   const out = [];
   for (const anchor of collectAnchors(html)) {
     if (!anchor.href) continue;
@@ -248,7 +248,7 @@ export function parseMycimaSearch(html, base = "https://mycima.house") {
 }
 
 /** Watch page → the ?edn_player= player URL (my_player is a decoy). */
-export function parseMycimaWatch(html) {
+function parseMycimaWatch(html) {
   const re = /data-watch=["']([^"']+)["']/gi;
   let m;
   let fallback = null;
@@ -261,7 +261,7 @@ export function parseMycimaWatch(html) {
 }
 
 /** Player page → direct MP4/HLS from `const videoUrl`. */
-export function parseMycimaPlayer(html) {
+function parseMycimaPlayer(html) {
   const text = String(html ?? "");
   const m = text.match(/const\s+videoUrl\s*=\s*["']([^"']+)["']/);
   if (m) return m[1].replace(/\\\//g, "/");
@@ -271,7 +271,7 @@ export function parseMycimaPlayer(html) {
 // ── AlooyTV (bt.alooy-tv.xyz) ───────────────────────────────────────────────
 
 /** Search page → [{ url, title }] */
-export function parseAlooySearch(html, base = "https://bt.alooy-tv.xyz") {
+function parseAlooySearch(html, base = "https://bt.alooy-tv.xyz") {
   const out = [];
   for (const anchor of collectAnchors(html)) {
     const href = anchor.href;
@@ -289,7 +289,7 @@ export function parseAlooySearch(html, base = "https://bt.alooy-tv.xyz") {
  * Episodes are selected with `?key=<epkey>`; without a key the page often
  * serves a truncated stream URL, so the resolver must use one when present.
  */
-export function parseAlooyWatch(html) {
+function parseAlooyWatch(html) {
   const text = String(html ?? "");
   const sources = [];
   const sourceRe = /<source\b[^>]*src=["']([^"']+)["']/gi;
@@ -325,7 +325,7 @@ export function parseAlooyWatch(html) {
 // ── Wecima (wecima.sbs) ──────────────────────────────────────────────────────
 
 /** /ajax/search-api.php → [{ url, title, poster }] */
-export function parseWecimaSearch(body) {
+function parseWecimaSearch(body) {
   const json = safeJsonParse(body);
   if (!Array.isArray(json)) return [];
   return json
@@ -342,7 +342,7 @@ export function parseWecimaSearch(body) {
  * `data-url` is base64 with the leading "aHR0c" ("http") stripped and the
  * visible labels are deliberately shuffled, so labels are informational only.
  */
-export function parseWecimaServers(html) {
+function parseWecimaServers(html) {
   const out = [];
   const re = /<btn\b([^>]*)>([\s\S]*?)<\/btn>/gi;
   let m;
@@ -356,7 +356,7 @@ export function parseWecimaServers(html) {
 }
 
 /** Series page → season links [{ url, label, number }] */
-export function parseWecimaSeasons(html, base = "https://wecima.sbs") {
+function parseWecimaSeasons(html, base = "https://wecima.sbs") {
   const out = [];
   for (const anchor of collectAnchors(html)) {
     if (!anchor.href || !/SeasonsEpisodes/i.test(anchor.attrs)) continue;
@@ -371,7 +371,7 @@ export function parseWecimaSeasons(html, base = "https://wecima.sbs") {
 }
 
 /** Season page → episode links [{ url, number, title }] */
-export function parseWecimaEpisodes(html, base = "https://wecima.sbs") {
+function parseWecimaEpisodes(html, base = "https://wecima.sbs") {
   const out = [];
   for (const anchor of collectAnchors(html)) {
     if (!anchor.href || !/\/episode\/\d+/.test(anchor.href)) continue;
@@ -398,7 +398,7 @@ function escapeRegExp(value) {
  * Unpack a Dean-Edwards packed script (`eval(function(p,a,c,k,e,d){…}(…))`)
  * without executing it.
  */
-export function unpackDeanEdwards(source) {
+function unpackDeanEdwards(source) {
   const text = String(source ?? "");
   const m = text.match(
     /eval\(function\(p,a,c,k,e,(?:d|r)\)\{[\s\S]*?\}\('((?:[^'\\]|\\.)*)',\s*(\d+),\s*(\d+),\s*'((?:[^'\\]|\\.)*)'\.split\('\|'\)/,
@@ -433,7 +433,7 @@ export function unpackDeanEdwards(source) {
 }
 
 /** Pull `file:` sources and `tracks:` out of a JW Player config. */
-export function parseJwSources(text) {
+function parseJwSources(text) {
   const source = String(text ?? "");
   const files = [];
   const re = /["']?file["']?\s*:\s*["'](https?:[^"']+)["']/g;
@@ -451,7 +451,7 @@ export function parseJwSources(text) {
 }
 
 /** okstream.online embed page → the master m3u8 (query string must be kept). */
-export function parseOkstreamEmbed(html) {
+function parseOkstreamEmbed(html) {
   const text = String(html ?? "");
   const re = /eval\(function\(p,a,c,k,e,(?:d|r)\)/g;
   let m;
@@ -472,7 +472,7 @@ export function parseOkstreamEmbed(html) {
 // ── FaselHD (web12318x.faselhdx.life) ────────────────────────────────────────
 
 /** admin-ajax dtc_live fragment → [{ url, title, kind }] */
-export function parseFaselSearch(html, base) {
+function parseFaselSearch(html, base) {
   const out = [];
   for (const anchor of collectAnchors(html)) {
     const href = anchor.href;
@@ -493,7 +493,7 @@ export function parseFaselSearch(html, base) {
  * The m3u8 itself only exists inside the JW config the player page builds at
  * runtime, so the renderer has to load these in the webview.
  */
-export function parseFaselPlayerUrls(html, base) {
+function parseFaselPlayerUrls(html, base) {
   const text = String(html ?? "");
   const out = [];
   const re = /video_player\?player_token=([A-Za-z0-9%+/=_-]+)/g;
@@ -506,7 +506,7 @@ export function parseFaselPlayerUrls(html, base) {
 }
 
 /** /seasons/<slug> → [{ url, label, number }] */
-export function parseFaselSeasons(html, base) {
+function parseFaselSeasons(html, base) {
   const text = String(html ?? "");
   const out = [];
   const re = /window\.location\.href\s*=\s*['"]([^'"]*\/series\/[^'"]+)['"]/g;
@@ -524,7 +524,7 @@ export function parseFaselSeasons(html, base) {
 }
 
 /** Season page → episode links [{ url, number, title }] */
-export function parseFaselEpisodes(html, base) {
+function parseFaselEpisodes(html, base) {
   const out = [];
   for (const anchor of collectAnchors(html)) {
     const href = anchor.href;
@@ -542,7 +542,7 @@ export function parseFaselEpisodes(html, base) {
 // ── Lodynet (lodynet.watch) ──────────────────────────────────────────────────
 
 /** RequestSearch.php payload → [{ url, title, category, image }] */
-export function parseLodynetSearch(body, base = "https://lodynet.watch") {
+function parseLodynetSearch(body, base = "https://lodynet.watch") {
   const json = safeJsonParse(body);
   const items = Array.isArray(json) ? json[1] : null;
   if (!Array.isArray(items)) return [];
@@ -557,7 +557,7 @@ export function parseLodynetSearch(body, base = "https://lodynet.watch") {
 }
 
 /** Watch page → servers with decoded embed URLs. */
-export function parseLodynetServers(html) {
+function parseLodynetServers(html) {
   const text = String(html ?? "");
   const block = text.match(/ServersWatch\s*:\s*\[([\s\S]*?)\]/);
   if (!block) return [];
@@ -577,7 +577,7 @@ export function parseLodynetServers(html) {
 // ── Shahid4u (shahied-4u.net) ────────────────────────────────────────────────
 
 /** Search page → [{ url, title }] */
-export function parseShahidSearch(html, base = "https://shahied-4u.net") {
+function parseShahidSearch(html, base = "https://shahied-4u.net") {
   const out = [];
   for (const anchor of collectAnchors(html)) {
     const href = anchor.href;
@@ -591,7 +591,7 @@ export function parseShahidSearch(html, base = "https://shahied-4u.net") {
 }
 
 /** Film page → the /watch/<slug> link. */
-export function parseShahidWatchLink(html, base = "https://shahied-4u.net") {
+function parseShahidWatchLink(html, base = "https://shahied-4u.net") {
   for (const anchor of collectAnchors(html)) {
     if (anchor.href && /\/watch\//.test(anchor.href)) {
       return absoluteUrl(base, anchor.href);
@@ -606,7 +606,7 @@ export function parseShahidWatchLink(html, base = "https://shahied-4u.net") {
  * Tokens that belong to a `data-honeytoken` element are collected separately so
  * the resolver can never use them (they invalidate the session on purpose).
  */
-export function parseShahidWatchMeta(html) {
+function parseShahidWatchMeta(html) {
   const text = String(html ?? "");
   const serversMatch = text.match(/const\s+servers\s*=\s*(\[[\s\S]*?\])\s*;/);
   const servers = safeJsonParse(serversMatch?.[1] ?? "") || [];
@@ -630,7 +630,7 @@ export function parseShahidWatchMeta(html) {
 }
 
 /** /m/<hash> wrapper → the embed iframe URL. */
-export function parseShahidWrapper(html) {
+function parseShahidWrapper(html) {
   const m = String(html ?? "").match(/<iframe[^>]+src=["']([^"']+)["']/i);
   return m ? m[1].replace(/&amp;/g, "&") : null;
 }
@@ -638,7 +638,7 @@ export function parseShahidWrapper(html) {
 // ── Vinovo (vinovo.to) — shared by Shahid4u and Lodynet ─────────────────────
 
 /** /e/<code> → meta token, file code and the CDN base. */
-export function parseVinovoEmbed(html) {
+function parseVinovoEmbed(html) {
   const text = String(html ?? "");
   return {
     token: metaContent(text, "token"),
@@ -649,14 +649,52 @@ export function parseVinovoEmbed(html) {
 }
 
 /** /api/file/url/<code> response → stream token. */
-export function parseVinovoToken(body) {
+function parseVinovoToken(body) {
   const json = safeJsonParse(body);
   if (!json || json.status !== "ok" || !json.token) return null;
   return String(json.token);
 }
 
 /** https://vinovo.to/e/<code> → code */
-export function parseVinovoCode(url) {
+function parseVinovoCode(url) {
   const m = String(url ?? "").match(/vinovo\.[a-z]+\/e\/([A-Za-z0-9]+)/i);
   return m ? m[1] : null;
 }
+
+module.exports = {
+  parseCinemanaSearch,
+  parseCinemanaServer,
+  parseCinemanaEpisodeAnchors,
+  parseCinemanaSeasons,
+  parseAkwamSearch,
+  parseAkwamEpisodes,
+  parseAkwamContentUrl,
+  parseAkwamWatchLink,
+  parseAkwamWatchLinks,
+  parseMycimaEndpoint,
+  parseMycimaSearch,
+  parseMycimaWatch,
+  parseMycimaPlayer,
+  parseAlooySearch,
+  parseAlooyWatch,
+  parseWecimaSearch,
+  parseWecimaServers,
+  parseWecimaSeasons,
+  parseWecimaEpisodes,
+  unpackDeanEdwards,
+  parseJwSources,
+  parseOkstreamEmbed,
+  parseFaselSearch,
+  parseFaselPlayerUrls,
+  parseFaselSeasons,
+  parseFaselEpisodes,
+  parseLodynetSearch,
+  parseLodynetServers,
+  parseShahidSearch,
+  parseShahidWatchLink,
+  parseShahidWatchMeta,
+  parseShahidWrapper,
+  parseVinovoEmbed,
+  parseVinovoToken,
+  parseVinovoCode,
+};

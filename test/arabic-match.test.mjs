@@ -5,7 +5,7 @@ import {
   dedupeCandidates,
   pickBestCandidate,
   scoreCandidate,
-} from "../src/utils/arabicMatch.mjs";
+} from "../src/ipc/arabicMatch.js";
 
 const CANDIDATES = [
   { title: "فيلم Oppenheimer 2023 مترجم", url: "a" },

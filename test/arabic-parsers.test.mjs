@@ -34,7 +34,7 @@ import {
   parseWecimaSeasons,
   parseWecimaServers,
   unpackDeanEdwards,
-} from "../src/utils/arabicParsers.mjs";
+} from "../src/ipc/arabicParsers.js";
 
 // ── Cinemana ────────────────────────────────────────────────────────────────
 

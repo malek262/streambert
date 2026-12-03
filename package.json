@@ -67,6 +67,7 @@
       "src/ipc/**/*",
       "index.js",
       "preload.js",
+      "popout-preload.js",
       "package.json",
       "!**/*.map",
       "!**/*.md",
