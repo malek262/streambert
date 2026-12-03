@@ -100,7 +100,9 @@
       "gridDesc": "",
       "hideRow": "",
       "showRow": "",
-      "save": ""
+      "save": "",
+      "resetDefaults": "Standard wiederherstellen",
+      "unsaved": "Ungespeicherte Änderungen"
     },
     "backup": {
       "onStart": "",
@@ -758,8 +760,11 @@
       "trendingMovies": "",
       "trendingTV": "",
       "topRated": "",
-      "koreanAction": "Koreanische Action & Krimis",
-      "koreanDrama": "Koreanische psychologische Dramen"
+      "koreanCinema": "Koreanisches Kino: Beliebt",
+      "koreanTopCinema": "Koreanisches Kino: Top bewertet",
+      "koreanDrama": "K-Dramen: Beliebt",
+      "koreanRomance": "K-Dramen: Romance",
+      "koreanCrime": "K-Dramen: Krimi & Mystery"
     },
     "offline": {
       "title": "",
@@ -777,12 +782,54 @@
     "movieSubtitle": "Filme mit TMDB-Filtern entdecken",
     "seriesSubtitle": "Serien mit TMDB-Filtern entdecken",
     "sort": "Sortieren nach",
+    "filters": "Filter",
+    "include": "Einschließen",
+    "exclude": "Ausschließen",
+    "genreMatch": "Genre-Zuordnung",
+    "matchAny": "Beliebige Auswahl",
+    "matchAll": "Alle auswählen",
+    "productionCountry": "Produktionsland",
+    "allLanguages": "Alle Sprachen",
+    "allVotes": "Beliebige Stimmenzahl",
+    "anyVotes": "Beliebige Stimmenzahl",
+    "whereToWatch": "Wo ansehen",
+    "network": "TV-Sender",
+    "allNetworks": "Alle Sender",
+    "provider": "Anbieter",
+    "chooseServices": "Dienste auswählen",
+    "servicesSelected": "Dienste ausgewählt",
+    "searchProviders": "Dienste suchen…",
+    "noProviders": "Keine Dienste gefunden",
+    "clearProviders": "Dienste löschen",
+    "tmdbAvailabilityHint": "Die Verfügbarkeit stammt von TMDB für die ausgewählte Region.",
+    "resetPreset": "Preset zurücksetzen",
+    "clearAll": "Alle löschen",
+    "presets": {
+      "title": "Schnellauswahl",
+      "popular": "Beliebt",
+      "new": "Neu veröffentlicht",
+      "topRated": "Top bewertet",
+      "streaming": "Jetzt streamen",
+      "netflixPopular": "Beliebt auf Netflix",
+      "netflixNew": "Neu · Netflix",
+      "huluPopular": "Beliebt auf Hulu",
+      "koreanDrama": "Top Koreanische Dramen",
+      "koreanCrime": "Koreanische Krimis & Mystery",
+      "koreanCinema": "Top Koreanisches Kino"
+    },
     "sorts": {
       "popularity.desc": "Beliebteste",
       "vote_average.desc": "Höchste Bewertung",
       "vote_count.desc": "Am meisten bewertet",
       "primary_release_date.desc": "Neueste Veröffentlichungen",
       "primary_release_date.asc": "Älteste Veröffentlichungen"
+      ,"popularity.asc": "Am wenigsten beliebt"
+      ,"vote_average.asc": "Niedrigste Bewertung"
+      ,"vote_count.asc": "Wenigste Stimmen"
+      ,"revenue.desc": "Höchster Umsatz"
+      ,"revenue.asc": "Niedrigster Umsatz"
+      ,"first_air_date.desc": "Neueste Ausstrahlungen"
+      ,"first_air_date.asc": "Älteste Ausstrahlungen"
     },
     "country": "Land",
     "allCountries": "Alle Länder",

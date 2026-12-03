@@ -100,7 +100,9 @@
       "gridDesc": "Compact grid of all items",
       "hideRow": "Hide row",
       "showRow": "Show row",
-      "save": "Save Layout"
+      "save": "Save Layout",
+      "resetDefaults": "Reset defaults",
+      "unsaved": "Unsaved changes"
     },
     "backup": {
       "onStart": "On App Start",
@@ -758,8 +760,11 @@
       "trendingMovies": "Trending Movies",
       "trendingTV": "Trending Series",
       "topRated": "Top Rated",
-      "koreanAction": "Korean Action & Crime",
-      "koreanDrama": "Korean Psychological Drama"
+      "koreanCinema": "Korean Cinema: Popular",
+      "koreanTopCinema": "Korean Cinema: Top Rated",
+      "koreanDrama": "K-Drama: Popular",
+      "koreanRomance": "K-Drama: Romance",
+      "koreanCrime": "K-Drama: Crime & Mystery"
     },
     "offline": {
       "title": "No internet connection",
@@ -777,12 +782,54 @@
     "movieSubtitle": "Explore movies with TMDB filters",
     "seriesSubtitle": "Explore series with TMDB filters",
     "sort": "Sort by",
+    "filters": "Filters",
+    "include": "Include",
+    "exclude": "Exclude",
+    "genreMatch": "Genre matching",
+    "matchAny": "Any selected",
+    "matchAll": "All selected",
+    "productionCountry": "Production country",
+    "allLanguages": "All languages",
+    "allVotes": "Any vote count",
+    "anyVotes": "Any vote count",
+    "whereToWatch": "Where to watch",
+    "network": "TV network",
+    "allNetworks": "All networks",
+    "provider": "Provider",
+    "chooseServices": "Choose services",
+    "servicesSelected": "services selected",
+    "searchProviders": "Search services…",
+    "noProviders": "No services found",
+    "clearProviders": "Clear services",
+    "tmdbAvailabilityHint": "Availability is supplied by TMDB for the selected region.",
+    "resetPreset": "Reset preset",
+    "clearAll": "Clear all",
+    "presets": {
+      "title": "Quick picks",
+      "popular": "Popular",
+      "new": "New releases",
+      "topRated": "Highly rated",
+      "streaming": "Streaming now",
+      "netflixPopular": "Popular on Netflix",
+      "netflixNew": "Recently released · Netflix",
+      "huluPopular": "Popular on Hulu",
+      "koreanDrama": "Top Korean drama",
+      "koreanCrime": "Korean crime & mystery",
+      "koreanCinema": "Top Korean cinema"
+    },
     "sorts": {
       "popularity.desc": "Most popular",
       "vote_average.desc": "Highest rated",
       "vote_count.desc": "Most rated",
       "primary_release_date.desc": "Newest releases",
       "primary_release_date.asc": "Oldest releases"
+      ,"popularity.asc": "Least popular"
+      ,"vote_average.asc": "Lowest rated"
+      ,"vote_count.asc": "Fewest votes"
+      ,"revenue.desc": "Highest revenue"
+      ,"revenue.asc": "Lowest revenue"
+      ,"first_air_date.desc": "Newest air dates"
+      ,"first_air_date.asc": "Oldest air dates"
     },
     "country": "Country",
     "allCountries": "All countries",

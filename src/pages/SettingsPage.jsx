@@ -30,6 +30,8 @@ import {
   HOME_ROWS,
   loadHomeLayout,
   loadHomeViewMode,
+  resetHomeLayout,
+  saveHomeLayout,
   saveHomeViewMode,
 } from "../utils/homeLayout";
 import { collectBackupData, restoreBackupData } from "../utils/backup";
@@ -777,6 +779,7 @@ function HomeLayoutSection() {
   });
   const [viewMode, setViewMode] = useState(() => loadHomeViewMode());
   const [saved, setSaved] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const dragItem = useRef(null);
   const dragOver = useRef(null);
 
@@ -787,24 +790,39 @@ function HomeLayoutSection() {
     dragOver.current = idx;
   };
   const handleDragEnd = () => {
+    if (dragItem.current == null || dragOver.current == null) {
+      dragItem.current = null;
+      dragOver.current = null;
+      return;
+    }
     const newOrder = [...order];
     const dragged = newOrder.splice(dragItem.current, 1)[0];
     newOrder.splice(dragOver.current, 0, dragged);
     dragItem.current = null;
     dragOver.current = null;
     setOrder(newOrder);
+    setDirty(true);
   };
 
   const toggleVisible = (id) => {
     setVisible((prev) => ({ ...prev, [id]: !prev[id] }));
+    setDirty(true);
   };
 
   const handleSave = () => {
-    storage.set(STORAGE_KEYS.HOME_ROW_ORDER, order);
-    storage.set(STORAGE_KEYS.HOME_ROW_VISIBLE, visible);
+    saveHomeLayout(order, visible);
     saveHomeViewMode(viewMode);
+    setDirty(false);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
+  };
+
+  const handleReset = () => {
+    const next = resetHomeLayout();
+    setOrder(next.order);
+    setVisible(next.visible);
+    setViewMode("carousel");
+    setDirty(false);
   };
 
   const rowLabels = Object.fromEntries(
@@ -856,7 +874,10 @@ function HomeLayoutSection() {
           ].map(({ value, label, desc }) => (
             <button
               key={value}
-              onClick={() => setViewMode(value)}
+               onClick={() => {
+                 setViewMode(value);
+                 setDirty(true);
+               }}
               style={{
                 flex: 1,
                 maxWidth: 220,
@@ -963,6 +984,14 @@ function HomeLayoutSection() {
         <button className="btn btn-primary" onClick={handleSave}>
           {t("settings.homeLayout.save")}
         </button>
+        <button className="btn btn-ghost" onClick={handleReset}>
+          {t("settings.homeLayout.resetDefaults")}
+        </button>
+        {dirty && (
+          <span style={{ fontSize: 13, color: "var(--gold)" }}>
+            {t("settings.homeLayout.unsaved")}
+          </span>
+        )}
         {saved && (
           <span style={{ fontSize: 13, color: "#48c774" }}>
             {t("settings.common.savedCheck")}

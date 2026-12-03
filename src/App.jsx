@@ -940,30 +940,39 @@ export default function App() {
   // Pre-compute progress keys for history items once; only re-runs when history changes.
   const historyWithKeys = useMemo(
     () =>
-      history
-        .filter((h) => {
-          if (h.media_type === "tv" && (h.season == null || h.episode == null))
-            return false;
-          return true;
-        })
-        .map((h) => ({
+      history.map((h) => ({
           ...h,
           _pk:
             h.media_type === "movie"
               ? `movie_${h.id}`
-              : `tv_${h.id}_s${h.season}e${h.episode}`,
+              : h.season != null && h.episode != null
+                ? `tv_${h.id}_s${h.season}e${h.episode}`
+                : `tv_${h.id}`,
         })),
     [history],
   );
 
   // Filter by progress/watched
   const inProgress = useMemo(
-    () =>
-      historyWithKeys.filter((h) => {
-        if (watched[h._pk]) return false;
-        const pct = progress[h._pk];
-        return pct != null && pct > 2 && pct < 98;
-      }),
+    () => {
+      const seenShows = new Set();
+      return [...historyWithKeys]
+        .filter((h) => !watched[h._pk])
+        .filter((h) => {
+          if (h.media_type === "tv" && (h.season == null || h.episode == null)) {
+            return false;
+          }
+          const pct = progress[h._pk];
+          return pct != null && pct > 2 && pct < 98;
+        })
+        .sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0))
+        .filter((h) => {
+          const showKey = `${h.media_type}_${h.id}`;
+          if (seenShows.has(showKey)) return false;
+          seenShows.add(showKey);
+          return true;
+        });
+    },
     [historyWithKeys, progress, watched],
   );
 
@@ -1105,6 +1114,7 @@ export default function App() {
             )}
             {page === "movie" && selected && (
               <MoviePage
+                key={`movie:${selected.id}`}
                 item={selected}
                 apiKey={apiKey}
                 playerSettings={playerSettings}
@@ -1128,6 +1138,7 @@ export default function App() {
             )}
             {page === "tv" && selected && (
               <TVPage
+                key={`tv:${selected.id}:s${selected.season ?? ""}:e${selected.episode ?? ""}`}
                 item={selected}
                 apiKey={apiKey}
                 playerSettings={playerSettings}

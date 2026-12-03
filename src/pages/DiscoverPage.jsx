@@ -6,6 +6,7 @@ import { BackIcon, ChevronRightIcon } from "../components/Icons";
 import { fetchDiscover, tmdbFetch } from "../utils/api";
 import {
   dedupeMediaItems,
+  getDiscoverSorts,
   hasNextPage,
   normalizeDiscoverFilters,
 } from "../utils/discovery.mjs";
@@ -22,6 +23,7 @@ function hasActiveFilters(filters) {
   return Object.entries(filters).some(([key, value]) => {
     if (key === "sortBy") return value !== DEFAULT_FILTERS.sortBy;
     if (key === "watchRegion") return value !== DEFAULT_FILTERS.watchRegion;
+    if (key === "genreMatch") return value !== DEFAULT_FILTERS.genreMatch;
     if (key === "includeAdult") return value === true;
     return value !== "";
   });
@@ -64,6 +66,7 @@ export default function DiscoverPage({
   const [items, setItems] = useState([]);
   const [page, setPage] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [totalResults, setTotalResults] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
@@ -71,7 +74,7 @@ export default function DiscoverPage({
   const requestController = useRef(null);
 
   const allItems = useMemo(() => items, [items]);
-  const { ratingsMap, ageLimitSetting } = useRatings(allItems);
+  const { ratingsMap, ageLimitSetting } = useRatings(allItems, apiKey);
 
   const loadPage = useCallback(
     async (nextPage, append, signal) => {
@@ -162,6 +165,7 @@ export default function DiscoverPage({
         );
         setPage(data?.page || nextPage);
         setTotalPages(Math.min(data?.total_pages || 1, 500));
+        setTotalResults(data?.total_results || 0);
       } catch (err) {
         if (err?.name !== "AbortError" && id === requestId.current) {
           setError(err);
@@ -181,6 +185,7 @@ export default function DiscoverPage({
     requestController.current = controller;
     setItems([]);
     setPage(0);
+    setTotalResults(0);
     loadPage(1, false, controller.signal);
     return () => {
       controller.abort();
@@ -192,28 +197,41 @@ export default function DiscoverPage({
     };
   }, [loadPage, category?.id]);
 
-  const applyFilters = useCallback(() => {
-    setAppliedFilters(normalizeDiscoverFilters(filters));
-  }, [filters]);
+  const applyFilters = useCallback(
+    (nextFilters = filters) => {
+      setAppliedFilters(normalizeDiscoverFilters(nextFilters));
+    },
+    [filters],
+  );
 
   const clearFilters = useCallback(() => {
-    const next = normalizeDiscoverFilters(category?.kind === "discover" ? category.filters : {});
+    const next = normalizeDiscoverFilters({});
     setFilters(next);
     setAppliedFilters(next);
-  }, [category?.filters, category?.kind]);
+  }, []);
+
+  const resetFilters = useCallback(() => {
+    const next = normalizeDiscoverFilters(category?.filters || {});
+    setFilters(next);
+    setAppliedFilters(next);
+  }, [category?.filters]);
 
   const switchMediaType = useCallback((nextType) => {
     const currentSort = appliedFilters.sortBy;
-    const nextSort =
+    const translatedSort =
       nextType === "tv"
         ? currentSort.replace("primary_release_date", "first_air_date")
         : currentSort.replace("first_air_date", "primary_release_date");
+    const nextSort = getDiscoverSorts(nextType).includes(translatedSort)
+      ? translatedSort
+      : "popularity.desc";
     setMediaType(nextType);
     setFilters((current) => ({
       ...current,
       sortBy: nextSort,
       withGenres: "",
       withoutGenres: "",
+      networks: "",
       releaseDateGte: "",
       releaseDateLte: "",
     }));
@@ -222,6 +240,7 @@ export default function DiscoverPage({
       sortBy: nextSort,
       withGenres: "",
       withoutGenres: "",
+      networks: "",
       releaseDateGte: "",
       releaseDateLte: "",
     }));
@@ -278,6 +297,7 @@ export default function DiscoverPage({
           onChange={setFilters}
           onApply={applyFilters}
           onClear={clearFilters}
+          onReset={category?.filters ? resetFilters : null}
           apiKey={apiKey}
         />
       )}
@@ -285,7 +305,10 @@ export default function DiscoverPage({
       {error && (
         <div className="discover-state discover-state--error">
           <span>{t("discover.error")}</span>
-          <button className="btn btn-secondary" onClick={applyFilters}>
+          <button
+            className="btn btn-secondary"
+            onClick={() => applyFilters(appliedFilters)}
+          >
             {t("discover.retry")}
           </button>
         </div>
@@ -302,7 +325,7 @@ export default function DiscoverPage({
       ) : (
         <>
           <div className="discover-results-meta">
-            <span>{t("discover.results", { count: items.length })}</span>
+            <span>{t("discover.results", { count: totalResults || items.length })}</span>
             <span>{t("discover.page", { page })}</span>
           </div>
           <div className="cards-grid discover-grid">

@@ -41,13 +41,14 @@ function evictStale(cache) {
 /**
  * Hook that fetches + caches age ratings for an array of items.
  */
-export function useRatings(items) {
+export function useRatings(items, runtimeApiKey = null) {
   const [ratingsMap, setRatingsMap] = useState({});
   // Read stable settings once — these only change when user visits Settings,
   // which unmounts/remounts affected pages anyway, so useState(init) is correct.
   const [ageLimitSetting] = useState(() => getAgeLimitSetting(storage));
   const [ratingCountry] = useState(() => getRatingCountry(storage));
-  const [apiKey] = useState(() => getApiKey());
+  const [storedApiKey] = useState(() => getApiKey());
+  const apiKey = runtimeApiKey || storedApiKey;
 
   const itemsKey = useMemo(() => {
     if (!items?.length) return "";

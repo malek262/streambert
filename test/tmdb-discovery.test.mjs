@@ -5,6 +5,7 @@ import {
   dedupeMediaItems,
   discoverPath,
   getDiscoverSorts,
+  getDiscoverPresets,
   hasNextPage,
   normalizeDiscoverFilters,
 } from "../src/utils/discovery.mjs";
@@ -23,7 +24,7 @@ test("builds movie discovery query with movie date fields", () => {
   );
 
   assert.equal(query.get("page"), "2");
-  assert.equal(query.get("with_genres"), "28,80");
+  assert.equal(query.get("with_genres"), "28|80");
   assert.equal(query.get("primary_release_date.gte"), "2020-01-01");
   assert.equal(query.get("first_air_date.gte"), null);
   assert.equal(query.get("include_adult"), "false");
@@ -41,8 +42,21 @@ test("builds TV discovery path with TV date fields", () => {
   assert.equal(path.startsWith("/discover/tv?"), true);
   assert.equal(query.get("first_air_date.lte"), "2024-12-31");
   assert.equal(query.get("primary_release_date.lte"), null);
-  assert.equal(query.get("with_watch_providers"), "8,9");
+  assert.equal(query.get("with_watch_providers"), "8|9");
   assert.equal(query.get("watch_region"), "US");
+});
+
+test("uses OR semantics for providers and excluded genres", () => {
+  const query = new URLSearchParams(
+    buildDiscoverQuery("tv", {
+      watchProviders: "8,15",
+      withoutGenres: "10764,10767",
+      watchRegion: "US",
+    }),
+  );
+
+  assert.equal(query.get("with_watch_providers"), "8|15");
+  assert.equal(query.get("without_genres"), "10764|10767");
 });
 
 test("uses TV-specific air-date sort values", () => {
@@ -51,6 +65,31 @@ test("uses TV-specific air-date sort values", () => {
   );
   assert.equal(query.get("sort_by"), "first_air_date.desc");
   assert.equal(getDiscoverSorts("tv").includes("first_air_date.asc"), true);
+});
+
+test("preserves explicit genre operators while defaulting UI selections to OR", () => {
+  const anyQuery = new URLSearchParams(
+    buildDiscoverQuery("tv", { withGenres: "18,80", genreMatch: "any" }),
+  );
+  const allQuery = new URLSearchParams(
+    buildDiscoverQuery("tv", { withGenres: "18|80", genreMatch: "all" }),
+  );
+
+  assert.equal(anyQuery.get("with_genres"), "18|80");
+  assert.equal(allQuery.get("with_genres"), "18,80");
+});
+
+test("provides media-type-aware discovery presets", () => {
+  const moviePresets = getDiscoverPresets("movie");
+  const tvPresets = getDiscoverPresets("tv");
+  const newMovie = moviePresets.find((preset) => preset.id === "new");
+  const newTv = tvPresets.find((preset) => preset.id === "new");
+  const koreanCrime = tvPresets.find((preset) => preset.id === "koreanCrime");
+
+  assert.equal(newMovie.filters.sortBy, "primary_release_date.desc");
+  assert.equal(newTv.filters.sortBy, "first_air_date.desc");
+  assert.equal(koreanCrime.filters.genreMatch, "any");
+  assert.equal(koreanCrime.filters.watchProviders, undefined);
 });
 
 test("normalizes filters without mutating the source", () => {
