@@ -1,7 +1,8 @@
 // ── Title matching for the title-resolved source tier ────────────────────────
 // Pure module (no network / DOM / Electron), unit-tested in
 // test/arabic-match.test.mjs. Turns a TMDB title into provider queries and
-// ranks provider results, refusing to guess when the match is ambiguous.
+// ranks provider results, refusing to guess when the match is ambiguous or
+// when the result is a different kind of item / a different episode.
 
 const {
   diceScore,
@@ -41,34 +42,80 @@ function buildQueryTitles({ title, originalTitle, year } = {}) {
 }
 
 /**
+ * Word-level Sørensen–Dice on the normalised titles.
+ * Bigram similarity alone is unreliable on short Arabic titles: "جزيرة الضباب"
+ * scores 0.50 against "باب الحارة" purely because common bigrams ("ال", "اب",
+ * "با", "ره") line up, while the two titles share no word at all.
+ */
+function tokenDice(a, b) {
+  const left = new Set(String(a ?? "").split(" ").filter(Boolean));
+  const right = new Set(String(b ?? "").split(" ").filter(Boolean));
+  if (!left.size || !right.size) return 0;
+  let overlap = 0;
+  for (const token of left) if (right.has(token)) overlap += 1;
+  return (2 * overlap) / (left.size + right.size);
+}
+
+/**
  * Score one provider result against one query title.
+ *
+ * Hard rejects (score 0, never selectable):
+ *  - the result is a different kind of item (a movie for a series page, or an
+ *    episode page for a movie page)
+ *  - the result carries a season/episode number that contradicts the request
+ *
  * @param {string} query
- * @param {{title: string}} candidate
+ * @param {{title: string, url?: string}} candidate
  * @param {{type?: "movie"|"tv", year?: number|string|null, season?: number|null, episode?: number|null}} opts
  */
 function scoreCandidate(query, candidate, opts = {}) {
   const { type, year, season, episode } = opts;
   const q = normalizeArabicTitle(query);
-  const parts = parseTitleParts(candidate?.title ?? "");
-  if (!q || !parts.base) return { score: 0, parts };
+  const parts = parseTitleParts(candidate?.title ?? "", candidate?.url ?? null);
+  if (!q || !parts.base) return { score: 0, parts, rejected: "empty" };
 
-  let score = diceScore(q, parts.base);
-  if (parts.base.includes(q) || q.includes(parts.base)) score += 0.12;
-  if (parts.base.startsWith(q) || q.startsWith(parts.base)) score += 0.06;
+  if (type === "movie" && (parts.isMovie === false || parts.episode != null)) {
+    return { score: 0, parts, rejected: "type" };
+  }
+  if (type === "tv" && parts.isMovie === true) {
+    return { score: 0, parts, rejected: "type" };
+  }
+  if (type === "tv") {
+    if (
+      season != null &&
+      parts.season != null &&
+      Number(parts.season) !== Number(season)
+    ) {
+      return { score: 0, parts, rejected: "season" };
+    }
+    if (
+      episode != null &&
+      parts.episode != null &&
+      Number(parts.episode) !== Number(episode)
+    ) {
+      return { score: 0, parts, rejected: "episode" };
+    }
+  }
+
+  const token = tokenDice(q, parts.base);
+  const bigram = diceScore(q, parts.base);
+  let score = 0.6 * token + 0.4 * bigram;
+
+  if (token > 0) {
+    if (parts.base.includes(q) || q.includes(parts.base)) score += 0.12;
+    if (parts.base.startsWith(q) || q.startsWith(parts.base)) score += 0.06;
+  }
 
   if (year && parts.year) {
     score += Number(parts.year) === Number(year) ? 0.18 : -0.4;
   }
 
-  if (type === "movie" && parts.isMovie === false) score -= 0.25;
-  if (type === "tv" && parts.isMovie === true) score -= 0.25;
-
   if (type === "tv") {
-    if (season != null && parts.season != null) {
-      score += Number(parts.season) === Number(season) ? 0.15 : -0.3;
+    if (season != null && parts.season != null && Number(parts.season) === Number(season)) {
+      score += 0.1;
     }
-    if (episode != null && parts.episode != null) {
-      score += Number(parts.episode) === Number(episode) ? 0.15 : -0.3;
+    if (episode != null && parts.episode != null && Number(parts.episode) === Number(episode)) {
+      score += 0.1;
     }
   }
 
@@ -100,11 +147,13 @@ function pickBestCandidate(candidates, queries, opts = {}) {
     let best = null;
     for (const query of queryList) {
       const result = scoreCandidate(query, candidate, opts);
+      // hard rejects are never selectable and never shown to the user
+      if (result.rejected) continue;
       if (!best || result.score > best.score) {
         best = { ...result, query };
       }
     }
-    if (best) {
+    if (best && best.score > 0) {
       ranked.push({
         candidate,
         score: best.score,
@@ -164,6 +213,7 @@ function dedupeCandidates(candidates) {
 module.exports = {
   buildQueryTitles,
   scoreCandidate,
+  tokenDice,
   pickBestCandidate,
   dedupeCandidates,
   MATCH_THRESHOLD,

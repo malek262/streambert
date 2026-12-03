@@ -413,19 +413,32 @@ function extractYear(text) {
 
 /**
  * Split a provider title into its parts.
+ * The URL slug is consulted as well: per-episode providers put explicit
+ * "الموسم-الثاني-الحلقة-4" markers in the link while the visible title may only
+ * say "الحلقة 4".
+ * @param {string} text
+ * @param {string|null} [url]
  * @returns {{ base: string, raw: string, season: number|null, episode: number|null, year: number|null, isMovie: boolean|null }}
  */
-function parseTitleParts(text) {
+function parseTitleParts(text, url = null) {
   const raw = cleanText(text);
-  const season = parseSeasonLabel(raw);
-  const episode = parseEpisodeNumber(raw);
+  const urlText = url ? String(url) : "";
+  const slugText = urlText ? slugToText(urlText) : "";
+  const lastSegment = urlText
+    ? slugToText(urlText.split(/[?#]/)[0].split("/").filter(Boolean).pop() || "")
+    : "";
+  const season = parseSeasonLabel(raw) ?? (slugText ? parseSeasonLabel(slugText) : null);
+  const episode =
+    parseEpisodeNumber(raw) ?? (slugText ? parseEpisodeNumber(slugText) : null);
   const year = extractYear(raw);
   const lowered = raw.toLowerCase();
   const isMovie = /(^|\s)فيلم(\s|$)/.test(raw) || /\bmovie\b/.test(lowered);
   const isSeries = /(^|\s)(مسلسل|انمي|انيميشن)(\s|$)/.test(raw);
   return {
     raw,
-    base: normalizeArabicTitle(raw),
+    // Some providers show only "الحلقة 4" as the title; the series name then
+    // lives in the link itself.
+    base: normalizeArabicTitle(raw) || (lastSegment ? normalizeArabicTitle(lastSegment) : ""),
     season,
     episode,
     year,

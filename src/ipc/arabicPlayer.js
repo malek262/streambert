@@ -35,6 +35,7 @@ let _current = {
   followRedirects: true,
   startTime: 0,
   subtitle: null,
+  qualities: [],
 };
 
 const agents = {
@@ -86,17 +87,69 @@ function buildPlayerHtml(config, nonce) {
   const start = Number.isFinite(Number(config.startTime))
     ? Number(config.startTime)
     : 0;
+  // Direct MP4 variants offered by the provider (one per quality)
+  const qualities = (config.qualities || [])
+    .filter((entry) => entry && typeof entry.url === "string" && entry.url)
+    .map((entry) => ({ label: String(entry.label || "Quality"), url: entry.url }));
+
   return `<!DOCTYPE html>
 <html><head><meta charset="utf-8">
-<style>*{margin:0;padding:0;box-sizing:border-box}html,body{width:100%;height:100%;background:#000;overflow:hidden}video{width:100%;height:100%;object-fit:contain;display:block}</style>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;background:#000;overflow:hidden}
+video{width:100%;height:100%;object-fit:contain;display:block}
+.qwrap{position:fixed;top:12px;right:12px;z-index:10;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.qbtn{background:rgba(0,0,0,.62);color:#fff;border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer}
+.qbtn:hover{background:rgba(0,0,0,.85)}
+.qmenu{margin-top:6px;background:rgba(12,12,12,.96);border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:4px;display:flex;flex-direction:column;gap:2px;min-width:120px}
+.qmenu[hidden]{display:none}
+.qitem{background:none;border:none;color:#d8d8d8;text-align:left;padding:7px 10px;font-size:12px;border-radius:6px;cursor:pointer}
+.qitem:hover{background:rgba(255,255,255,.1);color:#fff}
+.qitem--active{color:#fff;background:rgba(229,9,20,.35)}
+</style>
 </head><body>
 <video id="v" controls playsinline autoplay>${track}</video>
+<div id="qwrap" class="qwrap" hidden>
+  <button id="qbtn" class="qbtn" type="button"><span id="qlabel">Auto</span></button>
+  <div id="qmenu" class="qmenu" hidden></div>
+</div>
 <script nonce="${nonce}" src="/hls.js?t=${_token}"></script>
 <script nonce="${nonce}">
   const video = document.getElementById('v');
-  const src = ${jsonForScript(proxied(config.url || ""))};
+  const token = ${jsonForScript(_token)};
+  const proxyFor = (u) => '/proxy?t=' + token + '&url=' + encodeURIComponent(u).replace(/\./g, '%2E');
+  const src = proxyFor(${jsonForScript(config.url || "")});
   const isHls = ${jsonForScript(isHls)};
   const startTime = ${start};
+  const qualities = ${jsonForScript(qualities)};
+
+  const qwrap = document.getElementById('qwrap');
+  const qbtn = document.getElementById('qbtn');
+  const qmenu = document.getElementById('qmenu');
+  const qlabel = document.getElementById('qlabel');
+
+  function buildMenu(items, activeIndex, onPick) {
+    qmenu.innerHTML = '';
+    items.forEach((item, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'qitem' + (index === activeIndex ? ' qitem--active' : '');
+      button.textContent = item.label;
+      button.addEventListener('click', () => {
+        qmenu.hidden = true;
+        onPick(item, index);
+      });
+      qmenu.appendChild(button);
+    });
+    // a single option is not a choice
+    qwrap.hidden = items.length < 2;
+  }
+
+  qbtn.addEventListener('click', () => { qmenu.hidden = !qmenu.hidden; });
+  document.addEventListener('click', (event) => {
+    if (!qwrap.contains(event.target)) qmenu.hidden = true;
+  });
+
   if (isHls && window.Hls && Hls.isSupported()) {
     const hls = new Hls({ autoStartLoad: false });
     hls.loadSource(src);
@@ -105,8 +158,28 @@ function buildPlayerHtml(config, nonce) {
       hls.startLevel = hls.levels.length - 1;
       hls.startLoad(startTime > 0 ? startTime : -1);
       video.play().catch(() => {});
+      const items = [{ label: 'Auto', level: -1 }].concat(
+        hls.levels.map((level, index) => ({
+          label: level.height
+            ? level.height + 'p'
+            : Math.max(1, Math.round((level.bitrate || 0) / 1000)) + ' kbps',
+          level: index,
+        })),
+      );
+      buildMenu(items, 0, (item) => {
+        hls.currentLevel = item.level;
+        qlabel.textContent = item.label;
+      });
     });
-    hls.on(Hls.Events.ERROR, (_e, data) => {
+    hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
+      if (hls.autoLevelEnabled) {
+        qlabel.textContent = 'Auto';
+        return;
+      }
+      const level = hls.levels[data.level];
+      qlabel.textContent = level && level.height ? level.height + 'p' : 'Auto';
+    });
+    hls.on(Hls.Events.ERROR, (_event, data) => {
       if (data && data.fatal) { try { hls.destroy(); } catch (err) {} }
     });
   } else {
@@ -115,6 +188,21 @@ function buildPlayerHtml(config, nonce) {
       video.addEventListener('loadedmetadata', () => { video.currentTime = startTime; }, { once: true });
     }
     video.play().catch(() => {});
+
+    if (qualities.length > 1) {
+      let active = Math.max(0, qualities.findIndex((entry) => entry.url === ${jsonForScript(config.url || "")}));
+      qlabel.textContent = qualities[active] ? qualities[active].label : 'Auto';
+      buildMenu(qualities, active, (item, index) => {
+        const resumeAt = video.currentTime;
+        active = index;
+        qlabel.textContent = item.label;
+        video.src = proxyFor(item.url);
+        video.addEventListener('loadedmetadata', () => {
+          video.currentTime = resumeAt;
+          video.play().catch(() => {});
+        }, { once: true });
+      });
+    }
   }
 </script>
 </body></html>`;
@@ -368,6 +456,18 @@ async function setPlayerVideo(args = {}) {
   const subtitle = asString(args.subtitle) || null;
   if (subtitle) await assertPublicUrl(subtitle);
 
+  const qualities = [];
+  for (const entry of Array.isArray(args.qualities) ? args.qualities.slice(0, 8) : []) {
+    const entryUrl = asString(entry?.url);
+    if (!entryUrl) continue;
+    try {
+      await assertPublicUrl(entryUrl);
+    } catch {
+      continue;
+    }
+    qualities.push({ label: asString(entry?.label, 40) || "Quality", url: entryUrl });
+  }
+
   _current = {
     url,
     kind: args.kind === "m3u8" ? "m3u8" : "mp4",
@@ -377,6 +477,7 @@ async function setPlayerVideo(args = {}) {
       ? Math.max(0, Number(args.startTime))
       : 0,
     subtitle,
+    qualities,
   };
 
   const server = await getServer();

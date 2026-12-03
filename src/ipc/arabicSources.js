@@ -109,6 +109,16 @@ function normalizeStreamUrl(url) {
 
 const idFromCinemanaUrl = (url) => String(url ?? "").match(/watch=(\d+)/)?.[1] ?? null;
 
+/** "1080p" / "720p" from a stream URL, else a positional label. */
+function qualityLabel(url, index) {
+  const text = String(url ?? "");
+  const height = text.match(/(\d{3,4})p/i);
+  if (height) return `${height[1]}p`;
+  const dimensions = text.match(/(\d{3,4})x(\d{3,4})/i);
+  if (dimensions) return `${dimensions[2]}p`;
+  return `Quality ${index + 1}`;
+}
+
 // ── Shared selection helpers ─────────────────────────────────────────────────
 
 function createContext() {
@@ -145,15 +155,19 @@ function toPickerList(ranked, mods, { limit = 8, minScore = 0 } = {}) {
 }
 
 function select(candidates, queries, opts, mods, ctx) {
-  const result = mods.pickBestCandidate(candidates, queries, opts);
+  // Providers occasionally emit placeholder rows ("url": "null"); those can
+  // never be opened, so they must not reach the matcher or the picker.
+  const pool = (candidates || []).filter(
+    (candidate) =>
+      !candidate?.url || /^https?:\/\//i.test(String(candidate.url)),
+  );
+  const result = mods.pickBestCandidate(pool, queries, opts);
   let picked = result.best;
-  // An explicitly chosen item (disambiguation picker or failover retry) is
-  // never scored away again.
-  if (!picked && ctx?.trusted) {
-    picked =
-      candidates.find((candidate) => candidate.url === ctx.trusted) ||
-      candidates[0] ||
-      null;
+  // Only a title the *user* chose in the disambiguation picker bypasses
+  // scoring. Internal retries must keep clearing the threshold, otherwise a
+  // dead stream would silently fall back to an unrelated title.
+  if (!picked && ctx?.userPicked) {
+    picked = candidates.find((candidate) => candidate.url === ctx.userPicked) || null;
   }
   log(
     `match: ${candidates.length} candidates → ${
@@ -164,14 +178,43 @@ function select(candidates, queries, opts, mods, ctx) {
     ctx.pickedUrl = picked?.url ?? null;
     ctx.alternates = toPickerList(result.ranked, mods, {
       limit: 6,
-      minScore: 0.4,
+      minScore: mods.MATCH_THRESHOLD,
     }).filter((candidate) => candidate.url && candidate.url !== ctx.pickedUrl);
   }
   return {
     picked,
-    ambiguous: result.ambiguous && !ctx?.trusted,
+    ambiguous: result.ambiguous && !ctx?.userPicked,
     ranked: result.ranked,
   };
+}
+
+/**
+ * Next candidate worth retrying: it must clear the match threshold and, for a
+ * series, must not carry a season/episode number that contradicts the request.
+ */
+function pickNextAlternate(alternates, tried, args, mods) {
+  for (const candidate of alternates || []) {
+    if (!candidate.url || tried.has(candidate.url)) continue;
+    if (candidate.score != null && candidate.score < mods.MATCH_THRESHOLD) continue;
+    if (args.type === "tv" && args.season != null && args.episode != null) {
+      const parts = mods.parseTitleParts(candidate.title ?? "", candidate.url);
+      if (parts.season != null && Number(parts.season) !== Number(args.season)) continue;
+      if (parts.episode != null && Number(parts.episode) !== Number(args.episode)) continue;
+    }
+    return candidate;
+  }
+  return null;
+}
+
+/**
+ * A per-episode provider page may only be played when its own season/episode
+ * markers match the request (title and URL slug are both consulted).
+ */
+function matchesEpisode(entry, season, episode, mods) {
+  const parts = mods.parseTitleParts(entry?.title ?? "", entry?.url ?? null);
+  if (parts.episode == null || Number(parts.episode) !== Number(episode)) return false;
+  if (parts.season != null && Number(parts.season) !== Number(season)) return false;
+  return true;
 }
 
 async function searchAll(queries, search) {
@@ -390,6 +433,24 @@ async function resolveCinemana(args, ctx, mods) {
 
 // ── Akwam ────────────────────────────────────────────────────────────────────
 
+/**
+ * Best stream plus every quality the page offers.
+ * The JSON-LD contentUrl is authoritative; the extra MP4 links on the page feed
+ * the player's quality menu.
+ */
+function akwamStream(html, mods) {
+  const qualities = mods
+    .parseAkwamQualities(html)
+    .map((entry) => ({ label: entry.label, url: normalizeStreamUrl(entry.url) }));
+  const contentUrl = mods.parseAkwamContentUrl(html);
+  if (!contentUrl && !qualities.length) return null;
+  const url = normalizeStreamUrl(contentUrl || qualities[0].url);
+  const list = qualities.some((entry) => entry.url === url)
+    ? qualities
+    : [{ label: qualityLabel(url, 0), url }, ...qualities];
+  return { url, qualities: list };
+}
+
 async function resolveAkwam(args, ctx, mods) {
   const { type, queries } = args;
   const season = Number(args.season ?? 1);
@@ -460,48 +521,50 @@ async function resolveAkwam(args, ctx, mods) {
 
       ctx.report("stream");
       const watchHtml = await getText(watchUrl, { jar: ctx.jar });
-      const contentUrl = mods.parseAkwamContentUrl(watchHtml);
-      if (!contentUrl) {
+      const stream = akwamStream(watchHtml, mods);
+      if (!stream) {
         log("akwam: no JSON-LD contentUrl on the watch page");
         return null;
       }
-      log(`akwam: stream ${contentUrl.slice(0, 80)}`);
+      log(`akwam: stream ${stream.url.slice(0, 80)} (${stream.qualities.length} qualities)`);
 
       return {
         kind: "mp4",
-        url: normalizeStreamUrl(contentUrl),
+        url: stream.url,
         headers: {},
         followRedirects: true,
+        qualities: stream.qualities.length > 1 ? stream.qualities : undefined,
         matched: { title: entry.title, url: watchUrl, id: entry.id ?? null },
       };
     }
 
     ctx.report("stream");
     const movieHtml = await getText(entry.url, { jar: ctx.jar });
-    let contentUrl = mods.parseAkwamContentUrl(movieHtml);
-    if (!contentUrl) {
-      // Movie pages carry no contentUrl: every quality links to its own watch page.
+    let stream = akwamStream(movieHtml, mods);
+    if (!stream) {
+      // Movie pages carry no stream: they only link to a watch page.
       const watchLinks = mods.parseAkwamWatchLinks(movieHtml, base);
-      log(`akwam: movie page exposes ${watchLinks.length} quality links`);
-      for (const link of watchLinks.slice(0, 4)) {
+      log(`akwam: movie page exposes ${watchLinks.length} watch links`);
+      for (const link of watchLinks.slice(0, 3)) {
         try {
-          const watchHtml = await getText(link, { jar: ctx.jar });
-          contentUrl = mods.parseAkwamContentUrl(watchHtml);
-          if (contentUrl) break;
+          stream = akwamStream(await getText(link, { jar: ctx.jar }), mods);
+          if (stream) break;
         } catch {
-          // try the next quality
+          // try the next watch page
         }
       }
     }
-    if (!contentUrl) {
+    if (!stream) {
       log("akwam: no JSON-LD contentUrl on the movie or watch pages");
       return null;
     }
+    log(`akwam: stream ${stream.url.slice(0, 80)} (${stream.qualities.length} qualities)`);
     return {
       kind: "mp4",
-      url: normalizeStreamUrl(contentUrl),
+      url: stream.url,
       headers: {},
       followRedirects: true,
+      qualities: stream.qualities.length > 1 ? stream.qualities : undefined,
       matched: { title: entry.title, url: entry.url, id: entry.id ?? null },
     };
   });
@@ -722,9 +785,9 @@ async function resolveMycima(args, ctx, mods) {
 
     if (type === "tv") {
       // Mycima only exposes per-episode pages, so the episode must be exact.
-      const entryBase = mods.parseTitleParts(entry.title).base;
+      const entryBase = mods.parseTitleParts(entry.title, entry.url).base;
       const exact = all.find((candidate) => {
-        const parts = mods.parseTitleParts(candidate.title);
+        const parts = mods.parseTitleParts(candidate.title, candidate.url);
         return (
           parts.base === entryBase &&
           parts.episode === episode &&
@@ -732,8 +795,10 @@ async function resolveMycima(args, ctx, mods) {
         );
       });
       if (exact) entry = exact;
-      const parts = mods.parseTitleParts(entry.title);
-      if (parts.episode !== episode) return null;
+      if (!matchesEpisode(entry, season, episode, mods)) {
+        log(`mycima: "${entry.title}" is not S${season}E${episode}`);
+        return null;
+      }
     }
 
     ctx.report("stream");
@@ -893,6 +958,10 @@ async function resolveLodynet(args, ctx, mods) {
     }
     if (!selection.picked) return null;
     const entry = selection.picked;
+    if (type === "tv" && !matchesEpisode(entry, season, episode, mods)) {
+      log(`lodynet: "${entry.title}" is not S${season}E${episode}`);
+      return null;
+    }
 
     ctx.report("stream");
     const pageHtml = await getText(entry.url, { jar: ctx.jar });
@@ -948,6 +1017,10 @@ async function resolveShahid4u(args, ctx, mods) {
     }
     if (!selection.picked) return null;
     const entry = selection.picked;
+    if (type === "tv" && !matchesEpisode(entry, season, episode, mods)) {
+      log(`shahid4u: "${entry.title}" is not S${season}E${episode}`);
+      return null;
+    }
 
     ctx.report("episodes");
     const pageHtml = await getText(entry.url, {
@@ -1111,6 +1184,20 @@ async function verifyStream(result, ctx) {
 }
 
 /**
+ * Verify the resolved stream, falling back to another quality the provider
+ * offered when the first one is dead.
+ */
+async function verifyWithQualities(result, ctx) {
+  if (await verifyStream(result, ctx)) return result;
+  for (const quality of result.qualities || []) {
+    if (!quality?.url || quality.url === result.url) continue;
+    const candidate = { ...result, url: quality.url };
+    if (await verifyStream(candidate, ctx)) return candidate;
+  }
+  return null;
+}
+
+/**
  * Resolve a playable stream for a TMDB title.
  * @param {{sourceId: string, type: "movie"|"tv", title?: string, originalTitle?: string,
  *          year?: number|string|null, season?: number|null, episode?: number|null,
@@ -1135,7 +1222,7 @@ async function resolveArabicSource(args, context = {}) {
   const ctx = {
     jar: context.jar || createCookieJar(),
     report: context.report || (() => {}),
-    trusted: args?.candidate?.url || null,
+    userPicked: args?.candidate?.url || null,
     alternates: [],
   };
 
@@ -1144,28 +1231,27 @@ async function resolveArabicSource(args, context = {}) {
     const tried = new Set();
     let attempt = 0;
 
-    while (result) {
-      if (result.needsPicker) {
+    for (;;) {
+      if (result?.needsPicker) {
         return {
           ok: false,
           needsPicker: true,
           candidates: result.candidates || [],
         };
       }
-      if (await verifyStream(result, ctx)) {
-        return { ok: true, source: sourceId, ...result };
+      const verified = result ? await verifyWithQualities(result, ctx) : null;
+      if (verified) {
+        return { ok: true, source: sourceId, ...verified };
       }
 
-      // Dead stream (expired / IP-bound token, broken post): try the next best
-      // title this provider offered before giving up on the provider.
-      const next = (ctx.alternates || []).find(
-        (candidate) => candidate.url && !tried.has(candidate.url),
-      );
+      // Dead stream (expired / IP-bound token, broken post) or no usable entry:
+      // try the next best title this provider offered, never an unrelated one.
+      const next = pickNextAlternate(ctx.alternates, tried, args, mods);
       if (!next || attempt >= 3) break;
       tried.add(next.url);
       attempt += 1;
-      ctx.trusted = next.url;
-      log(`${sourceId}: stream rejected, retrying with "${next.title}"`);
+      ctx.userPicked = null;
+      log(`${sourceId}: retrying with "${next.title}" (score ${next.score})`);
       result = await resolver({ ...args, queries, candidate: next }, ctx, mods);
     }
 

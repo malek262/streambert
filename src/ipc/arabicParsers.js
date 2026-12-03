@@ -211,6 +211,32 @@ function parseAkwamWatchLink(html, base = "https://akwam.ss") {
 }
 
 /**
+ * Watch page → every direct MP4 it offers, best quality first.
+ * Akwam lists one link per quality (1080p / 720p / 480p) with a per-link token,
+ * so entries are deduplicated by file name.
+ * @returns {Array<{label: string, url: string, height: number}>}
+ */
+function parseAkwamQualities(html) {
+  const out = [];
+  const seen = new Set();
+  const re = /https?:\/\/[^"'\\\s<>]+\.mp4/gi;
+  let m;
+  while ((m = re.exec(String(html ?? "")))) {
+    const url = m[0];
+    const name = url.split("/").pop() || "";
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const height = Number(name.match(/(\d{3,4})p/i)?.[1] || 0);
+    out.push({
+      label: height ? `${height}p` : `Quality ${out.length + 1}`,
+      url,
+      height,
+    });
+  }
+  return out.sort((a, b) => b.height - a.height);
+}
+
+/**
  * Movie page → every /watch/<fileId>/… link (one per quality).
  * Movie pages carry no JSON-LD contentUrl themselves; the stream lives on the
  * watch page each quality links to.
@@ -334,7 +360,7 @@ function parseWecimaSearch(body) {
       title: cleanText(item?.text),
       poster: item?.poster || null,
     }))
-    .filter((item) => item.url && item.title);
+    .filter((item) => /^https?:\/\//i.test(String(item.url)) && item.title);
 }
 
 /**
@@ -671,6 +697,7 @@ module.exports = {
   parseAkwamContentUrl,
   parseAkwamWatchLink,
   parseAkwamWatchLinks,
+  parseAkwamQualities,
   parseMycimaEndpoint,
   parseMycimaSearch,
   parseMycimaWatch,

@@ -42,17 +42,27 @@ export async function resolveArabicFlow(args, { startTime = 0 } = {}) {
     headers: res.headers || {},
     followRedirects: res.followRedirects !== false,
     startTime,
+    qualities: res.qualities || null,
     matched: res.matched || null,
   });
 }
 
-async function startLocalPlayer({ url, kind, headers, followRedirects, startTime, matched }) {
+async function startLocalPlayer({
+  url,
+  kind,
+  headers,
+  followRedirects,
+  startTime,
+  qualities,
+  matched,
+}) {
   const player = await window.electron.setArabicPlayerVideo({
     url,
     kind,
     headers,
     followRedirects,
     startTime,
+    qualities,
   });
   if (!player?.playerUrl) {
     return { ok: false, error: player?.error || "Failed to start local player" };

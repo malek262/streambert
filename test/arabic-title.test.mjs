@@ -113,3 +113,25 @@ test("turns slugs into readable text", () => {
     "فيلم spider man",
   );
 });
+
+test("reads season and episode from a URL slug", () => {
+  const parts = parseTitleParts(
+    "الحلقة 4",
+    "https://shahied-4u.net/episode/مسلسل-the-institute-الموسم-الثاني-الحلقة-4-مترجمة",
+  );
+  assert.equal(parts.season, 2);
+  assert.equal(parts.episode, 4);
+
+  // the visible title wins when it is explicit
+  const explicit = parseTitleParts(
+    "مسلسل The Institute الموسم الأول – الحلقة 2",
+    "https://shahied-4u.net/episode/مسلسل-the-institute-الموسم-الثاني-الحلقة-9",
+  );
+  assert.equal(explicit.season, 1);
+  assert.equal(explicit.episode, 2);
+
+  // a URL without markers changes nothing
+  const plain = parseTitleParts("باب الحارة الموسم الثالث عشر", "https://akwam.ss/series/4136/x");
+  assert.equal(plain.season, 13);
+  assert.equal(plain.episode, null);
+});

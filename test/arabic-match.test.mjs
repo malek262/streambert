@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  MATCH_THRESHOLD,
   buildQueryTitles,
   dedupeCandidates,
   pickBestCandidate,
   scoreCandidate,
+  tokenDice,
 } from "../src/ipc/arabicMatch.js";
 
 const CANDIDATES = [
@@ -98,4 +100,94 @@ test("dedupes provider results", () => {
       { url: "b", title: "y" },
     ],
   );
+});
+
+test("rejects unrelated Arabic titles that share common bigrams", () => {
+  // "جزيرة الضباب" scored 0.50 against "باب الحارة" on bigrams alone (ال / اب /
+  // با / ره) and used to be played as if it were the right series.
+  for (const title of ["جزيرة الضباب", "لعبة الحبار 2", "شباب البومب 11"]) {
+    const result = scoreCandidate("باب الحارة", { title }, { type: "tv" });
+    assert.ok(result.score < MATCH_THRESHOLD, `${title} scored ${result.score}`);
+  }
+  const picked = pickBestCandidate(
+    [
+      { title: "جزيرة الضباب", url: "a" },
+      { title: "لعبة الحبار 2", url: "b" },
+      { title: "باب الحارة الموسم الثالث عشر", url: "c" },
+    ],
+    ["باب الحارة"],
+    { type: "tv", groupByBase: true },
+  );
+  assert.equal(picked.best?.url, "c");
+});
+
+test("never selects the wrong kind of item or the wrong episode", () => {
+  // a movie on a series page
+  const movieOnTv = scoreCandidate(
+    "Oppenheimer",
+    { title: "فيلم Oppenheimer 2023 مترجم" },
+    { type: "tv" },
+  );
+  assert.equal(movieOnTv.rejected, "type");
+
+  // an episode page on a movie page
+  const episodeOnMovie = scoreCandidate(
+    "The Institute",
+    { title: "مسلسل The Institute الموسم الثاني – الحلقة 4" },
+    { type: "movie" },
+  );
+  assert.equal(episodeOnMovie.rejected, "type");
+
+  // a known episode that contradicts the request
+  const wrongEpisode = scoreCandidate(
+    "The Institute",
+    { title: "مسلسل The Institute الموسم الثاني – الحلقة 4" },
+    { type: "tv", season: 2, episode: 1 },
+  );
+  assert.equal(wrongEpisode.rejected, "episode");
+
+  const wrongSeason = scoreCandidate(
+    "The Institute",
+    { title: "مسلسل The Institute الموسم الثاني – الحلقة 1" },
+    { type: "tv", season: 1, episode: 1 },
+  );
+  assert.equal(wrongSeason.rejected, "season");
+
+  // rejected candidates are not even offered to the user
+  const picked = pickBestCandidate(
+    [
+      { title: "مسلسل The Institute الموسم الثاني – الحلقة 4", url: "a" },
+      { title: "مسلسل The Institute الموسم الثاني – الحلقة 1", url: "b" },
+    ],
+    ["The Institute"],
+    { type: "tv", season: 2, episode: 1, groupByBase: true },
+  );
+  assert.equal(picked.best?.url, "b");
+  assert.equal(picked.ranked.length, 1);
+});
+
+test("reads season and episode from the URL slug when the title is vague", () => {
+  const picked = pickBestCandidate(
+    [
+      {
+        title: "الحلقة 4",
+        url: "https://shahied-4u.net/episode/مسلسل-the-institute-الموسم-الثاني-الحلقة-4",
+      },
+      {
+        title: "الحلقة 1",
+        url: "https://shahied-4u.net/episode/مسلسل-the-institute-الموسم-الأول-الحلقة-1",
+      },
+    ],
+    ["The Institute"],
+    { type: "tv", season: 2, episode: 4, groupByBase: true },
+  );
+  // the second entry is rejected on season, the first is accepted
+  assert.equal(picked.ranked.length, 1);
+  assert.equal(picked.best?.title, "الحلقة 4");
+});
+
+test("weights word overlap over bigram noise", () => {
+  assert.equal(tokenDice("باب الحاره", "باب الحاره"), 1);
+  assert.equal(tokenDice("باب الحاره", "جزيره الضباب"), 0);
+  assert.ok(tokenDice("institute", "اجنبي institute") > 0.6);
 });
