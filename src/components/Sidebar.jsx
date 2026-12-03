@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { imgUrl } from "../utils/api";
 import { useSeasonalEvent } from "../components/seasonalEvents.jsx";
 import {
@@ -17,6 +18,7 @@ import {
 export default function Sidebar({
   page,
   onNavigate,
+  onDiscover,
   onSearch,
   savedList,
   activeDownloads,
@@ -26,6 +28,7 @@ export default function Sidebar({
   onBack,
   onShowShortcuts,
 }) {
+  const { t } = useTranslation();
   const [dragOver, setDragOver] = useState(null);
   const dragItem = useRef(null);
   const dragNode = useRef(null);
@@ -122,6 +125,12 @@ export default function Sidebar({
         onClick={() => onNavigate("home")}
         icon={<HomeIcon />}
         label="Home"
+      />
+      <SideBtn
+        active={page === "discover"}
+        onClick={onDiscover}
+        icon={<FilmIcon />}
+        label={t("sidebar.discover")}
       />
       <SideBtn
         active={page === "history"}

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo, memo } from "react";
 import { imgUrl, isAnimeContent } from "../utils/api";
 import { StarIcon, ChevronLeftIcon, ChevronRightIcon } from "./Icons";
+import ShelfHeader from "./ShelfHeader";
 
 const VISIBLE = 5;
 const HALF = Math.floor(VISIBLE / 2);
@@ -153,6 +154,7 @@ export default function TrendingCarousel({
   title,
   titleHighlight,
   ratingsMap = {},
+  onViewAll,
 }) {
   const count = items.length;
   const activeRef = useRef(0);
@@ -371,16 +373,14 @@ export default function TrendingCarousel({
 
   return (
     <div className="carousel-section" ref={sectionRef}>
-      <div className="section-title">
+      <ShelfHeader title={title} onViewAll={onViewAll}>
         {titleHighlight ? (
           <>
             {title}&nbsp;
             <span style={{ color: "var(--red)" }}>{titleHighlight}</span>
           </>
-        ) : (
-          title
-        )}
-      </div>
+        ) : null}
+      </ShelfHeader>
 
       <div
         className="carousel-wrapper"

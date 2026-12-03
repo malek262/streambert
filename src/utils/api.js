@@ -1,5 +1,13 @@
+import { discoverPath } from "./discovery.mjs";
+
 const TMDB_BASE = "https://api.themoviedb.org/3";
 const IMG_BASE = "https://image.tmdb.org/t/p";
+
+export {
+  buildDiscoverQuery,
+  discoverPath,
+  DISCOVER_SORTS,
+} from "./discovery.mjs";
 
 // ── TMDB metadata language ────────────────────────────────────────────────────
 // Read lazily from localStorage so it always reflects the current setting.
@@ -53,38 +61,64 @@ let _inflight = 0;
 const MAX_INFLIGHT = 4;
 const _waiters = [];
 
-function _acquireSlot() {
+function _abortError(signal) {
+  if (signal?.reason instanceof Error) return signal.reason;
+  const error = new Error("The operation was aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+function _acquireSlot(signal) {
+  if (signal?.aborted) return Promise.reject(_abortError(signal));
   if (_inflight < MAX_INFLIGHT) {
     _inflight++;
     return Promise.resolve();
   }
-  return new Promise((resolve) => _waiters.push(resolve));
+  return new Promise((resolve, reject) => {
+    const waiter = { resolve, reject, signal, onAbort: null };
+    waiter.onAbort = () => {
+      const index = _waiters.indexOf(waiter);
+      if (index !== -1) _waiters.splice(index, 1);
+      reject(_abortError(signal));
+    };
+    signal?.addEventListener("abort", waiter.onAbort, { once: true });
+    _waiters.push(waiter);
+  });
 }
 
 function _releaseSlot() {
   _inflight--;
-  if (_waiters.length > 0) {
+  while (_waiters.length > 0) {
+    const waiter = _waiters.shift();
+    waiter.signal?.removeEventListener("abort", waiter.onAbort);
+    if (waiter.signal?.aborted) {
+      waiter.reject(_abortError(waiter.signal));
+      continue;
+    }
     _inflight++;
-    _waiters.shift()();
+    waiter.resolve();
+    break;
   }
 }
 
-export const tmdbFetch = async (path, apiKey) => {
+export const tmdbFetch = async (path, apiKey, options = {}) => {
   const localizedPath = withLanguage(path);
   const cacheKey = `${apiKey}|${localizedPath}`;
   const cached = _tmdbCache.get(cacheKey);
   if (cached && Date.now() < cached.expiresAt) return cached.data;
 
-  await _acquireSlot();
+  await _acquireSlot(options.signal);
 
   let res;
   try {
     res = await fetch(`${TMDB_BASE}${localizedPath}`, {
       headers: { Authorization: `Bearer ${apiKey}` },
+      signal: options.signal,
     });
-  } catch {
+  } catch (error) {
     _releaseSlot();
-    _onUnreachable?.();
+    if (error?.name !== "AbortError") _onUnreachable?.();
+    if (error?.name === "AbortError") throw error;
     throw new Error("TMDB unreachable");
   } finally {
     // releaseSlot is called in the catch above for network errors;
@@ -114,6 +148,10 @@ export const tmdbFetch = async (path, apiKey) => {
 
   return data;
 };
+
+export function fetchDiscover(type, filters, apiKey, options = {}) {
+  return tmdbFetch(discoverPath(type, filters), apiKey, options);
+}
 
 // Documentation:
 // https://vsembed.su/api/

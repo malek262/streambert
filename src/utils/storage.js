@@ -58,6 +58,7 @@ export const STORAGE_KEYS = {
   HOME_ROW_ORDER: "homeRowOrder",
   HOME_ROW_VISIBLE: "homeRowVisible",
   HOME_VIEW_MODE: "homeViewMode",
+  HOME_CUSTOM_SHELVES: "homeCustomShelves",
   AUTO_CHECK_UPDATES: "autoCheckUpdates",
   INVIDIOUS_BASE: "invidiousBase",
   // Subtitle settings

@@ -9,6 +9,7 @@
     "back": "Back (Ctrl+Z)",
     "search": "Search  (⌘F)",
     "home": "Home",
+    "discover": "Discover",
     "library": "Library & History",
     "downloads": "Downloads",
     "remove": "Remove",
@@ -99,7 +100,9 @@
       "gridDesc": "Compact grid of all items",
       "hideRow": "Hide row",
       "showRow": "Show row",
-      "save": "Save Layout"
+      "save": "Save Layout",
+      "resetDefaults": "Reset defaults",
+      "unsaved": "Unsaved changes"
     },
     "backup": {
       "onStart": "On App Start",
@@ -750,12 +753,18 @@
     "markProgress": "Mark progress:"
   },
   "home": {
+    "viewAll": "View all",
     "rows": {
       "continue": "Continue Watching",
       "recommended": "Recommended for You",
       "trendingMovies": "Trending Movies",
       "trendingTV": "Trending Series",
-      "topRated": "Top Rated"
+      "topRated": "Top Rated",
+      "koreanCinema": "Korean Cinema: Popular",
+      "koreanTopCinema": "Korean Cinema: Top Rated",
+      "koreanDrama": "K-Drama: Popular",
+      "koreanRomance": "K-Drama: Romance",
+      "koreanCrime": "K-Drama: Crime & Mystery"
     },
     "offline": {
       "title": "No internet connection",
@@ -765,6 +774,96 @@
     "heroType": "Trending · Movie",
     "watchNow": "Watch Now",
     "moreInfo": "More Info"
+  },
+  "discover": {
+    "title": "Discover",
+    "eyebrow": "TMDB CATALOG",
+    "back": "Back",
+    "movieSubtitle": "Explore movies with TMDB filters",
+    "seriesSubtitle": "Explore series with TMDB filters",
+    "sort": "Sort by",
+    "filters": "Filters",
+    "include": "Include",
+    "exclude": "Exclude",
+    "genreMatch": "Genre matching",
+    "matchAny": "Any selected",
+    "matchAll": "All selected",
+    "productionCountry": "Production country",
+    "allLanguages": "All languages",
+    "allVotes": "Any vote count",
+    "anyVotes": "Any vote count",
+    "whereToWatch": "Where to watch",
+    "network": "TV network",
+    "allNetworks": "All networks",
+    "provider": "Provider",
+    "chooseServices": "Choose services",
+    "servicesSelected": "services selected",
+    "searchProviders": "Search services…",
+    "noProviders": "No services found",
+    "clearProviders": "Clear services",
+    "tmdbAvailabilityHint": "Availability is supplied by TMDB for the selected region.",
+    "resetPreset": "Reset preset",
+    "clearAll": "Clear all",
+    "presets": {
+      "title": "Quick picks",
+      "popular": "Popular",
+      "new": "New releases",
+      "topRated": "Highly rated",
+      "streaming": "Streaming now",
+      "netflixPopular": "Popular on Netflix",
+      "netflixNew": "Recently released · Netflix",
+      "huluPopular": "Popular on Hulu",
+      "koreanDrama": "Top Korean drama",
+      "koreanCrime": "Korean crime & mystery",
+      "koreanCinema": "Top Korean cinema"
+    },
+    "sorts": {
+      "popularity.desc": "Most popular",
+      "vote_average.desc": "Highest rated",
+      "vote_count.desc": "Most rated",
+      "primary_release_date.desc": "Newest releases",
+      "primary_release_date.asc": "Oldest releases"
+      ,"popularity.asc": "Least popular"
+      ,"vote_average.asc": "Lowest rated"
+      ,"vote_count.asc": "Fewest votes"
+      ,"revenue.desc": "Highest revenue"
+      ,"revenue.asc": "Lowest revenue"
+      ,"first_air_date.desc": "Newest air dates"
+      ,"first_air_date.asc": "Oldest air dates"
+    },
+    "country": "Country",
+    "allCountries": "All countries",
+    "language": "Original language",
+    "region": "Watch region",
+    "genres": "Genres",
+    "excludeGenres": "Exclude genres",
+    "minRating": "Minimum rating",
+    "minVotes": "Minimum votes",
+    "fromYear": "From year",
+    "toYear": "To year",
+    "providers": "Provider IDs",
+    "allProviders": "All providers",
+    "monetization": "Availability",
+    "anyAvailability": "Any availability",
+    "flatRate": "Subscription",
+    "free": "Free",
+    "withAds": "With ads",
+    "rent": "Rent",
+    "buy": "Buy",
+    "networks": "Network IDs",
+    "providerHint": "Provider filters use TMDB IDs and the selected region.",
+    "apply": "Apply filters",
+    "clear": "Clear",
+    "results": "{{count}} results",
+    "page": "Page {{page}}",
+    "loadMore": "Load more",
+    "loadingMore": "Loading…",
+    "endOfResults": "You reached the end of this catalog.",
+    "noResults": "No titles match these filters.",
+    "error": "TMDB could not load this catalog.",
+    "retry": "Try again",
+    "offline": "Discover is unavailable while offline.",
+    "apiKeyRequired": "Add a TMDB Read Access Token to use Discover."
   },
   "mediaCard": {
     "noImage": "No Image",

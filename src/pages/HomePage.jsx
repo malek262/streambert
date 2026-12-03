@@ -3,11 +3,13 @@ import { useTranslation } from "react-i18next";
 import MediaCard from "../components/MediaCard";
 import TrendingCarousel from "../components/TrendingCarousel";
 import { PlayIcon, StarIcon } from "../components/Icons";
-import { imgUrl, tmdbFetch } from "../utils/api";
+import { fetchDiscover, imgUrl, tmdbFetch } from "../utils/api";
 import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { isRestricted } from "../utils/ageRating";
 import { storage } from "../utils/storage";
-import { loadHomeLayout, loadHomeViewMode } from "../utils/homeLayout";
+import { HOME_ROWS, loadHomeLayout, loadHomeViewMode } from "../utils/homeLayout";
+import { dedupeMediaItems } from "../utils/discovery.mjs";
+import ShelfHeader from "../components/ShelfHeader";
 
 /**
  * Extract up to `count` unique, recently watched items from the user's
@@ -47,18 +49,30 @@ export default function HomePage({
   onMarkUnwatched,
   history,
   apiKey,
+  onOpenCategory,
 }) {
   const { t } = useTranslation();
   const hero = trending[0];
 
   const [recommendedItems, setRecommendedItems] = useState([]);
   const [topRatedItems, setTopRatedItems] = useState([]);
+  const [customShelfItems, setCustomShelfItems] = useState({});
 
   // Load layout config (order + visibility) once on mount
-  const [layout] = useState(() => loadHomeLayout());
+  const [layout, setLayout] = useState(() => loadHomeLayout());
   const { order: rowOrder, visible: rowVisible } = layout;
 
-  const [viewMode] = useState(() => loadHomeViewMode());
+  const [viewMode, setViewMode] = useState(() => loadHomeViewMode());
+
+  useEffect(() => {
+    const refreshLayout = () => {
+      setLayout(loadHomeLayout());
+      setViewMode(loadHomeViewMode());
+    };
+    window.addEventListener("streambert:home-layout-changed", refreshLayout);
+    return () =>
+      window.removeEventListener("streambert:home-layout-changed", refreshLayout);
+  }, []);
 
   // All items for batch ratings fetch
   const allItems = useMemo(
@@ -68,11 +82,19 @@ export default function HomePage({
       ...trendingTV.map((i) => ({ ...i, media_type: "tv" })),
       ...recommendedItems,
       ...topRatedItems,
+      ...Object.values(customShelfItems).flat(),
     ],
-    [inProgress, trending, trendingTV, recommendedItems, topRatedItems],
+    [
+      inProgress,
+      trending,
+      trendingTV,
+      recommendedItems,
+      topRatedItems,
+      customShelfItems,
+    ],
   );
 
-  const { ratingsMap, ageLimitSetting } = useRatings(allItems);
+  const { ratingsMap, ageLimitSetting } = useRatings(allItems, apiKey);
 
   const getRating = useCallback(
     (item) => getRatingForItem(item, ratingsMap),
@@ -198,13 +220,54 @@ export default function HomePage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiKey, offline]);
 
+  // Home only loads the first small page of built-in TMDB Discover shelves.
+  // Full results and filters are handled by DiscoverPage on demand.
+  useEffect(() => {
+    if (!apiKey || offline) return;
+    const controller = new AbortController();
+    const rows = HOME_ROWS.filter(
+      (row) => row.kind === "discover" && rowVisible[row.id],
+    );
+
+    Promise.all(
+      rows.map(async (row) => {
+        try {
+          const type = row.mediaType === "tv" ? "tv" : "movie";
+          const data = await fetchDiscover(
+            type,
+            { ...row.filters, page: 1 },
+            apiKey,
+            { signal: controller.signal },
+          );
+          return [
+            row.id,
+            dedupeMediaItems(
+              (data.results || []).slice(0, 8).map((item) => ({
+                ...item,
+                media_type: type,
+              })),
+            ),
+          ];
+        } catch (error) {
+          return [row.id, error?.name === "AbortError" ? [] : []];
+        }
+      }),
+    ).then((entries) => {
+      if (!controller.signal.aborted) {
+        setCustomShelfItems(Object.fromEntries(entries));
+      }
+    });
+
+    return () => controller.abort();
+  }, [apiKey, offline, rowVisible]);
+
   // Stable pre-built item arrays for carousels, capped at 10
   const trendingMovieItems = useMemo(
-    () => trending.slice(0, 10).map((i) => ({ ...i, media_type: "movie" })),
+    () => trending.slice(0, 8).map((i) => ({ ...i, media_type: "movie" })),
     [trending],
   );
   const trendingTVItems = useMemo(
-    () => trendingTV.slice(0, 10).map((i) => ({ ...i, media_type: "tv" })),
+    () => trendingTV.slice(0, 8).map((i) => ({ ...i, media_type: "tv" })),
     [trendingTV],
   );
 
@@ -293,17 +356,17 @@ export default function HomePage({
           return (
             <div key="continue" className="section">
               <div className="section-title">{t("home.rows.continue")}</div>
-              <div className="cards-grid">
+              <div className="cards-grid shelf-grid">
                 {inProgress.map((item) => {
-                  const pk =
-                    item.media_type === "movie"
+                  const pk = item._pk ||
+                    (item.media_type === "movie"
                       ? `movie_${item.id}`
-                      : `tv_${item.id}_s${item.season}e${item.episode}`;
+                      : `tv_${item.id}`);
                   const r = getRating(item);
                   const restr = itemRestricted(item);
                   return (
                     <MediaCard
-                      key={`${item.media_type}_${item.id}`}
+                       key={item._pk || `${item.media_type}_${item.id}`}
                       item={item}
                       onClick={() => onSelect(item)}
                       progress={progress[pk] || 0}
@@ -321,11 +384,11 @@ export default function HomePage({
         }
 
         // Render a section as a flat cards-grid (list view)
-        const renderList = (key, title, titleHighlight, items) => {
+        const renderList = (key, title, titleHighlight, items, onViewAll) => {
           if (!items || items.length === 0) return null;
           return (
             <div key={key} className="section">
-              <div className="section-title">
+              <ShelfHeader title={title} onViewAll={onViewAll}>
                 {titleHighlight ? (
                   <>
                     {title}&nbsp;
@@ -336,8 +399,8 @@ export default function HomePage({
                 ) : (
                   title
                 )}
-              </div>
-              <div className="cards-grid">
+              </ShelfHeader>
+              <div className="cards-grid shelf-grid">
                 {items.map((item) => {
                   const type = item.media_type === "tv" ? "tv" : "movie";
                   const rk = `${type}_${item.id}`;
@@ -363,12 +426,18 @@ export default function HomePage({
 
         if (id === "recommended") {
           if (filteredRecommendedItems.length === 0) return null;
-          if (viewMode === "list")
+          if (viewMode === "list" || filteredRecommendedItems.length < 5)
             return renderList(
               "recommended",
               t("home.rows.recommended"),
               null,
               filteredRecommendedItems,
+              () =>
+                onOpenCategory?.({
+                  kind: "recommended",
+                  mediaType: "movie",
+                  title: t("home.rows.recommended"),
+                }),
             );
           return (
             <TrendingCarousel
@@ -377,18 +446,31 @@ export default function HomePage({
               title={t("home.rows.recommended")}
               onSelect={onSelect}
               ratingsMap={enrichedRatingsMap}
+              onViewAll={() =>
+                onOpenCategory?.({
+                  kind: "recommended",
+                  mediaType: "movie",
+                  title: t("home.rows.recommended"),
+                })
+              }
             />
           );
         }
 
         if (id === "trendingMovies") {
           if (trendingMovieItems.length === 0) return null;
-          if (viewMode === "list")
+          if (viewMode === "list" || trendingMovieItems.length < 5)
             return renderList(
               "trendingMovies",
               t("home.rows.trendingMovies"),
               null,
               trendingMovieItems,
+              () =>
+                onOpenCategory?.({
+                  kind: "trending",
+                  mediaType: "movie",
+                  title: t("home.rows.trendingMovies"),
+                }),
             );
           return (
             <TrendingCarousel
@@ -397,18 +479,31 @@ export default function HomePage({
               title={t("home.rows.trendingMovies")}
               onSelect={onSelect}
               ratingsMap={enrichedRatingsMap}
+              onViewAll={() =>
+                onOpenCategory?.({
+                  kind: "trending",
+                  mediaType: "movie",
+                  title: t("home.rows.trendingMovies"),
+                })
+              }
             />
           );
         }
 
         if (id === "trendingTV") {
           if (trendingTVItems.length === 0) return null;
-          if (viewMode === "list")
+          if (viewMode === "list" || trendingTVItems.length < 5)
             return renderList(
               "trendingTV",
               t("home.rows.trendingTV"),
               null,
               trendingTVItems,
+              () =>
+                onOpenCategory?.({
+                  kind: "trending",
+                  mediaType: "tv",
+                  title: t("home.rows.trendingTV"),
+                }),
             );
           return (
             <TrendingCarousel
@@ -417,14 +512,32 @@ export default function HomePage({
               title={t("home.rows.trendingTV")}
               onSelect={onSelect}
               ratingsMap={enrichedRatingsMap}
+              onViewAll={() =>
+                onOpenCategory?.({
+                  kind: "trending",
+                  mediaType: "tv",
+                  title: t("home.rows.trendingTV"),
+                })
+              }
             />
           );
         }
 
         if (id === "topRated") {
           if (topRatedItems.length === 0) return null;
-          if (viewMode === "list")
-            return renderList("topRated", t("home.rows.topRated"), null, topRatedItems);
+          if (viewMode === "list" || topRatedItems.length < 5)
+            return renderList(
+              "topRated",
+              t("home.rows.topRated"),
+              null,
+              topRatedItems,
+              () =>
+                onOpenCategory?.({
+                  kind: "topRated",
+                  mediaType: "movie",
+                  title: t("home.rows.topRated"),
+                }),
+            );
           return (
             <TrendingCarousel
               key="topRated"
@@ -432,6 +545,54 @@ export default function HomePage({
               title={t("home.rows.topRated")}
               onSelect={onSelect}
               ratingsMap={enrichedRatingsMap}
+              onViewAll={() =>
+                onOpenCategory?.({
+                  kind: "topRated",
+                  mediaType: "movie",
+                  title: t("home.rows.topRated"),
+                })
+              }
+            />
+          );
+        }
+
+        const customRow = HOME_ROWS.find((row) => row.id === id);
+        if (customRow?.kind === "discover") {
+          const items = (customShelfItems[id] || []).slice(0, 8);
+          if (items.length === 0) return null;
+          const title = t(customRow.labelKey, customRow.label);
+          if (viewMode === "list" || items.length < 5) {
+            return renderList(
+              id,
+              title,
+              null,
+              items,
+              () =>
+                onOpenCategory?.({
+                  kind: "discover",
+                  id,
+                  mediaType: customRow.mediaType,
+                  title,
+                  filters: customRow.filters,
+                }),
+            );
+          }
+          return (
+            <TrendingCarousel
+              key={id}
+              items={items}
+              title={title}
+              onSelect={onSelect}
+              ratingsMap={enrichedRatingsMap}
+              onViewAll={() =>
+                onOpenCategory?.({
+                  kind: "discover",
+                  id,
+                  mediaType: customRow.mediaType,
+                  title,
+                  filters: customRow.filters,
+                })
+              }
             />
           );
         }
