@@ -4414,7 +4414,7 @@ html[data-win-titlebar][data-maximized] .main {
 /* ── Card rating ────────────────────────────────────────────────────────── */
 /* No box: a star, the value and a small source label sit on a soft scrim at
    the bottom of the poster, the way streaming apps keep artwork clean. */
-.card-poster::after {
+.card-poster--rated::after {
     content: "";
     position: absolute;
     left: 0;

@@ -98,7 +98,7 @@ const MediaCard = memo(function MediaCard({
         onClick={onClick}
         onContextMenu={isUnreleased ? undefined : openMenu}
       >
-        <div className="card-poster">
+        <div className={`card-poster${ratingSource ? " card-poster--rated" : ""}`}>
           {item.poster_path ? (
             <img
               src={imgUrl(item.poster_path, "w342")}
