@@ -93,6 +93,13 @@ contextBridge.exposeInMainWorld("electron", {
     return () => ipcRenderer.removeListener("arabic-stream-expired", h);
   },
 
+  // MDBList (lists, ratings, catalog). Runs in the main process so responses
+  // are cached on disk and the daily request budget is respected.
+  mdblistCall: (op, args, apiKey) =>
+    ipcRenderer.invoke("mdblist-call", { op, args, apiKey }),
+  mdblistQuota: () => ipcRenderer.invoke("mdblist-quota"),
+  mdblistClearCache: () => ipcRenderer.invoke("mdblist-clear-cache"),
+
   // App version (from package.json via Electron)
   getAppVersion: () => ipcRenderer.invoke("get-app-version"),
 

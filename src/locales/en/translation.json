@@ -97,12 +97,33 @@
       "carousel": "Carousel",
       "carouselDesc": "Scrollable spotlight with featured poster",
       "grid": "⊞ Grid",
-      "gridDesc": "Compact grid of all items",
+      "gridDesc": "Two full rows per shelf, no half-empty rows",
       "hideRow": "Hide row",
       "showRow": "Show row",
       "save": "Save Layout",
       "resetDefaults": "Reset defaults",
-      "unsaved": "Unsaved changes"
+      "unsaved": "Unsaved changes",
+      "addRow": "Add row",
+      "removeRow": "Remove row",
+      "removed": "Row removed",
+      "restoreDefaults": "Restore defaults",
+      "addDialogTitle": "Add a row",
+      "addTabMyLists": "My lists",
+      "addTabTop": "Top lists",
+      "addTabSearch": "Search lists",
+      "addTabUrl": "List URL",
+      "addTabExternal": "Imported lists",
+      "searchPlaceholder": "Search public lists…",
+      "urlPlaceholder": "https://mdblist.com/lists/user/list-name or user/list-name",
+      "urlHint": "Public lists work without an API key. Your own lists need an MDBList API key.",
+      "addButton": "Add",
+      "cancel": "Cancel",
+      "noLists": "No lists found",
+      "needsKey": "Add an MDBList API key to load your lists.",
+      "itemsCount": "{{count}} items",
+      "customBadge": "MDBList",
+      "builtinBadge": "Built-in",
+      "genreBadge": "Genre"
     },
     "backup": {
       "onStart": "On App Start",
@@ -407,6 +428,25 @@
       "home": "🏠  Home",
       "history": "🕐  Library / History",
       "downloads": "⬇  Downloads"
+    },
+    "mdblist": {
+      "title": "MDBList",
+      "description": "MDBList adds curated and personal list rows, IMDb ratings on every card, and an IMDb-driven catalog in Discover. Public lists work without a key; ratings, your own lists and the catalog need one (free plan: 1000 requests per day).",
+      "apiKey": "API key",
+      "placeholder": "Paste your MDBList API key",
+      "save": "Save key",
+      "remove": "Remove key",
+      "saved": "Key saved",
+      "verifying": "Checking…",
+      "valid": "Connected as {{username}}",
+      "invalid": "This key was rejected by MDBList",
+      "getKey": "Get a key at mdblist.com/preferences",
+      "quota": "{{remaining}} of {{limit}} requests left today",
+      "quotaUnknown": "Request usage appears after the first call",
+      "clearCache": "Clear MDBList cache",
+      "cacheCleared": "Cache cleared",
+      "rowsTitle": "List rows",
+      "rowsDescription": "Rows below are added to Home. Reorder or hide them in Home Page Layout."
     }
   },
   "closeConfirm": {
@@ -765,7 +805,19 @@
       "koreanTopCinema": "Korean Cinema: Top Rated",
       "koreanDrama": "K-Drama: Popular",
       "koreanRomance": "K-Drama: Romance",
-      "koreanCrime": "K-Drama: Crime & Mystery"
+      "koreanCrime": "K-Drama: Crime & Mystery",
+      "genreActionMovies": "Action & Adventure Movies",
+      "genreThrillerMovies": "Thrillers",
+      "genreHorrorMovies": "Horror",
+      "genreComedyMovies": "Comedies",
+      "genreSciFiMovies": "Sci-Fi & Fantasy Movies",
+      "genreAnimationMovies": "Animated Movies",
+      "genreDocumentaryMovies": "Documentaries",
+      "genreActionTv": "Action & Adventure Series",
+      "genreCrimeTv": "Crime & Mystery Series",
+      "genreComedyTv": "Comedy Series",
+      "genreSciFiTv": "Sci-Fi & Fantasy Series",
+      "genreAnimationTv": "Animated Series"
     },
     "offline": {
       "title": "No internet connection",
@@ -816,21 +868,32 @@
       "huluPopular": "Popular on Hulu",
       "koreanDrama": "Top Korean drama",
       "koreanCrime": "Korean crime & mystery",
-      "koreanCinema": "Top Korean cinema"
+      "koreanCinema": "Top Korean cinema",
+      "topScore": "Top MDBList score"
     },
     "sorts": {
       "popularity.desc": "Most popular",
       "vote_average.desc": "Highest rated",
       "vote_count.desc": "Most rated",
       "primary_release_date.desc": "Newest releases",
-      "primary_release_date.asc": "Oldest releases"
-      ,"popularity.asc": "Least popular"
-      ,"vote_average.asc": "Lowest rated"
-      ,"vote_count.asc": "Fewest votes"
-      ,"revenue.desc": "Highest revenue"
-      ,"revenue.asc": "Lowest revenue"
-      ,"first_air_date.desc": "Newest air dates"
-      ,"first_air_date.asc": "Oldest air dates"
+      "primary_release_date.asc": "Oldest releases",
+      "popularity.asc": "Least popular",
+      "vote_average.asc": "Lowest rated",
+      "vote_count.asc": "Fewest votes",
+      "revenue.desc": "Highest revenue",
+      "revenue.asc": "Lowest revenue",
+      "first_air_date.desc": "Newest air dates",
+      "first_air_date.asc": "Oldest air dates",
+      "popularity": "Most popular",
+      "rating": "Highest rated",
+      "votes": "Most rated",
+      "release": "Newest releases",
+      "score": "MDBList score",
+      "revenue": "Highest revenue",
+      "metacritic": "Metacritic",
+      "tomatoes": "Rotten Tomatoes",
+      "letterboxd": "Letterboxd",
+      "title": "Title (A–Z)"
     },
     "country": "Country",
     "allCountries": "All countries",
@@ -864,7 +927,87 @@
     "error": "TMDB could not load this catalog.",
     "retry": "Try again",
     "offline": "Discover is unavailable while offline.",
-    "apiKeyRequired": "Add a TMDB Read Access Token to use Discover."
+    "apiKeyRequired": "Add a TMDB Read Access Token to use Discover.",
+    "listEyebrow": "MDBLIST",
+    "listSubtitle": "Every title on this list, in its own order",
+    "availability": {
+      "any": "Any availability",
+      "flatrate": "Subscription",
+      "free": "Free",
+      "ads": "With ads",
+      "rent": "Rent",
+      "buy": "Buy"
+    },
+    "builder": {
+      "builderTab": "Builder",
+      "searchTab": "Search",
+      "source": "Source",
+      "addFilter": "Add filter",
+      "remove": "Remove",
+      "copy": "Copy",
+      "copied": "Copied",
+      "copyAll": "Copy all",
+      "clearAll": "Clear all",
+      "reset": "Reset",
+      "search": "Search",
+      "clear": "Clear",
+      "choose": "choose…",
+      "done": "Done",
+      "is": "is",
+      "isNot": "is not",
+      "allRequired": "all required",
+      "mustHaveAll": "Must have all selected genres",
+      "filterOptions": "Filter options…",
+      "noOptions": "No options",
+      "any": "Any",
+      "genre": "Genre",
+      "releaseDate": "Release date",
+      "rating": "TMDB rating",
+      "score": "MDBList score",
+      "votes": "Votes",
+      "language": "Language",
+      "country": "Country",
+      "runtime": "Runtime",
+      "whereToWatch": "Where to watch",
+      "network": "TV network",
+      "adult": "Adult content",
+      "releaseStatus": "Release status",
+      "content": "Content",
+      "ratings": "Ratings",
+      "dates": "Dates",
+      "availability": "Availability",
+      "atLeast": "At least",
+      "atMost": "At most",
+      "from": "From",
+      "to": "To",
+      "until": "Until",
+      "minutes": "min",
+      "ratingHint": "TMDB average (0–10). Titles without a rating are hidden unless the range starts at 0.",
+      "scoreHint": "MDBList score (0–100), a weighted mix of IMDb, Rotten Tomatoes, Metacritic and Letterboxd.",
+      "includeAdult": "Include adult titles",
+      "adultIncluded": "Adult titles included",
+      "includeUnreleased": "Include unreleased titles",
+      "includesUnreleased": "Includes unreleased titles",
+      "releasedOnly": "Released titles only",
+      "releaseStatusHint": "Unreleased titles are hidden by default so shelves never show titles that cannot be played yet.",
+      "ascending": "Ascending",
+      "descending": "Descending",
+      "searchPlaceholder": "Title",
+      "year": "Year",
+      "searchPrompt": "Type a title to search",
+      "mdblistKeyHint": "Add an MDBList API key in Settings to browse the MDBList catalog and IMDb ratings.",
+      "mdblistSource": "Sorted with MDBList data",
+      "catalogLimit": "Your MDBList plan allows {{limit}} distinct catalog queries. Change the filters or wait for the cache to expire.",
+      "quotaExhausted": "The MDBList daily request limit is used up. Cached data is still shown; the quota resets within 24 hours.",
+      "listKeylessNotice": "Public list: shown in list order. Add an MDBList API key in Settings to sort it by IMDb rating, score or release date.",
+      "last": {
+        "30d": "Last 30 days",
+        "90d": "Last 90 days",
+        "1y": "Last year",
+        "3y": "Last 3 years",
+        "10y": "Last 10 years"
+      }
+    }
   },
   "mediaCard": {
     "noImage": "No Image",
@@ -874,7 +1017,9 @@
     "badgeTV": "TV",
     "badgeHD": "HD",
     "markWatched": "✓ Mark as Watched",
-    "markUnwatched": "↩ Mark as Unwatched"
+    "markUnwatched": "↩ Mark as Unwatched",
+    "imdbRating": "IMDb {{rating}}",
+    "tmdbRating": "TMDB {{rating}}"
   },
   "trending": {
     "ageRestricted": "Age-restricted",
@@ -1091,5 +1236,9 @@
       "hint": "Several titles matched. Choose the right one to continue.",
       "cancel": "Cancel"
     }
+  },
+  "ratings": {
+    "loading": "Loading ratings…",
+    "votes": "{{count}} votes"
   }
 }

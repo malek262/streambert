@@ -64,6 +64,8 @@ import DownloadModal from "../components/DownloadModal";
 import TrailerModal from "../components/TrailerModal";
 import BlockedStatsModal from "../components/BlockedStatsModal";
 import { useBlockedStats } from "../utils/useBlockedStats";
+import RatingsPanel from "../components/RatingsPanel";
+import { useMediaRatings } from "../utils/mdblist";
 import {
   storage,
   STORAGE_KEYS,
@@ -1045,6 +1047,11 @@ export default function TVPage({
   }, []);
 
   const d = details || item;
+  const {
+    ratings: mdblistRatings,
+    score: mdblistScore,
+    loading: mdblistRatingsLoading,
+  } = useMediaRatings("tv", item?.id);
   const title = d.name || d.title;
   const year = (d.first_air_date || "").slice(0, 4);
   const status = d.status;
@@ -1960,6 +1967,11 @@ export default function TVPage({
                   )}
                   <span>{status}</span>
                 </div>
+                <RatingsPanel
+                  ratings={mdblistRatings}
+                  score={mdblistScore}
+                  loading={mdblistRatingsLoading}
+                />
                 {rating.cert && (
                   <div
                     className={`age-rating-pill${restricted ? " age-rating-pill--restricted" : ""}`}

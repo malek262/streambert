@@ -27,13 +27,16 @@ import {
   DEFAULT_UPDATE_SOURCE,
 } from "../utils/updates";
 import {
-  HOME_ROWS,
+  addCustomRow,
   loadHomeLayout,
   loadHomeViewMode,
+  removeRow,
   resetHomeLayout,
   saveHomeLayout,
   saveHomeViewMode,
 } from "../utils/homeLayout";
+import MdblistSection from "../components/settings/MdblistSection";
+import AddRowModal from "../components/settings/AddRowModal";
 import { collectBackupData, restoreBackupData } from "../utils/backup";
 import { formatBytes } from "../utils/storage";
 
@@ -769,19 +772,23 @@ function VersionSection() {
 // ── Home Layout Section ───────────────────────────────────────────────────────
 function HomeLayoutSection() {
   const { t } = useTranslation();
-  const [order, setOrder] = useState(() => {
-    const { order: o } = loadHomeLayout();
-    return o;
-  });
-  const [visible, setVisible] = useState(() => {
-    const { visible: v } = loadHomeLayout();
-    return v;
-  });
+  const [layout, setLayout] = useState(() => loadHomeLayout());
+  const [order, setOrder] = useState(layout.order);
+  const [visible, setVisible] = useState(layout.visible);
   const [viewMode, setViewMode] = useState(() => loadHomeViewMode());
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const dragItem = useRef(null);
   const dragOver = useRef(null);
+
+  const reload = () => {
+    const next = loadHomeLayout();
+    setLayout(next);
+    setOrder(next.order);
+    setVisible(next.visible);
+    setDirty(false);
+  };
 
   const handleDragStart = (idx) => {
     dragItem.current = idx;
@@ -818,16 +825,21 @@ function HomeLayoutSection() {
   };
 
   const handleReset = () => {
-    const next = resetHomeLayout();
-    setOrder(next.order);
-    setVisible(next.visible);
-    setViewMode("carousel");
-    setDirty(false);
+    resetHomeLayout();
+    setViewMode("grid");
+    reload();
   };
 
-  const rowLabels = Object.fromEntries(
-    HOME_ROWS.map((r) => [r.id, r.labelKey ? t(r.labelKey) : r.label]),
-  );
+  const handleRemove = (id) => {
+    removeRow(id);
+    reload();
+  };
+
+  const handleAdd = (row) => {
+    addCustomRow(row);
+    setAddOpen(false);
+    reload();
+  };
 
   return (
     <div style={{ marginBottom: 40 }}>
@@ -862,25 +874,25 @@ function HomeLayoutSection() {
         <div style={{ display: "flex", gap: 10 }}>
           {[
             {
+              value: "grid",
+              label: t("settings.homeLayout.grid"),
+              desc: t("settings.homeLayout.gridDesc"),
+            },
+            {
               value: "carousel",
               label: t("settings.homeLayout.carousel"),
               desc: t("settings.homeLayout.carouselDesc"),
             },
-            {
-              value: "list",
-              label: t("settings.homeLayout.grid"),
-              desc: t("settings.homeLayout.gridDesc"),
-            },
           ].map(({ value, label, desc }) => (
             <button
               key={value}
-               onClick={() => {
-                 setViewMode(value);
-                 setDirty(true);
-               }}
+              onClick={() => {
+                setViewMode(value);
+                setDirty(true);
+              }}
               style={{
                 flex: 1,
-                maxWidth: 220,
+                maxWidth: 240,
                 padding: "10px 14px",
                 borderRadius: 8,
                 border: `2px solid ${viewMode === value ? "var(--red)" : "var(--border)"}`,
@@ -910,67 +922,110 @@ function HomeLayoutSection() {
           display: "flex",
           flexDirection: "column",
           gap: 8,
-          maxWidth: 480,
+          maxWidth: 520,
         }}
       >
-        {order.map((id, idx) => (
-          <div
-            key={id}
-            draggable
-            onDragStart={() => handleDragStart(idx)}
-            onDragEnter={() => handleDragEnter(idx)}
-            onDragEnd={handleDragEnd}
-            onDragOver={(e) => e.preventDefault()}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 12,
-              background: "var(--surface)",
-              border: "1px solid var(--border)",
-              borderRadius: 8,
-              padding: "10px 14px",
-              cursor: "grab",
-              opacity: visible[id] ? 1 : 0.45,
-              transition: "opacity 0.2s",
-              userSelect: "none",
-            }}
-          >
-            {/* Drag handle */}
-            <span
+        {order.map((id, idx) => {
+          const row = layout.rowById[id];
+          if (!row) return null;
+          const label = row.labelKey ? t(row.labelKey, row.label) : row.label;
+          return (
+            <div
+              key={id}
+              draggable
+              onDragStart={() => handleDragStart(idx)}
+              onDragEnter={() => handleDragEnter(idx)}
+              onDragEnd={handleDragEnd}
+              onDragOver={(e) => e.preventDefault()}
               style={{
-                color: "var(--text3)",
-                fontSize: 16,
-                lineHeight: 1,
-                flexShrink: 0,
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                background: "var(--surface)",
+                border: "1px solid var(--border)",
+                borderRadius: 8,
+                padding: "10px 14px",
+                cursor: "grab",
+                opacity: visible[id] ? 1 : 0.45,
+                transition: "opacity 0.2s",
+                userSelect: "none",
               }}
             >
-              ⠿
-            </span>
+              {/* Drag handle */}
+              <span
+                style={{
+                  color: "var(--text3)",
+                  fontSize: 16,
+                  lineHeight: 1,
+                  flexShrink: 0,
+                }}
+              >
+                ⠿
+              </span>
 
-            {/* Label */}
-            <span
-              style={{
-                flex: 1,
-                fontSize: 14,
-                fontWeight: 500,
-                color: "var(--text)",
-              }}
-            >
-              {rowLabels[id] || id}
-            </span>
+              {/* Label */}
+              <span
+                style={{
+                  flex: 1,
+                  fontSize: 14,
+                  fontWeight: 500,
+                  color: "var(--text)",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+                title={label}
+              >
+                {label}
+                {row.kind === "mdblist" && (
+                  <span
+                    style={{
+                      marginLeft: 8,
+                      fontSize: 10,
+                      fontWeight: 700,
+                      letterSpacing: "0.04em",
+                      color: "#f5c518",
+                      border: "1px solid color-mix(in srgb, #f5c518 45%, var(--border))",
+                      borderRadius: 4,
+                      padding: "1px 5px",
+                    }}
+                  >
+                    {t("settings.homeLayout.customBadge")}
+                  </span>
+                )}
+              </span>
 
-            {/* Toggle */}
-            <Toggle
-              value={visible[id]}
-              onChange={() => toggleVisible(id)}
-              title={
-                visible[id]
-                  ? t("settings.homeLayout.hideRow")
-                  : t("settings.homeLayout.showRow")
-              }
-            />
-          </div>
-        ))}
+              {/* Toggle */}
+              <Toggle
+                value={visible[id]}
+                onChange={() => toggleVisible(id)}
+                title={
+                  visible[id]
+                    ? t("settings.homeLayout.hideRow")
+                    : t("settings.homeLayout.showRow")
+                }
+              />
+
+              {/* Remove */}
+              <button
+                type="button"
+                onClick={() => handleRemove(id)}
+                title={t("settings.homeLayout.removeRow")}
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: "var(--text3)",
+                  fontSize: 16,
+                  lineHeight: 1,
+                  cursor: "pointer",
+                  padding: "2px 4px",
+                }}
+              >
+                ×
+              </button>
+            </div>
+          );
+        })}
       </div>
 
       <div
@@ -979,10 +1034,14 @@ function HomeLayoutSection() {
           display: "flex",
           alignItems: "center",
           gap: 12,
+          flexWrap: "wrap",
         }}
       >
         <button className="btn btn-primary" onClick={handleSave}>
           {t("settings.homeLayout.save")}
+        </button>
+        <button className="btn btn-secondary" onClick={() => setAddOpen(true)}>
+          + {t("settings.homeLayout.addRow")}
         </button>
         <button className="btn btn-ghost" onClick={handleReset}>
           {t("settings.homeLayout.resetDefaults")}
@@ -998,6 +1057,10 @@ function HomeLayoutSection() {
           </span>
         )}
       </div>
+
+      {addOpen && (
+        <AddRowModal onAdd={handleAdd} onClose={() => setAddOpen(false)} />
+      )}
     </div>
   );
 }
@@ -2719,6 +2782,11 @@ const SECTION_NAV = [
       "pg",
       "fsk",
       "adults",
+      "mdblist",
+      "imdb",
+      "list",
+      "lists",
+      "api key",
     ],
   },
   {
@@ -3941,6 +4009,8 @@ export default function SettingsPage({
               </div>
             </div>
           </div>
+
+          <MdblistSection />
         </div>
 
         {/* ══════════════════════════════════════════════════════════════════ */}

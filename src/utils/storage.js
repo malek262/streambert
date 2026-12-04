@@ -59,6 +59,13 @@ export const STORAGE_KEYS = {
   HOME_ROW_VISIBLE: "homeRowVisible",
   HOME_VIEW_MODE: "homeViewMode",
   HOME_CUSTOM_SHELVES: "homeCustomShelves",
+  // Rows the user added (MDBList lists) and built-in rows they removed
+  HOME_CUSTOM_ROWS: "homeCustomRows",
+  HOME_REMOVED_ROWS: "homeRemovedRows",
+  // MDBList integration
+  MDBLIST_API_KEY: "mdblistApiKey",
+  MDBLIST_ROWS_ENABLED: "mdblistRowsEnabled",
+  MDBLIST_HIDE_UNRELEASED: "mdblistHideUnreleased",
   AUTO_CHECK_UPDATES: "autoCheckUpdates",
   INVIDIOUS_BASE: "invidiousBase",
   // Subtitle settings

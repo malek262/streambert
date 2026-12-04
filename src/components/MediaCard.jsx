@@ -9,6 +9,7 @@ import {
   RatingShieldIcon,
   RatingLockIcon,
 } from "./Icons";
+import StarRating from "./StarRating";
 
 const MediaCard = memo(function MediaCard({
   item,
@@ -19,12 +20,21 @@ const MediaCard = memo(function MediaCard({
   onMarkUnwatched,
   ageRating,
   restricted,
+  imdbRating,
 }) {
   const { t } = useTranslation();
   const title = item.title || item.name;
   const year = (item.release_date || item.first_air_date || "").slice(0, 4);
   const isTV = item.media_type === "tv";
   const isAnime = isAnimeContent(item);
+
+  // IMDb first (MDBList), TMDB as the fallback when no MDBList data exists.
+  const imdb = Number(imdbRating);
+  const hasImdb = Number.isFinite(imdb) && imdb > 0;
+  const tmdb = Number(item.vote_average);
+  const hasTmdb = Number.isFinite(tmdb) && tmdb > 0;
+  const ratingSource = hasImdb ? "imdb" : hasTmdb ? "tmdb" : null;
+  const ratingValue = hasImdb ? imdb : hasTmdb ? tmdb : null;
 
   // Unreleased detection
   const rawDate = item.release_date || item.first_air_date;
@@ -137,6 +147,21 @@ const MediaCard = memo(function MediaCard({
           {!isUnreleased && isWatched && (
             <div className="card-watched-badge">
               <WatchedIcon size={26} />
+            </div>
+          )}
+          {ratingSource && (
+            <div
+              className={`card-rating card-rating--${ratingSource}`}
+              title={
+                ratingSource === "imdb"
+                  ? t("mediaCard.imdbRating", { rating: ratingValue.toFixed(1) })
+                  : t("mediaCard.tmdbRating", { rating: ratingValue.toFixed(1) })
+              }
+            >
+              <span className="card-rating__source">
+                {ratingSource === "imdb" ? "IMDb" : "TMDB"}
+              </span>
+              <StarRating value={ratingValue} size={9} />
             </div>
           )}
         </div>

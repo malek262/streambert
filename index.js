@@ -47,6 +47,7 @@ const subtitlesIpc = require("./src/ipc/subtitles");
 const hianimeIpc = require("./src/ipc/hianime");
 const arabicSourcesIpc = require("./src/ipc/arabicSources");
 const arabicPlayerIpc = require("./src/ipc/arabicPlayer");
+const mdblistIpc = require("./src/ipc/mdblist");
 const playerIpc = require("./src/ipc/player");
 const discordRpc = require("./src/ipc/discordRpc");
 
@@ -635,6 +636,7 @@ subtitlesIpc.register({
 });
 hianimeIpc.register();
 arabicSourcesIpc.register();
+mdblistIpc.register();
 arabicPlayerIpc.setExpiredHandler((payload) => {
   const mw = getMainWindow();
   if (mw && !mw.isDestroyed()) {

@@ -1,33 +1,45 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import MediaCard from "../components/MediaCard";
-import TmdbFilters from "../components/TmdbFilters";
+import DiscoverBuilder from "../components/discover/DiscoverBuilder";
 import { BackIcon, ChevronRightIcon } from "../components/Icons";
 import { fetchDiscover, tmdbFetch } from "../utils/api";
+import { dedupeMediaItems, MOVIE_GENRES, TV_GENRES } from "../utils/discovery.mjs";
 import {
-  dedupeMediaItems,
-  getDiscoverSorts,
-  hasNextPage,
-  normalizeDiscoverFilters,
-} from "../utils/discovery.mjs";
+  applyPreset,
+  catalogEntries,
+  createModel,
+  fromTmdbFilters,
+  getPresets,
+  hasCustomFilters,
+  LIST_FILTER_KEYS,
+  switchBackend,
+  toListSort,
+  toMdblistParams,
+  toTmdbFilters,
+} from "../utils/discoveryModel.mjs";
+import {
+  fetchListItems,
+  getMdblistKey,
+  hydrateItems,
+  isUnreleased,
+  mdblistCall,
+  rememberListRatings,
+  useMdblistRatings,
+} from "../utils/mdblist";
 import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { isRestricted } from "../utils/ageRating";
 
-const DEFAULT_FILTERS = normalizeDiscoverFilters();
+const LIST_PAGE_SIZE = 60;
+const CATALOG_PAGE_SIZE = 40;
+const MIN_RELEASED_ITEMS = 20;
+const MAX_BACKFILL_PAGES = 3;
 
-function addMediaType(results, mediaType) {
-  return (results || []).map((item) => ({ ...item, media_type: mediaType }));
-}
+const withType = (items, mediaType) =>
+  (items || []).map((item) => ({ ...item, media_type: mediaType }));
 
-function hasActiveFilters(filters) {
-  return Object.entries(filters).some(([key, value]) => {
-    if (key === "sortBy") return value !== DEFAULT_FILTERS.sortBy;
-    if (key === "watchRegion") return value !== DEFAULT_FILTERS.watchRegion;
-    if (key === "genreMatch") return value !== DEFAULT_FILTERS.genreMatch;
-    if (key === "includeAdult") return value === true;
-    return value !== "";
-  });
-}
+const releasedOnly = (items, model) =>
+  model.releasedOnly ? items.filter((item) => !isUnreleased(item)) : items;
 
 function getRecommendationSources(history = []) {
   const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
@@ -56,28 +68,297 @@ export default function DiscoverPage({
   history = [],
 }) {
   const { t } = useTranslation();
+  const isList = category?.kind === "mdblist";
+  const canSwitchType =
+    isList ||
+    category?.kind === "topRated" ||
+    category?.kind === "recommended" ||
+    (category?.kind === "discover" && !category?.id);
+
   const [mediaType, setMediaType] = useState(
     category?.mediaType === "tv" ? "tv" : "movie",
   );
-  const [filters, setFilters] = useState(() =>
-    normalizeDiscoverFilters(category?.filters || {}),
+  const [mode, setMode] = useState("browse");
+  const initialModel = useCallback(
+    () =>
+      category?.filters
+        ? fromTmdbFilters(category.filters)
+        : createModel({ backend: isList ? "mdblist" : "tmdb" }),
+    [category?.filters, isList],
   );
-  const [appliedFilters, setAppliedFilters] = useState(filters);
+  const [draft, setDraft] = useState(initialModel);
+  const [applied, setApplied] = useState(draft);
   const [items, setItems] = useState([]);
-  const [page, setPage] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
-  const [totalResults, setTotalResults] = useState(0);
+  const [pager, setPager] = useState({ kind: "page", value: 0, next: 1 });
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
+  const [hasKey, setHasKey] = useState(false);
+  const [mdblistGenres, setMdblistGenres] = useState([]);
+  const [query, setQuery] = useState("");
+  const [searchYear, setSearchYear] = useState("");
+  const [searchToken, setSearchToken] = useState(0);
+
   const requestId = useRef(0);
-  const requestController = useRef(null);
+  const controllerRef = useRef(null);
 
-  const allItems = useMemo(() => items, [items]);
-  const { ratingsMap, ageLimitSetting } = useRatings(allItems, apiKey);
+  const { ratingsMap, ageLimitSetting } = useRatings(items, apiKey);
+  const { ratings: mdblistRatings } = useMdblistRatings(items);
 
-  const loadPage = useCallback(
-    async (nextPage, append, signal) => {
+  useEffect(() => {
+    let cancelled = false;
+    getMdblistKey().then((key) => {
+      if (!cancelled) setHasKey(Boolean(key));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // MDBList genre vocabulary (slugs) for the catalog backend.
+  useEffect(() => {
+    if (!hasKey || isList) return undefined;
+    let cancelled = false;
+    mdblistCall("genres", {}).then((result) => {
+      if (cancelled || !result.ok) return;
+      const rows = Array.isArray(result.data) ? result.data : [];
+      setMdblistGenres(
+        rows
+          .filter((row) => row?.slug && row?.title)
+          .map((row) => ({ id: row.slug, name: row.title })),
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasKey, isList]);
+
+  const genres = useMemo(() => {
+    if (applied.backend === "mdblist") return mdblistGenres;
+    return mediaType === "tv" ? TV_GENRES : MOVIE_GENRES;
+  }, [applied.backend, mdblistGenres, mediaType]);
+
+  const presets = useMemo(
+    () => getPresets(applied.backend, mediaType),
+    [applied.backend, mediaType],
+  );
+
+  // ── Fetchers ───────────────────────────────────────────────────────────────
+
+  const fetchTmdbCategory = useCallback(
+    async (model, type, startPage, signal) => {
+      const path =
+        category?.kind === "topRated"
+          ? `/${type}/top_rated`
+          : `/${type === "tv" ? "trending/tv" : "trending/movie"}/week`;
+      // TMDB lists upcoming titles in trending / top rated; drop them and
+      // backfill from the following pages so the grid is not left half empty.
+      let collected = [];
+      let page = startPage;
+      for (let step = 0; step < MAX_BACKFILL_PAGES; step += 1) {
+        const data = await tmdbFetch(`${path}?page=${page}`, apiKey, { signal });
+        collected = dedupeMediaItems([
+          ...collected,
+          ...releasedOnly(withType(data?.results, type), model),
+        ]);
+        const totalPages = Math.min(data?.total_pages || 1, 500);
+        if (collected.length >= MIN_RELEASED_ITEMS || page >= totalPages) break;
+        page += 1;
+      }
+      return {
+        items: collected,
+        hasMore: true,
+        pager: { kind: "page", value: page, next: page + 1 },
+      };
+    },
+    [apiKey, category?.kind],
+  );
+
+  const fetchRecommendations = useCallback(
+    async (type, signal) => {
+      const sources = getRecommendationSources(history);
+      if (!sources.length) return { items: [], hasMore: false, pager: null };
+      const groups = await Promise.all(
+        sources.map(async (source) => {
+          const sourceType = source.media_type === "tv" ? "tv" : "movie";
+          try {
+            const recommendations = await tmdbFetch(
+              `/${sourceType}/${source.id}/recommendations?page=1`,
+              apiKey,
+              { signal },
+            );
+            if (recommendations?.results?.length) {
+              return withType(recommendations.results, sourceType);
+            }
+            const similar = await tmdbFetch(
+              `/${sourceType}/${source.id}/similar?page=1`,
+              apiKey,
+              { signal },
+            );
+            return withType(similar?.results, sourceType);
+          } catch (sourceError) {
+            if (sourceError?.name === "AbortError") throw sourceError;
+            return [];
+          }
+        }),
+      );
+      const watchedKeys = new Set(
+        (history || []).map((entry) => `${entry.media_type || "movie"}_${entry.id}`),
+      );
+      const items = dedupeMediaItems(groups.flat()).filter(
+        (item) =>
+          item.media_type === type &&
+          !watchedKeys.has(`${item.media_type}_${item.id}`),
+      );
+      return { items, hasMore: false, pager: null };
+    },
+    [apiKey, history],
+  );
+
+  const fetchTmdbDiscover = useCallback(
+    async (model, type, page, signal) => {
+      const data = await fetchDiscover(
+        type,
+        toTmdbFilters(model, type, page),
+        apiKey,
+        { signal },
+      );
+      return {
+        items: releasedOnly(withType(data?.results, type), model),
+        hasMore: (data?.page || page) < Math.min(data?.total_pages || 1, 500),
+        pager: {
+          kind: "page",
+          value: data?.page || page,
+          next: (data?.page || page) + 1,
+        },
+      };
+    },
+    [apiKey],
+  );
+
+  const fetchCatalog = useCallback(
+    async (model, type, cursor, signal) => {
+      const params = toMdblistParams(model, type, {
+        limit: CATALOG_PAGE_SIZE,
+        cursor,
+      });
+      const result = await mdblistCall("catalog", params);
+      if (!result.ok) {
+        const catalogError = new Error(result.error || "MDBList catalog failed");
+        catalogError.status = result.status;
+        catalogError.retryAfter = result.retryAfter;
+        catalogError.catalogLimit = result.catalogLimit;
+        throw catalogError;
+      }
+      const entries = catalogEntries(result.data, type);
+      const hydrated = await hydrateItems(entries, apiKey, { signal });
+      return {
+        items: releasedOnly(hydrated, model),
+        hasMore: result.data?.pagination?.has_more === true,
+        pager: {
+          kind: "cursor",
+          value: cursor || null,
+          next: result.data?.pagination?.next_cursor || null,
+        },
+      };
+    },
+    [apiKey],
+  );
+
+  const fetchList = useCallback(
+    async (model, offset, signal) => {
+      const row = category?.row;
+      const { sort, order } = toListSort(model);
+      const result = await fetchListItems(row?.list, {
+        limit: LIST_PAGE_SIZE,
+        offset,
+        sort: sort === "rank" ? undefined : sort,
+        order,
+      });
+      if (!result.ok) {
+        const listError = new Error(result.error || "List unavailable");
+        listError.status = result.status;
+        throw listError;
+      }
+      rememberListRatings(result.items);
+      const wanted =
+        category?.mediaType === "mixed"
+          ? null
+          : mediaType === "tv"
+            ? "show"
+            : "movie";
+      const entries = wanted
+        ? result.items.filter((entry) => entry.mediatype === wanted)
+        : result.items;
+      const hydrated = await hydrateItems(entries, apiKey, {
+        signal,
+        limit: LIST_PAGE_SIZE,
+      });
+      return {
+        items: releasedOnly(hydrated, model),
+        hasMore: result.hasMore,
+        pager: { kind: "offset", value: offset, next: offset + LIST_PAGE_SIZE },
+      };
+    },
+    [apiKey, category?.mediaType, category?.row, mediaType],
+  );
+
+  const fetchSearch = useCallback(
+    async (signal) => {
+      const text = query.trim();
+      if (!text) return { items: [], hasMore: false, pager: null };
+
+      if (applied.backend === "mdblist" && hasKey) {
+        const response = await mdblistCall("search", {
+          type: mediaType === "tv" ? "show" : "movie",
+          query: text,
+          year: searchYear ? Number(searchYear) : undefined,
+          limit: 60,
+        });
+        if (!response.ok) {
+          const searchError = new Error(response.error || "Search failed");
+          searchError.status = response.status;
+          throw searchError;
+        }
+        const entries = (response.data?.search || []).map((row, index) => ({
+          id: Number(row?.ids?.tmdbid ?? row?.ids?.tmdb),
+          ids: { tmdb: Number(row?.ids?.tmdbid ?? row?.ids?.tmdb) },
+          mediatype: row?.type === "show" ? "show" : "movie",
+          title: row?.title,
+          release_year: Number(row?.year) || null,
+          rank: index + 1,
+          ratings: null,
+        }));
+        const hydrated = await hydrateItems(entries, apiKey, {
+          signal,
+          limit: 60,
+        });
+        return {
+          items: releasedOnly(hydrated, applied),
+          hasMore: false,
+          pager: null,
+        };
+      }
+
+      const params = new URLSearchParams({ query: text, page: "1" });
+      if (searchYear) params.set("year", searchYear);
+      const data = await tmdbFetch(
+        `/search/${mediaType}?${params.toString()}`,
+        apiKey,
+        { signal },
+      );
+      return {
+        items: releasedOnly(withType(data?.results, mediaType), applied),
+        hasMore: (data?.page || 1) < Math.min(data?.total_pages || 1, 500),
+        pager: { kind: "page", value: 1, next: 2 },
+      };
+    },
+    [apiKey, applied, hasKey, mediaType, query, searchYear],
+  );
+
+  const load = useCallback(
+    async ({ append = false, signal }) => {
       if (!apiKey || offline) {
         setLoading(false);
         setLoadingMore(false);
@@ -89,87 +370,48 @@ export default function DiscoverPage({
       setError(null);
 
       try {
-        const useRecommendations =
-          category?.kind === "recommended" && !hasActiveFilters(appliedFilters);
-        const recommendationSources = useRecommendations
-          ? getRecommendationSources(history)
-          : [];
-        const useDiscover =
-          category?.kind === "discover" || hasActiveFilters(appliedFilters);
-        const path = useDiscover || useRecommendations
-          ? null
-          : category?.kind === "topRated"
-            ? `/${mediaType}/top_rated?page=${nextPage}`
-            : `/${mediaType === "tv" ? "trending/tv" : "trending/movie"}/week?page=${nextPage}`;
-        const data = useRecommendations
-          ? await Promise.all(
-              recommendationSources.map(async (source) => {
-                const type = source.media_type === "tv" ? "tv" : "movie";
-                try {
-                  const recommendations = await tmdbFetch(
-                    `/${type}/${source.id}/recommendations?page=${nextPage}`,
-                    apiKey,
-                    { signal },
-                  );
-                  const results = recommendations?.results || [];
-                  if (results.length > 0) {
-                    return results.map((item) => ({
-                      ...item,
-                      media_type: type,
-                    }));
-                  }
-                  const similar = await tmdbFetch(
-                    `/${type}/${source.id}/similar?page=${nextPage}`,
-                    apiKey,
-                    { signal },
-                  );
-                  return (similar?.results || []).map((item) => ({
-                    ...item,
-                    media_type: type,
-                  }));
-                } catch (sourceError) {
-                  if (sourceError?.name === "AbortError") throw sourceError;
-                  return [];
-                }
-              }),
-            ).then((groups) => ({
-              page: nextPage,
-              total_pages: recommendationSources.length > 0 ? 5 : 1,
-              results: dedupeMediaItems(groups.flat()).filter(
-                (item) =>
-                  item.media_type === mediaType &&
-                  !history.some(
-                    (entry) =>
-                      entry.id === item.id &&
-                      (entry.media_type || "movie") === item.media_type,
-                  ),
-              ),
-            }))
-          : useDiscover
-          ? await fetchDiscover(
-              mediaType,
-              { ...appliedFilters, page: nextPage },
-              apiKey,
-              { signal },
-            )
-          : await tmdbFetch(path, apiKey, { signal });
+        let result;
+        if (mode === "search") {
+          result = await fetchSearch(signal);
+        } else if (isList) {
+          result = await fetchList(applied, append ? pager.next : 0, signal);
+        } else if (category?.kind === "recommended" && !hasCustomFilters(applied)) {
+          result = await fetchRecommendations(mediaType, signal);
+        } else if (
+          (category?.kind === "trending" || category?.kind === "topRated") &&
+          !hasCustomFilters(applied)
+        ) {
+          result = await fetchTmdbCategory(
+            applied,
+            mediaType,
+            append ? pager.next : 1,
+            signal,
+          );
+        } else if (applied.backend === "mdblist" && hasKey) {
+          result = await fetchCatalog(
+            applied,
+            mediaType,
+            append ? pager.next : undefined,
+            signal,
+          );
+        } else {
+          result = await fetchTmdbDiscover(
+            applied,
+            mediaType,
+            append ? pager.next : 1,
+            signal,
+          );
+        }
 
         if (id !== requestId.current) return;
-        const normalized = dedupeMediaItems(
-          category?.kind === "recommended" && !hasActiveFilters(appliedFilters)
-            ? data?.results || []
-            : addMediaType(data?.results, mediaType),
-        );
         setItems((previous) =>
-          append ? dedupeMediaItems([...previous, ...normalized]) : normalized,
+          append ? dedupeMediaItems([...previous, ...result.items]) : result.items,
         );
-        setPage(data?.page || nextPage);
-        setTotalPages(Math.min(data?.total_pages || 1, 500));
-        setTotalResults(data?.total_results || 0);
+        setPager(result.pager || { kind: "none", value: 0, next: null });
+        setHasMore(result.hasMore === true);
       } catch (err) {
-        if (err?.name !== "AbortError" && id === requestId.current) {
-          setError(err);
-        }
+        if (err?.name === "AbortError" || id !== requestId.current) return;
+        setError(err);
       } finally {
         if (id === requestId.current) {
           setLoading(false);
@@ -177,89 +419,96 @@ export default function DiscoverPage({
         }
       }
     },
-    [apiKey, appliedFilters, category?.kind, history, mediaType, offline],
+    [
+      apiKey,
+      applied,
+      category?.kind,
+      fetchCatalog,
+      fetchList,
+      fetchRecommendations,
+      fetchSearch,
+      fetchTmdbCategory,
+      fetchTmdbDiscover,
+      hasKey,
+      isList,
+      mediaType,
+      mode,
+      offline,
+      pager.next,
+    ],
   );
 
+  // Reload whenever the applied query changes.
   useEffect(() => {
     const controller = new AbortController();
-    requestController.current = controller;
+    controllerRef.current = controller;
     setItems([]);
-    setPage(0);
-    setTotalResults(0);
-    loadPage(1, false, controller.signal);
+    setPager({ kind: "page", value: 0, next: 1 });
+    load({ append: false, signal: controller.signal });
     return () => {
       controller.abort();
-      requestController.current?.abort();
-      if (requestController.current === controller) {
-        requestController.current = null;
-      }
       requestId.current += 1;
     };
-  }, [loadPage, category?.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applied, mediaType, mode, isList, searchToken, category?.id, hasKey]);
 
-  const applyFilters = useCallback(
-    (nextFilters = filters) => {
-      setAppliedFilters(normalizeDiscoverFilters(nextFilters));
-    },
-    [filters],
-  );
-
-  const clearFilters = useCallback(() => {
-    const next = normalizeDiscoverFilters({});
-    setFilters(next);
-    setAppliedFilters(next);
+  const apply = useCallback((next) => {
+    setDraft(next);
+    setApplied(next);
   }, []);
 
-  const resetFilters = useCallback(() => {
-    const next = normalizeDiscoverFilters(category?.filters || {});
-    setFilters(next);
-    setAppliedFilters(next);
-  }, [category?.filters]);
+  const reset = useCallback(() => {
+    const next = initialModel();
+    setDraft(next);
+    setApplied(next);
+  }, [initialModel]);
 
-  const switchMediaType = useCallback((nextType) => {
-    const currentSort = appliedFilters.sortBy;
-    const translatedSort =
-      nextType === "tv"
-        ? currentSort.replace("primary_release_date", "first_air_date")
-        : currentSort.replace("first_air_date", "primary_release_date");
-    const nextSort = getDiscoverSorts(nextType).includes(translatedSort)
-      ? translatedSort
-      : "popularity.desc";
-    setMediaType(nextType);
-    setFilters((current) => ({
-      ...current,
-      sortBy: nextSort,
-      withGenres: "",
-      withoutGenres: "",
-      networks: "",
-      releaseDateGte: "",
-      releaseDateLte: "",
-    }));
-    setAppliedFilters((current) => ({
-      ...current,
-      sortBy: nextSort,
-      withGenres: "",
-      withoutGenres: "",
-      networks: "",
-      releaseDateGte: "",
-      releaseDateLte: "",
-    }));
-  }, [appliedFilters.sortBy]);
+  const changeMediaType = useCallback(
+    (type) => {
+      setMediaType(type);
+      const next = { ...draft, network: type === "tv" ? draft.network : "" };
+      setDraft(next);
+      setApplied(next);
+    },
+    [draft],
+  );
+
+  const changeBackend = useCallback(
+    (backend) => {
+      const next = switchBackend(draft, backend);
+      setDraft(next);
+      setApplied(next);
+    },
+    [draft],
+  );
+
+  const onPreset = useCallback(
+    (preset) => {
+      const next = applyPreset(applied, preset, mediaType);
+      setDraft(next);
+      setApplied(next);
+    },
+    [applied, mediaType],
+  );
 
   const loadMore = () => {
-    if (!loadingMore && !loading && hasNextPage(page, totalPages)) {
-      requestController.current?.abort();
-      const controller = new AbortController();
-      requestController.current = controller;
-      loadPage(page + 1, true, controller.signal);
-    }
+    if (loadingMore || loading || !hasMore || pager.next == null) return;
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    load({ append: true, signal: controller.signal });
   };
 
   const title = category?.title || t("discover.title");
-  const canSwitchMediaType =
-    category?.kind === "topRated" ||
-    category?.kind === "recommended" ||
-    (category?.kind === "discover" && !category?.id);
+  const errorText = error
+    ? error.status === 403 && error.catalogLimit
+      ? t("discover.builder.catalogLimit", { limit: error.catalogLimit })
+      : error.status === 429
+        ? t("discover.builder.quotaExhausted")
+        : error.message || t("discover.error")
+    : null;
+
+  const notice = isList && !hasKey ? t("discover.builder.listKeylessNotice") : null;
 
   return (
     <div className="discover-page fade-in">
@@ -268,47 +517,63 @@ export default function DiscoverPage({
           <BackIcon /> {t("discover.back")}
         </button>
         <div>
-          <div className="discover-eyebrow">{t("discover.eyebrow")}</div>
+          <div className="discover-eyebrow">
+            {isList ? t("discover.listEyebrow") : t("discover.eyebrow")}
+          </div>
           <h1 className="discover-title">{title}</h1>
           <div className="discover-subtitle">
-            {t(mediaType === "tv" ? "discover.seriesSubtitle" : "discover.movieSubtitle")}
+            {isList
+              ? t("discover.listSubtitle")
+              : t(
+                  mediaType === "tv"
+                    ? "discover.seriesSubtitle"
+                    : "discover.movieSubtitle",
+                )}
           </div>
-          {canSwitchMediaType && (
-            <div className="discover-type-switch" role="group">
-              {["movie", "tv"].map((type) => (
-                <button
-                  type="button"
-                  key={type}
-                  className={mediaType === type ? "active" : ""}
-                  onClick={() => switchMediaType(type)}
-                >
-                  {t(type === "tv" ? "common.series" : "common.movie")}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
       </div>
 
       {!offline && apiKey && (
-        <TmdbFilters
+        <DiscoverBuilder
           mediaType={mediaType}
-          value={filters}
-          onChange={setFilters}
-          onApply={applyFilters}
-          onClear={clearFilters}
-          onReset={category?.filters ? resetFilters : null}
-          presetBaseFilters={category?.filters || {}}
+          onMediaTypeChange={canSwitchType ? changeMediaType : undefined}
+          mode={mode}
+          onModeChange={setMode}
+          model={draft}
+          onChange={setDraft}
+          onApply={apply}
+          onReset={reset}
+          canReset={Boolean(category?.filters)}
+          genres={genres}
           apiKey={apiKey}
+          hasMdblistKey={hasKey}
+          backend={draft.backend}
+          onBackendChange={changeBackend}
+          showBackendSwitch={!isList}
+          availableFilters={isList ? LIST_FILTER_KEYS : null}
+          presets={isList ? [] : presets}
+          onPreset={onPreset}
+          query={query}
+          onQueryChange={setQuery}
+          searchYear={searchYear}
+          onSearchYearChange={setSearchYear}
+          onSearchSubmit={() => setSearchToken((token) => token + 1)}
+          loading={loading}
         />
       )}
 
-      {error && (
+      {notice && <div className="discover-state discover-state--info">{notice}</div>}
+
+      {errorText && (
         <div className="discover-state discover-state--error">
-          <span>{t("discover.error")}</span>
+          <span>{errorText}</span>
           <button
             className="btn btn-secondary"
-            onClick={() => applyFilters(appliedFilters)}
+            onClick={() => {
+              const controller = new AbortController();
+              controllerRef.current = controller;
+              load({ append: false, signal: controller.signal });
+            }}
           >
             {t("discover.retry")}
           </button>
@@ -316,25 +581,37 @@ export default function DiscoverPage({
       )}
 
       {loading ? (
-        <div className="loader"><div className="spinner" /></div>
+        <div className="loader">
+          <div className="spinner" />
+        </div>
       ) : !apiKey || offline ? (
         <div className="discover-state">
           <span>{t(offline ? "discover.offline" : "discover.apiKeyRequired")}</span>
         </div>
       ) : items.length === 0 ? (
-        <div className="discover-state"><span>{t("discover.noResults")}</span></div>
+        <div className="discover-state">
+          <span>
+            {mode === "search" && !query.trim()
+              ? t("discover.builder.searchPrompt")
+              : t("discover.noResults")}
+          </span>
+        </div>
       ) : (
         <>
           <div className="discover-results-meta">
-            <span>{t("discover.results", { count: totalResults || items.length })}</span>
-            <span>{t("discover.page", { page })}</span>
+            <span>{t("discover.results", { count: items.length })}</span>
+            {applied.backend === "mdblist" && !isList && (
+              <span>{t("discover.builder.mdblistSource")}</span>
+            )}
           </div>
           <div className="cards-grid discover-grid">
             {items.map((item) => {
+              const key = `${item.media_type === "tv" ? "tv" : "movie"}_${item.id}`;
               const rating = getRatingForItem(item, ratingsMap);
+              const imdb = mdblistRatings[key]?.imdb?.value ?? null;
               return (
                 <MediaCard
-                  key={`${item.media_type}_${item.id}`}
+                  key={key}
                   item={item}
                   onClick={() => onSelect(item)}
                   progress={0}
@@ -343,13 +620,18 @@ export default function DiscoverPage({
                   onMarkUnwatched={onMarkUnwatched}
                   ageRating={rating.cert}
                   restricted={isRestricted(rating.minAge, ageLimitSetting)}
+                  imdbRating={imdb}
                 />
               );
             })}
           </div>
           <div className="discover-pagination">
-            {hasNextPage(page, totalPages) ? (
-              <button className="btn btn-primary" onClick={loadMore} disabled={loadingMore}>
+            {hasMore && pager.next != null ? (
+              <button
+                className="btn btn-primary"
+                onClick={loadMore}
+                disabled={loadingMore}
+              >
                 {loadingMore ? t("discover.loadingMore") : t("discover.loadMore")}
                 {!loadingMore && <ChevronRightIcon size={16} />}
               </button>

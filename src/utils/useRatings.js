@@ -9,6 +9,7 @@ import { storage, getApiKey } from "./storage";
 
 const CACHE_KEY = "ratingsCache";
 const CACHE_TTL = 1000 * 60 * 60 * 24 * 7; // 7 days
+const CONCURRENCY = 4;
 
 // Read the whole cache once and return it, caller holds reference
 function readCache() {
@@ -91,30 +92,33 @@ export function useRatings(items, runtimeApiKey = null) {
 
     let cancelled = false;
     (async () => {
-      for (let i = 0; i < missing.length; i++) {
-        if (cancelled) break;
-        const item = missing[i];
-        const type = item.media_type === "tv" ? "tv" : "movie";
-        const mapKey = `${type}_${item.id}`;
-        const cacheKey = `${type}_${item.id}_${ratingCountry}`;
-        try {
-          const result =
-            type === "tv"
-              ? await fetchTVRating(item.id, apiKey, ratingCountry)
-              : await fetchMovieRating(item.id, apiKey, ratingCountry);
-          if (!cancelled) {
-            cache[cacheKey] = {
-              cert: result.cert,
-              minAge: result.minAge,
-              ts: Date.now(),
-            };
-            cacheModified = true;
-            setRatingsMap((prev) => ({ ...prev, [mapKey]: result }));
-          }
-        } catch {}
-        // Avoid "hammering" TMDB
-        if (i < missing.length - 1) await new Promise((r) => setTimeout(r, 80));
-      }
+      // A shelf shows ~20 cards, so a small pool keeps the first paint fast
+      // without turning into a burst against TMDB.
+      const queue = [...missing];
+      const worker = async () => {
+        while (queue.length && !cancelled) {
+          const item = queue.shift();
+          const type = item.media_type === "tv" ? "tv" : "movie";
+          const mapKey = `${type}_${item.id}`;
+          const cacheKey = `${type}_${item.id}_${ratingCountry}`;
+          try {
+            const result =
+              type === "tv"
+                ? await fetchTVRating(item.id, apiKey, ratingCountry)
+                : await fetchMovieRating(item.id, apiKey, ratingCountry);
+            if (!cancelled) {
+              cache[cacheKey] = {
+                cert: result.cert,
+                minAge: result.minAge,
+                ts: Date.now(),
+              };
+              cacheModified = true;
+              setRatingsMap((prev) => ({ ...prev, [mapKey]: result }));
+            }
+          } catch {}
+        }
+      };
+      await Promise.all(Array.from({ length: CONCURRENCY }, worker));
       // Write cache once at the end instead of after each item
       if (cacheModified && !cancelled) writeCache(cache);
     })();

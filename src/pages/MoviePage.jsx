@@ -55,6 +55,8 @@ import TrailerModal from "../components/TrailerModal";
 import BlockedStatsModal from "../components/BlockedStatsModal";
 import { useBlockedStats } from "../utils/useBlockedStats";
 import MediaCard from "../components/MediaCard";
+import RatingsPanel from "../components/RatingsPanel";
+import { useMediaRatings } from "../utils/mdblist";
 import {
   storage,
   STORAGE_KEYS,
@@ -264,6 +266,11 @@ export default function MoviePage({
 
   // ── Derived display values (must be declared before any callbacks that use them) ──
   const d = details || item;
+  const {
+    ratings: mdblistRatings,
+    score: mdblistScore,
+    loading: mdblistRatingsLoading,
+  } = useMediaRatings("movie", item?.id);
   const title = d.title || d.name;
   const year = (d.release_date || "").slice(0, 4);
   const mediaName = `${title}${year ? " (" + year + ")" : ""}`;
@@ -1000,6 +1007,11 @@ export default function MoviePage({
                 <span>{d.original_language?.toUpperCase()}</span>
               )}
             </div>
+            <RatingsPanel
+              ratings={mdblistRatings}
+              score={mdblistScore}
+              loading={mdblistRatingsLoading}
+            />
             {rating.cert && (
               <div
                 className={`age-rating-pill${restricted ? " age-rating-pill--restricted" : ""}`}
