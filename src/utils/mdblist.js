@@ -9,6 +9,7 @@ import { tmdbFetch } from "./api";
 import { secureStorage, storage, STORAGE_KEYS } from "./storage";
 import { listReferenceLabel, parseListReference } from "./mdblistRef.mjs";
 import { entryMatches, pickSearchResult } from "./titleMatch.mjs";
+import { tmdbPathFromUrl } from "./imagePath.mjs";
 
 export { listReferenceLabel, parseListReference };
 
@@ -475,6 +476,9 @@ async function hydrateOne(entry, apiKey, signal) {
 
   return {
     ...details,
+    // MDBList often has artwork for titles TMDB answers without a poster.
+    poster_path: details.poster_path || tmdbPathFromUrl(entry?.poster),
+    backdrop_path: details.backdrop_path || tmdbPathFromUrl(entry?.backdrop),
     media_type: type,
     _mdblist: entry,
     _ratings: normalizeRatings(entry?.ratings) || null,

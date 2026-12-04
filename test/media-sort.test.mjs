@@ -7,6 +7,7 @@ import {
   titlesMatch,
 } from "../src/utils/titleMatch.mjs";
 import { canSortClient, sortItems } from "../src/utils/mediaSort.mjs";
+import { tmdbPathFromUrl } from "../src/utils/imagePath.mjs";
 
 test("titles in different scripts are not comparable", () => {
   assert.equal(titlesComparable("The Institute", "The Institute"), true);
@@ -102,4 +103,17 @@ test("titles are compared on words, not on shared bigrams", () => {
   assert.equal(titlesMatch("The Institute", "the institute"), true);
   assert.equal(titlesMatch("The Institute", "Institute"), true);
   assert.equal(titlesMatch("The Institute", "The Bear"), false);
+});
+
+test("MDBList image URLs become TMDB paths", () => {
+  assert.equal(
+    tmdbPathFromUrl("https://image.tmdb.org/t/p/original/lxM6kqilAdpdhqUl2biYp5frUxE.jpg"),
+    "/lxM6kqilAdpdhqUl2biYp5frUxE.jpg",
+  );
+  assert.equal(
+    tmdbPathFromUrl("https://image.tmdb.org/t/p/w1920_and_h800_multi_faces/3nYlM34QhzdtAvWRV5bN4nLtnTc.jpg"),
+    "/3nYlM34QhzdtAvWRV5bN4nLtnTc.jpg",
+  );
+  assert.equal(tmdbPathFromUrl("https://example.com/poster.jpg"), null);
+  assert.equal(tmdbPathFromUrl(null), null);
 });
