@@ -15,6 +15,7 @@ import {
   sourceSupportsProgress,
   sourceSkipsResetGuard,
   sourceProgressViaFrames,
+  sourceNoSandbox,
   sourceIsAsync,
   sourceSupportsAnime,
   sourceIsAnimeCapable,
@@ -27,14 +28,16 @@ import {
   NEEDS_INTERCEPT,
   CLEAN_USER_AGENT,
   sourceUsesCleanUa,
-  getNextNonAsyncSource,
+  sourceIsTitleResolved,
+  sourceNoDownload,
+  getGroupedSources,
+  getNextSourceId,
 } from "../utils/api";
 import {
   PlayIcon,
   BookmarkIcon,
   BookmarkFillIcon,
   BackIcon,
-  StarIcon,
   FilmIcon,
   DownloadIcon,
   WatchedIcon,
@@ -51,6 +54,11 @@ import TrailerModal from "../components/TrailerModal";
 import BlockedStatsModal from "../components/BlockedStatsModal";
 import { useBlockedStats } from "../utils/useBlockedStats";
 import MediaCard from "../components/MediaCard";
+import RatingsPanel, {
+  PrimaryRating,
+  primaryRatingSource,
+} from "../components/RatingsPanel";
+import { useMediaRatings } from "../utils/mdblist";
 import {
   storage,
   STORAGE_KEYS,
@@ -73,8 +81,15 @@ import {
   GAMEPAD_CLEANUP_JS,
 } from "../utils/playerGamepadScript";
 import { useSourceId } from "../utils/useSourceId";
+import { usePlayerEvents } from "../utils/playerEvents";
 import { setPlayerGamepadActive } from "../utils/gamepadPlayerState";
 import HiAnimeLoader from "../components/HiAnimeLoader";
+import ArabicSourceLoader from "../components/ArabicSourceLoader";
+import ArabicSourcePicker from "../components/ArabicSourcePicker";
+import {
+  resolveArabicFlow,
+  resolveWebviewStream,
+} from "../utils/arabicSourceFlow";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
 
@@ -120,6 +135,16 @@ export default function MoviePage({
     () => sourceProgressViaFrames(playerSource),
     [playerSource],
   );
+  // Providers with a documented postMessage API (BingeAPI, VidLink, VixSrc)
+  const readPlayerEvents = usePlayerEvents(playerSource, playing);
+
+  // A source can disappear between releases (e.g. a dead provider domain):
+  // fall back to the default instead of rendering an empty player.
+  useEffect(() => {
+    if (PLAYER_SOURCES.some((s) => s.id === playerSource)) return;
+    setPlayerSource(NON_ANIME_DEFAULT_SOURCE);
+    storage.set("playerSource", NON_ANIME_DEFAULT_SOURCE);
+  }, [playerSource]);
   const [showSourceMenu, setShowSourceMenu] = useState(false);
   const [dubMode, setDubMode] = useState(
     () => storage.get(STORAGE_KEYS.HIANIME_DUB_MODE) || "sub",
@@ -138,9 +163,30 @@ export default function MoviePage({
   const [resolvedPlayerUrl, setResolvedPlayerUrl] = useState(null);
   const [resolvingUrl, setResolvingUrl] = useState(false);
   const [resolveError, setResolveError] = useState(null);
+  // Title-resolved sources: disambiguation candidates + the title actually matched
+  const [sourcePicker, setSourcePicker] = useState(null);
+  const [matchedSource, setMatchedSource] = useState(null);
+  const [pickNonce, setPickNonce] = useState(0);
+  const pickedCandidateRef = useRef(null);
+  const pendingWebviewHookRef = useRef(false);
+  const expiredRetriesRef = useRef(0);
   // Refs mirror the above so the resolve-effect can guard without stale closures
   const resolvingUrlRef = useRef(false);
   const resolvedPlayerUrlRef = useRef(null);
+
+  // Clears everything a resolved stream left behind (used on failover / re-pick)
+  const resetPlayerState = useCallback(() => {
+    setM3u8Url(null);
+    setInterceptedSubs([]);
+    resolvedPlayerUrlRef.current = null;
+    setResolvedPlayerUrl(null);
+    resolvingUrlRef.current = false;
+    setResolvingUrl(false);
+    setResolveError(null);
+    setSourcePicker(null);
+    setMatchedSource(null);
+    pendingWebviewHookRef.current = false;
+  }, []);
   const [collection, setCollection] = useState(null); // { name, parts }
   // Webview loading overlay
   const [webviewLoading, setWebviewLoading] = useState(false);
@@ -222,6 +268,11 @@ export default function MoviePage({
 
   // ── Derived display values (must be declared before any callbacks that use them) ──
   const d = details || item;
+  const {
+    ratings: mdblistRatings,
+    score: mdblistScore,
+    loading: mdblistRatingsLoading,
+  } = useMediaRatings("movie", item?.id);
   const title = d.title || d.name;
   const year = (d.release_date || "").slice(0, 4);
   const mediaName = `${title}${year ? " (" + year + ")" : ""}`;
@@ -340,6 +391,11 @@ export default function MoviePage({
     resolvingUrlRef.current = false;
     setResolvingUrl(false);
     setResolveError(null);
+    setSourcePicker(null);
+    setMatchedSource(null);
+    pickedCandidateRef.current = null;
+    pendingWebviewHookRef.current = false;
+    expiredRetriesRef.current = 0;
     setWebviewLoading(true); // instantly blank the player on every source/item switch
   }, [item.id, playerSource, dubMode]);
 
@@ -353,8 +409,9 @@ export default function MoviePage({
         },
       );
       // Switch to anime source if current source is not an anime source
-      // (anime-only tagged sources and anime-capable ones like Vidnest are fine)
-      if (!sourceIsAnimeCapable(playerSource)) {
+      // (anime-only tagged sources and anime-capable ones like Vidnest are fine).
+      // Title-resolved sources stay: they serve anime with Arabic subs too.
+      if (!sourceIsAnimeCapable(playerSource) && !sourceIsTitleResolved(playerSource)) {
         const saved = storage.get("playerSource");
         setPlayerSource(
           sourceIsAnimeCapable(saved) ? saved : ANIME_DEFAULT_SOURCE,
@@ -374,23 +431,18 @@ export default function MoviePage({
     };
   }, [item.id, isAnime]);
 
-  // Resolve HiAnime movie URL via main-process IPC (scraping, no CORS)
+  // Resolve an async source: HiAnime, or a title-resolved Arabic provider
   useEffect(() => {
     if (!playing) return;
     const epKey = `movie_${item.id}_${dubMode}`;
+    const isTitleResolved = sourceIsTitleResolved(playerSource);
 
-    // Auto-failover: if a previous attempt taught us HiAnime doesn't have
-    // this title, skip straight to the cached fallback source.
+    // Auto-failover: if a previous attempt taught us this source lacks the
+    // title, skip straight to the cached fallback source.
     if (sourceIsAsync(playerSource)) {
       const cached = getFailoverSource(epKey);
       if (cached && cached !== playerSource) {
-        setM3u8Url(null);
-        setInterceptedSubs([]);
-        resolvedPlayerUrlRef.current = null;
-        setResolvedPlayerUrl(null);
-        resolvingUrlRef.current = false;
-        setResolvingUrl(false);
-        setResolveError(null);
+        resetPlayerState();
         setPlayerSource(cached);
         return;
       }
@@ -402,71 +454,163 @@ export default function MoviePage({
     resolvingUrlRef.current = true;
     setResolvingUrl(true);
     setResolveError(null);
+    setSourcePicker(null);
     const startTime = storage.get("dlTime_" + progressKey) || 0;
     let mounted = true;
-    window.electron
-      .resolveHiAnime({
-        title,
-        seasonNumber: 1,
-        episodeNumber: 1,
-        isMovie: true,
-        translationType: dubMode,
-      })
-      .then((res) => {
+
+    const failOver = (message) => {
+      if (!mounted) return;
+      const next = getNextSourceId(playerSource, { type: "movie", isAnime });
+      if (next) {
+        setFailoverSource(epKey, next);
+        resetPlayerState();
+        setPlayerSource(next);
+      } else {
+        setResolveError(message || i18n.t("movie.notFoundOnSource"));
+      }
+    };
+
+    const run = async () => {
+      try {
+        if (isTitleResolved) {
+          const res = await resolveArabicFlow(
+            {
+              sourceId: playerSource,
+              type: "movie",
+              title,
+              originalTitle: d.original_title || null,
+              year: year || null,
+              season: 1,
+              episode: 1,
+              candidate: pickedCandidateRef.current,
+            },
+            { startTime },
+          );
+          if (!mounted) return;
+          if (res.needsPicker) {
+            setSourcePicker(res.candidates);
+            return;
+          }
+          if (!res.ok) {
+            failOver(res.error);
+            return;
+          }
+          pickedCandidateRef.current = null;
+          clearFailoverSource(epKey);
+          setMatchedSource(
+            res.matched ? { ...res.matched, source: playerSource } : null,
+          );
+          if (res.kind === "webview") {
+            // FaselHD: load its obfuscated player page, then read the JW config
+            pendingWebviewHookRef.current = true;
+            resolvedPlayerUrlRef.current = res.url;
+            setResolvedPlayerUrl(res.url);
+            return;
+          }
+          resolvedPlayerUrlRef.current = res.playerUrl;
+          setResolvedPlayerUrl(res.playerUrl);
+          return;
+        }
+
+        const res = await window.electron.resolveHiAnime({
+          title,
+          seasonNumber: 1,
+          episodeNumber: 1,
+          isMovie: true,
+          translationType: dubMode,
+        });
         if (!mounted) return;
         if (res?.ok && res.url) {
           clearFailoverSource(epKey);
           if (res.isDirectMp4 !== undefined) {
-            window.electron
-              .setPlayerVideo({
-                url: res.url,
-                referer: res.referer || "https://hianime.at/",
-                subtitle: res.subtitle || null,
-                startTime,
-              })
-              .then((r) => {
-                if (!mounted) return;
-                resolvedPlayerUrlRef.current = r.playerUrl;
-                setResolvedPlayerUrl(r.playerUrl);
-                setM3u8Url(res.url);
-              })
-              .catch(() => {
-                if (mounted) setResolveError(i18n.t("movie.localPlayerFailed"));
-              });
+            const player = await window.electron.setPlayerVideo({
+              url: res.url,
+              referer: res.referer || "https://hianime.fm/",
+              subtitle: res.subtitle || null,
+              startTime,
+            });
+            if (!mounted) return;
+            resolvedPlayerUrlRef.current = player.playerUrl;
+            setResolvedPlayerUrl(player.playerUrl);
+            setM3u8Url(res.url);
           } else {
             resolvedPlayerUrlRef.current = res.url;
             setResolvedPlayerUrl(res.url);
           }
         } else {
-          // HiAnime doesn't have this title → switch to the next source
-          // automatically and remember the choice for next time.
-          const next = getNextNonAsyncSource(playerSource);
-          if (next) {
-            setFailoverSource(epKey, next);
-            setM3u8Url(null);
-            setInterceptedSubs([]);
-            resolvedPlayerUrlRef.current = null;
-            setResolvedPlayerUrl(null);
-            setResolveError(null);
-            setPlayerSource(next);
-          } else {
-            setResolveError(res?.error || i18n.t("movie.notFoundOnHiAnime"));
-          }
+          failOver(res?.error || i18n.t("movie.notFoundOnHiAnime"));
         }
-      })
-      .catch((e) => {
-        if (mounted) setResolveError(e.message || i18n.t("movie.genericError"));
-      })
-      .finally(() => {
+      } catch (e) {
+        if (mounted) setResolveError(e?.message || i18n.t("movie.genericError"));
+      } finally {
         if (mounted) {
           resolvingUrlRef.current = false;
           setResolvingUrl(false);
         }
-      });
+      }
+    };
+
+    run();
     return () => {
       mounted = false;
     };
-  }, [playing, playerSource, dubMode]);
+  }, [playing, playerSource, dubMode, pickNonce]);
+
+  // Stream tokens expire (24 h / ~6 h / IP-bound): when the origin starts
+  // rejecting the media request, resolve again instead of leaving a dead player.
+  useEffect(() => {
+    if (!playing || !sourceIsTitleResolved(playerSource)) return;
+    const off = window.electron?.onArabicStreamExpired?.(() => {
+      if (expiredRetriesRef.current >= 2) return;
+      expiredRetriesRef.current += 1;
+      resolvedPlayerUrlRef.current = null;
+      setResolvedPlayerUrl(null);
+      resolvingUrlRef.current = false;
+      setResolvingUrl(false);
+      setResolveError(null);
+      setPickNonce((n) => n + 1);
+    });
+    return () => {
+      if (typeof off === "function") off();
+    };
+  }, [playing, playerSource]);
+
+  // FaselHD: read the JW Player config out of the loaded player page and hand
+  // the stream to the app's own player. If the config cannot be read the
+  // provider's own player simply stays on screen.
+  useEffect(() => {
+    if (!playing || !pendingWebviewHookRef.current) return;
+    const wv = webviewRef.current;
+    if (!wv) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const res = await resolveWebviewStream(wv, {
+        startTime: storage.get("dlTime_" + progressKey) || 0,
+      });
+      if (cancelled) return;
+      pendingWebviewHookRef.current = false;
+      if (res.ok) {
+        resolvedPlayerUrlRef.current = res.playerUrl;
+        setResolvedPlayerUrl(res.playerUrl);
+      }
+    }, 1500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [playing, resolvedPlayerUrl, playerSource]);
+
+  // The user picked one of the ambiguous titles: resolve again from that item
+  const handlePickCandidate = useCallback((candidate) => {
+    pickedCandidateRef.current = candidate;
+    setSourcePicker(null);
+    resolvedPlayerUrlRef.current = null;
+    setResolvedPlayerUrl(null);
+    resolvingUrlRef.current = false;
+    setResolvingUrl(false);
+    setResolveError(null);
+    setPickNonce((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     if (!window.electron) return;
@@ -620,6 +764,7 @@ export default function MoviePage({
           const wv = webviewRef.current;
           if (!wv) return;
           let result;
+          const eventResult = readPlayerEvents();
           // When the pop-out window is open the main webview shows about:blank
           // -> query the pip window's webContents directly.
           if (
@@ -629,6 +774,9 @@ export default function MoviePage({
             result = await window.electron.queryVideoProgress(
               pipWebContentsIdRef.current,
             );
+          } else if (eventResult) {
+            // Documented provider postMessage events (fresh data only)
+            result = eventResult;
           } else if (progressViaFrames && window.electron?.queryVideoProgress) {
             result = await window.electron.queryVideoProgress(
               wv.getWebContentsId(),
@@ -716,7 +864,7 @@ export default function MoviePage({
       clearTimeout(timer);
       clearInterval(interval);
     };
-  }, [playing, progressKey, watchedThreshold, playerSource, progressViaFrames]);
+  }, [playing, progressKey, watchedThreshold, playerSource, progressViaFrames, readPlayerEvents]);
 
   const handlePlay = useCallback(() => {
     setM3u8Url(null);
@@ -850,17 +998,21 @@ export default function MoviePage({
               ))}
             </div>
             <div className="detail-meta">
-              {displayScore && (
-                <span className="detail-rating">
-                  <StarIcon /> {displayScore}
-                </span>
-              )}
+              <PrimaryRating ratings={mdblistRatings} fallback={displayScore} />
               {year && <span>{year}</span>}
               {d.runtime && <span>{t("movie.runtimeMin", { runtime: d.runtime })}</span>}
               {d.original_language && (
                 <span>{d.original_language?.toUpperCase()}</span>
               )}
             </div>
+            <RatingsPanel
+              ratings={mdblistRatings}
+              score={mdblistScore}
+              loading={mdblistRatingsLoading}
+              exclude={
+                primaryRatingSource(mdblistRatings) || (displayScore ? "tmdb" : null)
+              }
+            />
             {rating.cert && (
               <div
                 className={`age-rating-pill${restricted ? " age-rating-pill--restricted" : ""}`}
@@ -1001,7 +1153,11 @@ export default function MoviePage({
                   borderRadius: "inherit",
                 }}
               >
-                {sourceIsAsync(playerSource) ? (
+                {sourceIsTitleResolved(playerSource) ? (
+                  <ArabicSourceLoader
+                    playerStarting={!resolvingUrl && !!resolvedPlayerUrl}
+                  />
+                ) : sourceIsAsync(playerSource) ? (
                   <HiAnimeLoader
                     what="movie"
                     playerStarting={!resolvingUrl && !!resolvedPlayerUrl}
@@ -1038,7 +1194,9 @@ export default function MoviePage({
               >
                 <span style={{ fontSize: 28 }}>⚠️</span>
                 <span style={{ fontSize: 14, color: "var(--text2)" }}>
-                  {t("movie.notFoundOnHiAnime")}
+                  {sourceIsTitleResolved(playerSource)
+                    ? t("movie.notFoundOnSource")
+                    : t("movie.notFoundOnHiAnime")}
                 </span>
                 <span style={{ fontSize: 12, color: "var(--text3)" }}>
                   {resolveError}
@@ -1135,7 +1293,12 @@ export default function MoviePage({
               }
               partition="persist:player"
               allowpopups="false"
-              sandbox="allow-scripts allow-same-origin allow-forms"
+              allowfullscreen="true"
+              sandbox={
+                sourceNoSandbox(playerSource)
+                  ? undefined
+                  : "allow-scripts allow-same-origin allow-forms"
+              }
               style={{
                 position: "absolute",
                 inset: 0,
@@ -1167,7 +1330,8 @@ export default function MoviePage({
                   t("movie.source")}
               </button>
               {/* Sub/Dub toggle: HiAnime, and anime-capable sources (Vidnest) on anime titles */}
-              {(sourceIsAsync(playerSource) ||
+              {((sourceIsAsync(playerSource) &&
+                !sourceIsTitleResolved(playerSource)) ||
                 (isAnime && sourceSupportsAnime(playerSource))) && (
                 <button
                   className="player-overlay-btn"
@@ -1187,6 +1351,14 @@ export default function MoviePage({
                 >
                   {dubMode === "sub" ? t("movie.sub") : t("movie.dub")}
                 </button>
+              )}
+              {matchedSource?.title && (
+                <span
+                  className="player-overlay-matched"
+                  title={matchedSource.title}
+                >
+                  {matchedSource.title}
+                </span>
               )}
               {/* Blocked ads & trackers button */}
               <button
@@ -1238,7 +1410,12 @@ export default function MoviePage({
                 style={{ top: menuPos.top, left: menuPos.left }}
                 onClick={(e) => e.stopPropagation()}
               >
-                {PLAYER_SOURCES.map((src) => (
+                {getGroupedSources({ type: "movie" }).map((group) => (
+                  <div key={group.id} className="source-dropdown__group">
+                    <div className="source-dropdown__group-label">
+                      {t(`sources.groups.${group.id}`, group.label)}
+                    </div>
+                    {group.sources.map((src) => (
                   <button
                     key={src.id}
                     className={
@@ -1271,16 +1448,20 @@ export default function MoviePage({
                       <span className="source-dropdown__note">{src.note}</span>
                     )}
                   </button>
+                    ))}
+                  </div>
                 ))}
               </div>
             )}
             <button
               className="player-overlay-btn"
-              onClick={() =>
+              hidden={sourceNoDownload(playerSource)}
+              onClick={() => {
+                if (sourceNoDownload(playerSource)) return;
                 movieDownload
                   ? onGoToDownloads?.(movieDownload.id)
-                  : (setShowSourceMenu(false), setShowDownload(true))
-              }
+                  : (setShowSourceMenu(false), setShowDownload(true));
+              }}
               title={
                 movieDownload
                   ? movieDownload.status === "downloading"
@@ -1390,6 +1571,17 @@ export default function MoviePage({
           crew={credits.crew}
           title={title}
           onClose={() => setShowCast(false)}
+        />
+      )}
+
+      {sourcePicker && (
+        <ArabicSourcePicker
+          candidates={sourcePicker}
+          sourceLabel={
+            PLAYER_SOURCES.find((s) => s.id === playerSource)?.label ?? ""
+          }
+          onPick={handlePickCandidate}
+          onClose={() => setSourcePicker(null)}
         />
       )}
 

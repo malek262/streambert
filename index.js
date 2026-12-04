@@ -40,10 +40,14 @@ const _bench = (label) =>
 // -- Sub-modules ---------------------------------------------------------------
 const blockStats = require("./src/ipc/blockStats");
 const siteTweaks = require("./src/ipc/siteTweaks");
+const playerGuards = require("./src/ipc/playerGuards");
 const storageIpc = require("./src/ipc/storage");
 const downloadsIpc = require("./src/ipc/downloads");
 const subtitlesIpc = require("./src/ipc/subtitles");
 const hianimeIpc = require("./src/ipc/hianime");
+const arabicSourcesIpc = require("./src/ipc/arabicSources");
+const arabicPlayerIpc = require("./src/ipc/arabicPlayer");
+const mdblistIpc = require("./src/ipc/mdblist");
 const playerIpc = require("./src/ipc/player");
 const discordRpc = require("./src/ipc/discordRpc");
 
@@ -276,6 +280,14 @@ const BLOCKED_HOSTS = [
   "*://*.varnishtala.cyou/*",
   "*://1037973644.rsc.cdn77.org/*",
   "*://cdn.pncloudfl.com.cdn.cloudflare.net/*",
+  // Analytics / telemetry used by the current embed providers
+  "*://umami.vidfast.vc/*",
+  "*://analytics.vixcloud.cc/*",
+  "*://www.clarity.ms/*",
+  "*://*.clarity.ms/*",
+  "*://sstatic1.histats.com/*",
+  "*://*.histats.com/*",
+  "*://www.gstatic.com/*",
 ];
 
 // -- Module-level state --------------------------------------------------------
@@ -563,6 +575,8 @@ function createWindow() {
         wc.once("destroyed", () => playerWcIds.delete(wc.id));
         // Per-site CSS (e.g. show only the player on KinoHub)
         siteTweaks.attach(wc);
+        // Neutralize popup-gated click shields in every frame
+        playerGuards.attach(wc);
       }
     } catch {}
 
@@ -621,6 +635,22 @@ subtitlesIpc.register({
   saveDownloads: downloadsIpc.saveDownloads,
 });
 hianimeIpc.register();
+arabicSourcesIpc.register();
+mdblistIpc.register();
+arabicPlayerIpc.setExpiredHandler((payload) => {
+  const mw = getMainWindow();
+  if (mw && !mw.isDestroyed()) {
+    mw.webContents.send("arabic-stream-expired", payload);
+  }
+});
+
+ipcMain.handle("set-arabic-player-video", async (_event, args = {}) => {
+  try {
+    return await arabicPlayerIpc.setPlayerVideo(args);
+  } catch (e) {
+    return { error: String(e?.message || e).slice(0, 200) };
+  }
+});
 playerIpc.register(getMainWindow, {
   writeSecretMigration: storageIpc.writeSecretMigration,
 });
@@ -739,6 +769,7 @@ ipcMain.handle("open-pip-window", (_, { url, title, userAgent }) => {
   // Block all popup windows from the streaming site and any nested frames
   installPopupHandler(pipWindow.webContents);
   siteTweaks.attach(pipWindow.webContents);
+  playerGuards.attach(pipWindow.webContents);
 
   // If the site uses <webview> elements (unlikely but safe), block there too
   pipWindow.webContents.on("did-attach-webview", (_, wc) => {

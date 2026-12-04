@@ -141,6 +141,9 @@ const DEFAULT_FILTERS = {
   voteCountLte: "",
   releaseDateGte: "",
   releaseDateLte: "",
+  runtimeGte: "",
+  runtimeLte: "",
+  releasedOnly: false,
   includeAdult: false,
   genreMatch: "any",
 };
@@ -191,6 +194,7 @@ export function buildDiscoverQuery(type, filters = {}) {
   const params = new URLSearchParams();
   const datePrefix = isTv ? "first_air_date" : "primary_release_date";
   const normalized = normalizeDiscoverFilters(filters);
+  const today = new Date().toISOString().slice(0, 10);
   const values = {
     page: normalizeNumber(filters.page || 1, 1, 500),
     sort_by: normalized.sortBy,
@@ -215,8 +219,14 @@ export function buildDiscoverQuery(type, filters = {}) {
     "vote_average.lte": normalized.voteAverageLte,
     "vote_count.gte": normalized.voteCountGte,
     "vote_count.lte": normalized.voteCountLte,
+    "with_runtime.gte": normalized.runtimeGte,
+    "with_runtime.lte": normalized.runtimeLte,
     [`${datePrefix}.gte`]: normalizeDate(normalized.releaseDateGte),
-    [`${datePrefix}.lte`]: normalizeDate(normalized.releaseDateLte, true),
+    // "Released only" hides anything that has not come out yet, which is what
+    // trending / popular shelves need (TMDB happily lists 2028 titles).
+    [`${datePrefix}.lte`]:
+      normalizeDate(normalized.releaseDateLte, true) ||
+      (normalized.releasedOnly ? today : ""),
     include_adult: normalized.includeAdult,
   };
 
@@ -269,6 +279,9 @@ export function normalizeDiscoverFilters(filters = {}) {
     voteCountLte: normalizeNumber(filters.voteCountLte, 0, 100000000),
     releaseDateGte: normalizeYear(filters.releaseDateGte),
     releaseDateLte: normalizeYear(filters.releaseDateLte),
+    runtimeGte: normalizeNumber(filters.runtimeGte, 0, 600),
+    runtimeLte: normalizeNumber(filters.runtimeLte, 0, 600),
+    releasedOnly: filters.releasedOnly === true,
     includeAdult: filters.includeAdult === true,
     genreMatch: filters.genreMatch === "all" ? "all" : "any",
   };

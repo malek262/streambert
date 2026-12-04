@@ -8,6 +8,7 @@ import {
   WatchedIcon,
   RatingShieldIcon,
   RatingLockIcon,
+  StarIcon,
 } from "./Icons";
 
 const MediaCard = memo(function MediaCard({
@@ -19,12 +20,22 @@ const MediaCard = memo(function MediaCard({
   onMarkUnwatched,
   ageRating,
   restricted,
+  imdbRating,
 }) {
   const { t } = useTranslation();
   const title = item.title || item.name;
   const year = (item.release_date || item.first_air_date || "").slice(0, 4);
   const isTV = item.media_type === "tv";
   const isAnime = isAnimeContent(item);
+
+  // IMDb first (MDBList, inline on list items or from the ratings store), TMDB
+  // only as a fallback when no MDBList data exists.
+  const imdb = Number(imdbRating ?? item?._ratings?.imdb?.value);
+  const hasImdb = Number.isFinite(imdb) && imdb > 0;
+  const tmdb = Number(item.vote_average);
+  const hasTmdb = Number.isFinite(tmdb) && tmdb > 0;
+  const ratingSource = hasImdb ? "imdb" : hasTmdb ? "tmdb" : null;
+  const ratingValue = hasImdb ? imdb : hasTmdb ? tmdb : null;
 
   // Unreleased detection
   const rawDate = item.release_date || item.first_air_date;
@@ -87,7 +98,7 @@ const MediaCard = memo(function MediaCard({
         onClick={onClick}
         onContextMenu={isUnreleased ? undefined : openMenu}
       >
-        <div className="card-poster">
+        <div className={`card-poster${ratingSource ? " card-poster--rated" : ""}`}>
           {item.poster_path ? (
             <img
               src={imgUrl(item.poster_path, "w342")}
@@ -137,6 +148,22 @@ const MediaCard = memo(function MediaCard({
           {!isUnreleased && isWatched && (
             <div className="card-watched-badge">
               <WatchedIcon size={26} />
+            </div>
+          )}
+          {ratingSource && (
+            <div
+              className={`card-rating card-rating--${ratingSource}`}
+              title={
+                ratingSource === "imdb"
+                  ? t("mediaCard.imdbRating", { rating: ratingValue.toFixed(1) })
+                  : t("mediaCard.tmdbRating", { rating: ratingValue.toFixed(1) })
+              }
+            >
+              <StarIcon size={11} />
+              <span className="card-rating__value">{ratingValue.toFixed(1)}</span>
+              <span className="card-rating__source">
+                {ratingSource === "imdb" ? "IMDb" : "TMDB"}
+              </span>
             </div>
           )}
         </div>
