@@ -16,7 +16,7 @@ const path = require("path");
 
 const API_BASE = "https://api.mdblist.com";
 const SITE_BASE = "https://mdblist.com";
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 const CACHE_MAX_ENTRIES = 800;
 const CACHE_WRITE_DELAY_MS = 1500;
 const DEFAULT_TIMEOUT_MS = 20000;
@@ -446,6 +446,8 @@ function ratingsBySource(ratings) {
 }
 
 // ── Disk cache ───────────────────────────────────────────────────────────────
+// Bumped to 2 so caches written by the build that misread the rate-limit
+// headers (and therefore stored a bogus "quota spent" state) are discarded.
 
 let _cacheFile = null;
 let _cache = null;
