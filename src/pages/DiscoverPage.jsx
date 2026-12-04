@@ -13,11 +13,14 @@ import {
   getPresets,
   hasCustomFilters,
   LIST_FILTER_KEYS,
+  listSortOptions,
+  sortOptionsFor,
   switchBackend,
   toListSort,
   toMdblistParams,
   toTmdbFilters,
 } from "../utils/discoveryModel.mjs";
+import { sortItems } from "../utils/mediaSort.mjs";
 import {
   fetchListItems,
   getMdblistKey,
@@ -34,6 +37,9 @@ const LIST_PAGE_SIZE = 60;
 const CATALOG_PAGE_SIZE = 40;
 const MIN_RELEASED_ITEMS = 20;
 const MAX_BACKFILL_PAGES = 3;
+// Sorting a keyless list needs TMDB data for the whole window, so the window
+// is hydrated once and then paginated locally.
+const PUBLIC_SORT_WINDOW = 120;
 
 const withType = (items, mediaType) =>
   (items || []).map((item) => ({ ...item, media_type: mediaType }));
@@ -83,7 +89,7 @@ export default function DiscoverPage({
     () =>
       category?.filters
         ? fromTmdbFilters(category.filters)
-        : createModel({ backend: isList ? "mdblist" : "tmdb" }),
+        : createModel({ backend: isList ? "mdblist" : "tmdb", sort: isList ? "rank" : "popularity" }),
     [category?.filters, isList],
   );
   const [draft, setDraft] = useState(initialModel);
@@ -95,13 +101,24 @@ export default function DiscoverPage({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
   const [hasKey, setHasKey] = useState(false);
+  const [listSource, setListSource] = useState(null); // "api" | "public-json"
+  const [listNotice, setListNotice] = useState(null);
   const [mdblistGenres, setMdblistGenres] = useState([]);
   const [query, setQuery] = useState("");
   const [searchYear, setSearchYear] = useState("");
   const [searchToken, setSearchToken] = useState(0);
 
-  const requestId = useRef(0);
+  const activeIdRef = useRef(0);
   const controllerRef = useRef(null);
+  const mountedRef = useRef(true);
+  const listCacheRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const { ratingsMap, ageLimitSetting } = useRatings(items, apiKey);
   const { ratings: mdblistRatings } = useMdblistRatings(items);
@@ -143,6 +160,25 @@ export default function DiscoverPage({
     () => getPresets(applied.backend, mediaType),
     [applied.backend, mediaType],
   );
+
+  // A keyless list cannot be sorted by the server, so only the sorts the
+  // renderer can compute are offered.
+  const clientOnlySorts = isList && (!hasKey || listSource === "public-json");
+  const sortOptions = useMemo(
+    () =>
+      isList
+        ? listSortOptions({ clientOnly: clientOnlySorts })
+        : sortOptionsFor(draft.backend, mediaType),
+    [clientOnlySorts, draft.backend, isList, mediaType],
+  );
+
+  // Keep the selected sort valid for the current mode / source.
+  useEffect(() => {
+    if (sortOptions.some((option) => option.key === draft.sort)) return;
+    const fallback = sortOptions[0]?.key || "popularity";
+    setDraft((current) => ({ ...current, sort: fallback }));
+    setApplied((current) => ({ ...current, sort: fallback }));
+  }, [draft.sort, sortOptions]);
 
   // ── Fetchers ───────────────────────────────────────────────────────────────
 
@@ -238,7 +274,7 @@ export default function DiscoverPage({
   );
 
   const fetchCatalog = useCallback(
-    async (model, type, cursor, signal) => {
+    async (model, type, cursor, signal, onItem) => {
       const params = toMdblistParams(model, type, {
         limit: CATALOG_PAGE_SIZE,
         cursor,
@@ -252,7 +288,11 @@ export default function DiscoverPage({
         throw catalogError;
       }
       const entries = catalogEntries(result.data, type);
-      const hydrated = await hydrateItems(entries, apiKey, { signal });
+      const hydrated = await hydrateItems(entries, apiKey, {
+        signal,
+        limit: CATALOG_PAGE_SIZE,
+        onItem,
+      });
       return {
         items: releasedOnly(hydrated, model),
         hasMore: result.data?.pagination?.has_more === true,
@@ -267,37 +307,95 @@ export default function DiscoverPage({
   );
 
   const fetchList = useCallback(
-    async (model, offset, signal) => {
+    async (model, offset, signal, onItem) => {
       const row = category?.row;
-      const { sort, order } = toListSort(model);
-      const result = await fetchListItems(row?.list, {
-        limit: LIST_PAGE_SIZE,
-        offset,
-        sort: sort === "rank" ? undefined : sort,
-        order,
-      });
-      if (!result.ok) {
-        const listError = new Error(result.error || "List unavailable");
-        listError.status = result.status;
-        throw listError;
-      }
-      rememberListRatings(result.items);
+      const cacheKey = JSON.stringify(row?.list || {});
+      const { sort, order, client } = toListSort(model);
       const wanted =
         category?.mediaType === "mixed"
           ? null
           : mediaType === "tv"
             ? "show"
             : "movie";
+
+      const cached = listCacheRef.current;
+      const reusePublic = offset > 0 && cached?.key === cacheKey && cached.source === "public-json";
+
+      let source = null;
+      if (reusePublic) {
+        source = { ok: true, items: cached.entries, source: "public-json", hasMore: false };
+      } else {
+        source = await fetchListItems(row?.list, {
+          limit: LIST_PAGE_SIZE,
+          offset,
+          sort: sort === "rank" ? undefined : sort,
+          order,
+        });
+        if (!source.ok) {
+          const listError = new Error(source.error || "List unavailable");
+          listError.status = source.status;
+          throw listError;
+        }
+        listCacheRef.current = {
+          key: cacheKey,
+          source: source.source,
+          entries: source.source === "public-json" ? source.items : null,
+          hydrated: null,
+          sortKey: null,
+        };
+      }
+
+      rememberListRatings(source.items);
+      setListSource(source.source);
+
+      const allEntries = source.items || [];
       const entries = wanted
-        ? result.items.filter((entry) => entry.mediatype === wanted)
-        : result.items;
+        ? allEntries.filter((entry) => entry.mediatype === wanted)
+        : allEntries;
+
+      if (source.source === "public-json") {
+        const cache = listCacheRef.current;
+        if (client === "rank") {
+          const slice = entries.slice(offset, offset + LIST_PAGE_SIZE);
+          const hydrated = await hydrateItems(slice, apiKey, {
+            signal,
+            limit: LIST_PAGE_SIZE,
+            onItem,
+          });
+          return {
+            items: releasedOnly(hydrated, model),
+            hasMore: offset + LIST_PAGE_SIZE < entries.length,
+            pager: { kind: "offset", value: offset, next: offset + LIST_PAGE_SIZE },
+          };
+        }
+        // The server cannot sort a keyless list: hydrate a window once and
+        // sort it here, so the chosen order is really applied.
+        const sortKey = `${client}:${order}`;
+        if (!cache.hydrated || cache.sortKey !== sortKey) {
+          cache.hydrated = await hydrateItems(entries, apiKey, {
+            signal,
+            limit: PUBLIC_SORT_WINDOW,
+          });
+          cache.sortKey = sortKey;
+        }
+        const sorted = sortItems(cache.hydrated, client, order);
+        const slice = sorted.slice(offset, offset + LIST_PAGE_SIZE);
+        return {
+          items: releasedOnly(slice, model),
+          hasMore: offset + LIST_PAGE_SIZE < sorted.length,
+          pager: { kind: "offset", value: offset, next: offset + LIST_PAGE_SIZE },
+          truncated: entries.length > PUBLIC_SORT_WINDOW,
+        };
+      }
+
       const hydrated = await hydrateItems(entries, apiKey, {
         signal,
         limit: LIST_PAGE_SIZE,
+        onItem,
       });
       return {
         items: releasedOnly(hydrated, model),
-        hasMore: result.hasMore,
+        hasMore: source.hasMore,
         pager: { kind: "offset", value: offset, next: offset + LIST_PAGE_SIZE },
       };
     },
@@ -305,7 +403,7 @@ export default function DiscoverPage({
   );
 
   const fetchSearch = useCallback(
-    async (signal) => {
+    async (signal, onItem) => {
       const text = query.trim();
       if (!text) return { items: [], hasMore: false, pager: null };
 
@@ -333,6 +431,7 @@ export default function DiscoverPage({
         const hydrated = await hydrateItems(entries, apiKey, {
           signal,
           limit: 60,
+          onItem,
         });
         return {
           items: releasedOnly(hydrated, applied),
@@ -364,17 +463,28 @@ export default function DiscoverPage({
         setLoadingMore(false);
         return;
       }
-      const id = ++requestId.current;
+      const id = ++activeIdRef.current;
       if (append) setLoadingMore(true);
       else setLoading(true);
       setError(null);
 
+      // Items are painted as they resolve instead of after the whole page.
+      const buffer = [];
+      const onItem = (item, index) => {
+        buffer[index] = item;
+        if (!mountedRef.current || id !== activeIdRef.current) return;
+        const visible = releasedOnly(buffer.filter(Boolean), applied);
+        setItems((previous) =>
+          append ? dedupeMediaItems([...previous, ...visible]) : visible,
+        );
+      };
+
       try {
         let result;
         if (mode === "search") {
-          result = await fetchSearch(signal);
+          result = await fetchSearch(signal, onItem);
         } else if (isList) {
-          result = await fetchList(applied, append ? pager.next : 0, signal);
+          result = await fetchList(applied, append ? pager.next : 0, signal, onItem);
         } else if (category?.kind === "recommended" && !hasCustomFilters(applied)) {
           result = await fetchRecommendations(mediaType, signal);
         } else if (
@@ -393,6 +503,7 @@ export default function DiscoverPage({
             mediaType,
             append ? pager.next : undefined,
             signal,
+            onItem,
           );
         } else {
           result = await fetchTmdbDiscover(
@@ -403,17 +514,26 @@ export default function DiscoverPage({
           );
         }
 
-        if (id !== requestId.current) return;
+        if (!mountedRef.current || id !== activeIdRef.current) return;
         setItems((previous) =>
-          append ? dedupeMediaItems([...previous, ...result.items]) : result.items,
+          append
+            ? dedupeMediaItems([...previous, ...result.items])
+            : result.items,
         );
         setPager(result.pager || { kind: "none", value: 0, next: null });
         setHasMore(result.hasMore === true);
+        setListNotice(
+          result.truncated
+            ? t("discover.builder.sortWindow", { count: PUBLIC_SORT_WINDOW })
+            : null,
+        );
       } catch (err) {
-        if (err?.name === "AbortError" || id !== requestId.current) return;
-        setError(err);
+        if (!mountedRef.current || id !== activeIdRef.current) return;
+        if (err?.name !== "AbortError") setError(err);
       } finally {
-        if (id === requestId.current) {
+        // The newest request always clears the spinner, even when it was
+        // aborted: a superseded request must never leave the page loading.
+        if (mountedRef.current && id === activeIdRef.current) {
           setLoading(false);
           setLoadingMore(false);
         }
@@ -445,10 +565,7 @@ export default function DiscoverPage({
     setItems([]);
     setPager({ kind: "page", value: 0, next: 1 });
     load({ append: false, signal: controller.signal });
-    return () => {
-      controller.abort();
-      requestId.current += 1;
-    };
+    return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [applied, mediaType, mode, isList, searchToken, category?.id, hasKey]);
 
@@ -551,6 +668,8 @@ export default function DiscoverPage({
           onBackendChange={changeBackend}
           showBackendSwitch={!isList}
           availableFilters={isList ? LIST_FILTER_KEYS : null}
+          sortOptions={sortOptions}
+          sortHint={clientOnlySorts ? t("discover.builder.sortNeedsKey") : null}
           presets={isList ? [] : presets}
           onPreset={onPreset}
           query={query}
@@ -562,7 +681,11 @@ export default function DiscoverPage({
         />
       )}
 
-      {notice && <div className="discover-state discover-state--info">{notice}</div>}
+      {(notice || listNotice) && (
+        <div className="discover-state discover-state--info">
+          {listNotice || notice}
+        </div>
+      )}
 
       {errorText && (
         <div className="discover-state discover-state--error">
@@ -580,7 +703,7 @@ export default function DiscoverPage({
         </div>
       )}
 
-      {loading ? (
+      {loading && items.length === 0 ? (
         <div className="loader">
           <div className="spinner" />
         </div>
@@ -600,6 +723,7 @@ export default function DiscoverPage({
         <>
           <div className="discover-results-meta">
             <span>{t("discover.results", { count: items.length })}</span>
+            {loading && <span>{t("discover.loadingMore")}</span>}
             {applied.backend === "mdblist" && !isList && (
               <span>{t("discover.builder.mdblistSource")}</span>
             )}

@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { tmdbFetch } from "./api";
 import { secureStorage, storage, STORAGE_KEYS } from "./storage";
 import { listReferenceLabel, parseListReference } from "./mdblistRef.mjs";
+import { entryMatches, pickSearchResult } from "./titleMatch.mjs";
 
 export { listReferenceLabel, parseListReference };
 
@@ -432,85 +433,7 @@ export function useMediaRatings(type, id, { enabled = true } = {}) {
 
 // ── Hydration: MDBList entries → TMDB-shaped items ───────────────────────────
 
-const normalizeTitle = (value) =>
-  String(value ?? "")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-
-function titlesMatch(a, b) {
-  const left = normalizeTitle(a);
-  const right = normalizeTitle(b);
-  if (!left || !right) return false;
-  if (left === right) return true;
-  if (left.includes(right) || right.includes(left)) return true;
-  const leftTokens = new Set(left.split(" ").filter(Boolean));
-  const rightTokens = right.split(" ").filter(Boolean);
-  const overlap = rightTokens.filter((token) => leftTokens.has(token)).length;
-  return overlap > 0 && overlap / Math.max(leftTokens.size, rightTokens.length) >= 0.5;
-}
-
-/**
- * Turn MDBList entries into items the rest of the app understands.
- * Every entry is resolved against TMDB by id and verified by title: an id that
- * points at a different title is never shown (the id is re-resolved by search,
- * and dropped when that fails too).
- */
-export async function hydrateItems(entries, apiKey, { signal, limit = 40 } = {}) {
-  const list = (entries || []).slice(0, limit);
-  const out = [];
-  const seen = new Set();
-
-  for (const entry of list) {
-    if (signal?.aborted) break;
-    const id = Number(entry?.ids?.tmdb ?? entry?.id);
-    const type = entry?.mediatype === "show" ? "tv" : "movie";
-    if (!Number.isInteger(id) || id <= 0) continue;
-    const key = `${type}_${id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-
-    let details = null;
-    try {
-      details = await tmdbFetch(`/${type}/${id}`, apiKey, { signal });
-    } catch (error) {
-      if (error?.name === "AbortError") throw error;
-      details = null;
-    }
-
-    const expected = entry?.title;
-    if (!details || !matchesTitle(expected, details)) {
-      // The id did not resolve to the expected title: search by title + year.
-      details = await searchFallback(type, expected, entry?.release_year, apiKey, signal);
-      if (!details) continue;
-      const fallbackKey = `${type}_${details.id}`;
-      if (seen.has(fallbackKey)) continue;
-      seen.add(fallbackKey);
-    }
-
-    out.push({
-      ...details,
-      media_type: type,
-      _mdblist: entry,
-      _ratings: normalizeRatings(entry?.ratings) || null,
-    });
-  }
-
-  return out;
-}
-
-/**
- * Compare against every title TMDB exposes: the metadata language may be
- * Arabic while MDBList reports the English / original title.
- */
-function matchesTitle(expected, item) {
-  return [
-    item?.title,
-    item?.name,
-    item?.original_title,
-    item?.original_name,
-  ].some((candidate) => titlesMatch(expected, candidate));
-}
+const HYDRATE_CONCURRENCY = 6;
 
 async function searchFallback(type, title, year, apiKey, signal) {
   if (!title) return null;
@@ -522,14 +445,81 @@ async function searchFallback(type, title, year, apiKey, signal) {
     const data = await tmdbFetch(`/search/${type}?${query.toString()}`, apiKey, {
       signal,
     });
-    const results = Array.isArray(data?.results) ? data.results : [];
-    const match = results.find((item) => matchesTitle(title, item));
+    const match = pickSearchResult(data?.results, title, year);
     if (!match) return null;
     return tmdbFetch(`/${type}/${match.id}`, apiKey, { signal });
   } catch (error) {
     if (error?.name === "AbortError") throw error;
     return null;
   }
+}
+
+async function hydrateOne(entry, apiKey, signal) {
+  const id = Number(entry?.ids?.tmdb ?? entry?.id);
+  const type = entry?.mediatype === "show" ? "tv" : "movie";
+  if (!Number.isInteger(id) || id <= 0) return null;
+
+  let details = null;
+  try {
+    details = await tmdbFetch(`/${type}/${id}`, apiKey, { signal });
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+    details = null;
+  }
+
+  if (!details || !entryMatches(entry, details)) {
+    // The id did not resolve to the expected entry: look it up by title + year.
+    details = await searchFallback(type, entry?.title, entry?.release_year, apiKey, signal);
+    if (!details) return null;
+  }
+
+  return {
+    ...details,
+    media_type: type,
+    _mdblist: entry,
+    _ratings: normalizeRatings(entry?.ratings) || null,
+  };
+}
+
+/**
+ * Turn MDBList entries into items the rest of the app understands.
+ * Entries are resolved against TMDB by id and verified (release year, plus the
+ * title when both sides use the same script). Work runs in a small pool and
+ * `onItem` reports each item as soon as it is ready, so a page paints
+ * progressively instead of after the whole batch.
+ *
+ * @param {Array} entries
+ * @param {string} apiKey
+ * @param {{signal?: AbortSignal, limit?: number, concurrency?: number, onItem?: (item: object, index: number) => void}} options
+ */
+export async function hydrateItems(entries, apiKey, options = {}) {
+  const { signal, limit = 40, concurrency = HYDRATE_CONCURRENCY, onItem } = options;
+  const list = (entries || []).slice(0, limit);
+  const results = new Array(list.length);
+  let next = 0;
+
+  const worker = async () => {
+    while (next < list.length) {
+      if (signal?.aborted) return;
+      const index = next;
+      next += 1;
+      let item = null;
+      try {
+        item = await hydrateOne(list[index], apiKey, signal);
+      } catch (error) {
+        if (error?.name === "AbortError") return;
+        item = null;
+      }
+      if (!item) continue;
+      results[index] = item;
+      onItem?.(item, index);
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, list.length) }, worker),
+  );
+  return results.filter(Boolean);
 }
 
 // ── Release helpers ──────────────────────────────────────────────────────────

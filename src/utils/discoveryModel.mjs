@@ -510,25 +510,167 @@ export function toMdblistParams(model, mediaType = "movie", { limit = 40, cursor
 
 // ── List view (a single MDBList list) ───────────────────────────────────────
 
-const LIST_SORTS = {
-  popularity: "rank",
-  rating: "imdbrating",
-  votes: "imdbvotes",
-  release: "released",
-  score: "score",
-  title: "title",
-  metacritic: "metacritic",
-  tomatoes: "rtomatoes",
-  letterboxd: "letterrating",
-};
+// Every sort the MDBList list endpoints accept. `client` is the field the
+// renderer can sort by itself when the list came from the keyless public JSON
+// (no API key, or the daily quota is spent) and the server cannot sort it.
+export const LIST_SORT_OPTIONS = [
+  { key: "rank", labelKey: "discover.sorts.rank", mdblist: "rank", client: "rank" },
+  {
+    key: "score",
+    labelKey: "discover.sorts.score",
+    mdblist: "score",
+    client: "score",
+    needsRatings: true,
+  },
+  {
+    key: "scoreAverage",
+    labelKey: "discover.sorts.scoreAverage",
+    mdblist: "score_average",
+    client: "scoreAverage",
+    needsRatings: true,
+  },
+  {
+    key: "release",
+    labelKey: "discover.sorts.release",
+    mdblist: "released",
+    client: "release",
+  },
+  {
+    key: "releasedigital",
+    labelKey: "discover.sorts.releasedigital",
+    mdblist: "releasedigital",
+    client: null,
+    needsRatings: true,
+  },
+  {
+    key: "imdbrating",
+    labelKey: "discover.sorts.imdbrating",
+    mdblist: "imdbrating",
+    client: "imdb",
+    needsRatings: true,
+  },
+  {
+    key: "imdbvotes",
+    labelKey: "discover.sorts.imdbvotes",
+    mdblist: "imdbvotes",
+    client: "imdbVotes",
+    needsRatings: true,
+  },
+  {
+    key: "imdbpopular",
+    labelKey: "discover.sorts.imdbpopular",
+    mdblist: "imdbpopular",
+    client: null,
+    needsRatings: true,
+  },
+  {
+    key: "tmdbpopular",
+    labelKey: "discover.sorts.popularity",
+    mdblist: "tmdbpopular",
+    client: "popularity",
+  },
+  {
+    key: "metacritic",
+    labelKey: "discover.sorts.metacritic",
+    mdblist: "metacritic",
+    client: "metacritic",
+    needsRatings: true,
+  },
+  {
+    key: "rtomatoes",
+    labelKey: "discover.sorts.tomatoes",
+    mdblist: "rtomatoes",
+    client: "tomatoes",
+    needsRatings: true,
+  },
+  {
+    key: "rtaudience",
+    labelKey: "discover.sorts.rtaudience",
+    mdblist: "rtaudience",
+    client: "audience",
+    needsRatings: true,
+  },
+  {
+    key: "letterrating",
+    labelKey: "discover.sorts.letterboxd",
+    mdblist: "letterrating",
+    client: "letterboxd",
+    needsRatings: true,
+  },
+  {
+    key: "rogerebert",
+    labelKey: "discover.sorts.rogerebert",
+    mdblist: "rogerebert",
+    client: "rogerebert",
+    needsRatings: true,
+  },
+  {
+    key: "myanimelist",
+    labelKey: "discover.sorts.myanimelist",
+    mdblist: "myanimelist",
+    client: "mal",
+    needsRatings: true,
+  },
+  {
+    key: "runtime",
+    labelKey: "discover.sorts.runtime",
+    mdblist: "runtime",
+    client: "runtime",
+  },
+  {
+    key: "budget",
+    labelKey: "discover.sorts.budget",
+    mdblist: "budget",
+    client: "budget",
+  },
+  {
+    key: "revenue",
+    labelKey: "discover.sorts.revenue",
+    mdblist: "revenue",
+    client: "revenue",
+  },
+  {
+    key: "title",
+    labelKey: "discover.sorts.title",
+    mdblist: "title",
+    client: "title",
+  },
+  {
+    key: "added",
+    labelKey: "discover.sorts.added",
+    mdblist: "added",
+    client: null,
+    needsRatings: true,
+  },
+  {
+    key: "random",
+    labelKey: "discover.sorts.random",
+    mdblist: "random",
+    client: "random",
+  },
+];
 
 /** Filters a list view can express (everything else is hidden in that mode). */
 export const LIST_FILTER_KEYS = ["releaseStatus"];
 
+/**
+ * Sort options for a list view.
+ * @param {{clientOnly?: boolean}} options  clientOnly: the list came from the
+ *   public JSON, so only sorts the renderer can compute are offered.
+ */
+export function listSortOptions({ clientOnly = false } = {}) {
+  return LIST_SORT_OPTIONS.filter(
+    (option) =>
+      !clientOnly || (option.client && option.needsRatings !== true),
+  );
+}
+
 export function toListSort(model) {
+  const option = LIST_SORT_OPTIONS.find((entry) => entry.key === model.sort);
   return {
-    sort: LIST_SORTS[model.sort] || "rank",
+    sort: option?.mdblist || "rank",
     order: model.order === "asc" ? "asc" : "desc",
+    client: option?.client ?? "rank",
   };
 }
 

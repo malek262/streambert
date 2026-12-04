@@ -895,7 +895,19 @@
       "metacritic": "Metacritic",
       "tomatoes": "Rotten Tomatoes",
       "letterboxd": "Letterboxd",
-      "title": "Title (A–Z)"
+      "title": "Title (A–Z)",
+      "rank": "List order",
+      "scoreAverage": "Average score",
+      "releasedigital": "Digital release date",
+      "imdbrating": "IMDb rating",
+      "imdbvotes": "IMDb votes",
+      "imdbpopular": "IMDb popularity",
+      "rogerebert": "RogerEbert",
+      "myanimelist": "MyAnimeList",
+      "runtime": "Runtime",
+      "budget": "Budget",
+      "added": "Date added",
+      "random": "Random"
     },
     "country": "Country",
     "allCountries": "All countries",
@@ -1008,7 +1020,9 @@
         "1y": "Last year",
         "3y": "Last 3 years",
         "10y": "Last 10 years"
-      }
+      },
+      "sortNeedsKey": "This list is read without an API key, so only sorts that can be computed locally are available. Add a key in Settings for IMDb, score and critic sorts.",
+      "sortWindow": "Sorting without an API key covers the first {{count}} titles of this list. Add an MDBList key to sort the whole list."
     }
   },
   "mediaCard": {

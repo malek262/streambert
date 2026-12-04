@@ -10,6 +10,7 @@ import {
   getPresets,
   hasCustomFilters,
   LIST_FILTER_KEYS,
+  listSortOptions,
   sortOptionsFor,
   supportsFilter,
   switchBackend,
@@ -256,14 +257,34 @@ test("catalog entries become hydratable list entries", () => {
 
 test("list view only exposes what a list endpoint can filter", () => {
   assert.deepEqual(LIST_FILTER_KEYS, ["releaseStatus"]);
-  assert.deepEqual(toListSort(createModel({ sort: "rating" })), {
+  assert.deepEqual(toListSort(createModel({ sort: "imdbrating" })), {
     sort: "imdbrating",
     order: "desc",
+    client: "imdb",
   });
-  assert.deepEqual(toListSort(createModel({ sort: "popularity" })), {
+  assert.deepEqual(toListSort(createModel({ sort: "rank", order: "asc" })), {
     sort: "rank",
-    order: "desc",
+    order: "asc",
+    client: "rank",
   });
+  // an unknown key falls back to the list order instead of breaking the request
+  assert.equal(toListSort(createModel({ sort: "nonsense" })).sort, "rank");
+});
+
+test("a keyless list only offers sorts the renderer can compute", () => {
+  const all = listSortOptions();
+  const client = listSortOptions({ clientOnly: true });
+  assert.ok(all.length > client.length);
+  assert.ok(all.some((option) => option.key === "imdbpopular"));
+  assert.ok(!client.some((option) => option.key === "imdbpopular"));
+  assert.ok(!client.some((option) => option.key === "added"));
+  // ratings are not in the public JSON, so rating sorts are unavailable
+  assert.ok(!client.some((option) => option.key === "imdbrating"));
+  assert.ok(!client.some((option) => option.key === "score"));
+  // TMDB-backed sorts stay available
+  for (const key of ["rank", "release", "tmdbpopular", "runtime", "title"]) {
+    assert.ok(client.some((option) => option.key === key), key);
+  }
 });
 
 test("shelves always fill two complete rows", () => {

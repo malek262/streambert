@@ -430,13 +430,6 @@ function unifyItems(payload) {
   return { items: merged, hasMore: payload.hasMore === true };
 }
 
-/** null / undefined / "" are absent, not zero. */
-function toNumber(value) {
-  if (value === null || value === undefined || value === "") return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-
 /** Ratings array → { imdb: { value, votes }, ... } keeping only real values. */
 function ratingsBySource(ratings) {
   const out = {};
@@ -526,47 +519,93 @@ function cacheSet(key, data, ttl) {
 
 // ── Quota ────────────────────────────────────────────────────────────────────
 
+/** null / undefined / "" are absent, not zero. */
+function toNumber(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+
 function readQuota() {
   const quota = readCache().quota;
   if (!quota) return null;
   return { ...quota };
 }
 
-function writeQuota(headers) {
-  const limit = Number(headers.get?.("x-ratelimit-limit"));
-  const remaining = Number(headers.get?.("x-ratelimit-remaining"));
-  const reset = Number(headers.get?.("x-ratelimit-reset"));
-  if (!Number.isFinite(limit) && !Number.isFinite(remaining)) return;
+/** Header values are optional; a missing header is null, never 0. */
+function headerNumber(headers, name) {
+  const raw = headers?.get?.(name);
+  if (raw === null || raw === undefined || raw === "") return null;
+  const number = Number(raw);
+  return Number.isFinite(number) ? number : null;
+}
+
+function resetToMs(reset) {
+  const number = Number(reset);
+  if (!Number.isFinite(number) || number <= 0) return null;
+  return number > 1e12 ? number : number * 1000;
+}
+
+/**
+ * Remember the rate-limit state. Headers are authoritative, the /user body is
+ * the fallback (rate_limit / rate_limit_remaining / rate_limit_reset).
+ * Nothing is written when neither source reports a value: an absent counter
+ * must never be mistaken for "0 requests left".
+ */
+function writeQuota(headers, body) {
+  const limit =
+    headerNumber(headers, "x-ratelimit-limit") ??
+    toNumber(body?.rate_limit ?? body?.api_requests);
+  const remaining =
+    headerNumber(headers, "x-ratelimit-remaining") ??
+    toNumber(body?.rate_limit_remaining);
+  const reset =
+    headerNumber(headers, "x-ratelimit-reset") ?? toNumber(body?.rate_limit_reset);
+  if (limit == null && remaining == null) return;
+
   const cache = readCache();
   cache.quota = {
-    limit: Number.isFinite(limit) ? limit : cache.quota?.limit ?? null,
-    remaining: Number.isFinite(remaining) ? remaining : cache.quota?.remaining ?? null,
-    reset: Number.isFinite(reset) ? reset : cache.quota?.reset ?? null,
+    limit: limit ?? cache.quota?.limit ?? null,
+    remaining: remaining ?? cache.quota?.remaining ?? null,
+    reset: reset ?? cache.quota?.reset ?? null,
     ts: Date.now(),
   };
   scheduleFlush();
 }
 
-/** True when the daily quota is known to be exhausted and not yet reset. */
+/** True only when a real counter says the daily quota is spent. */
 function quotaExhausted() {
   const quota = readQuota();
-  if (!quota || quota.remaining == null) return false;
-  const resetMs = Number(quota.reset) > 1e12 ? Number(quota.reset) : Number(quota.reset) * 1000;
-  if (Number.isFinite(resetMs) && resetMs > 0 && Date.now() > resetMs) return false;
-  return Number(quota.remaining) <= 0;
+  if (!quota) return false;
+  if (quota.remaining == null || quota.limit == null || quota.limit <= 0) {
+    return false;
+  }
+  const resetMs = resetToMs(quota.reset);
+  if (resetMs && Date.now() > resetMs) return false;
+  return quota.remaining <= 0;
 }
 
 function quotaSnapshot() {
   const quota = readQuota();
-  if (!quota) return { known: false, limit: null, remaining: null, reset: null };
-  const resetMs = Number(quota.reset) > 1e12 ? Number(quota.reset) : Number(quota.reset) * 1000;
-  const expired = Number.isFinite(resetMs) && resetMs > 0 && Date.now() > resetMs;
+  if (!quota) {
+    return {
+      known: false,
+      limit: null,
+      remaining: null,
+      reset: null,
+      exhausted: false,
+    };
+  }
+  const resetMs = resetToMs(quota.reset);
+  const expired = Boolean(resetMs && Date.now() > resetMs);
+  const counted = quota.limit != null && quota.limit > 0 && quota.remaining != null;
   return {
     known: true,
     limit: quota.limit,
     remaining: expired ? quota.limit : quota.remaining,
-    reset: Number.isFinite(resetMs) ? resetMs : null,
-    exhausted: !expired && Number(quota.remaining) <= 0,
+    reset: resetMs,
+    exhausted: counted && !expired && quota.remaining <= 0,
   };
 }
 
@@ -664,7 +703,7 @@ async function call(op, args = {}, apiKey = "") {
   }
 
   const { response, data, text } = result;
-  if (request.needsKey) writeQuota(response.headers);
+  if (request.needsKey) writeQuota(response.headers, data);
 
   if (response.status === 202) {
     // "Catalog is being built" – the caller retries after retry_after seconds.

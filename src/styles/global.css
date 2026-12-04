@@ -4598,6 +4598,10 @@ html[data-win-titlebar][data-maximized] .main {
     margin-left: auto;
 }
 
+.db-sort__hint {
+    max-width: 320px;
+}
+
 .db-select,
 .db-input {
     background: var(--bg);

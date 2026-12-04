@@ -3,7 +3,7 @@
 // pages until the shelf can be filled, so a shelf never shows a half-empty
 // second row just because TMDB mixed upcoming titles into the list.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchDiscover, tmdbFetch } from "./api";
 import { dedupeMediaItems } from "./discovery.mjs";
 import {
@@ -193,6 +193,7 @@ async function loadRow(row, { needed, apiKey, history, signal }) {
  */
 export function useHomeRow(row, { needed, apiKey, offline, history, enabled = true }) {
   const [state, setState] = useState({ items: [], loading: true, error: null });
+  const runRef = useRef(0);
   const signature = `${row?.id}|${needed}|${apiKey ? "key" : "nokey"}|${
     offline ? "off" : "on"
   }|${(history || []).length}`;
@@ -202,17 +203,22 @@ export function useHomeRow(row, { needed, apiKey, offline, history, enabled = tr
       setState({ items: [], loading: false, error: null });
       return undefined;
     }
+    const run = ++runRef.current;
     const controller = new AbortController();
     setState((previous) => ({ ...previous, loading: true, error: null }));
     loadRow(row, { needed, apiKey, history, signal: controller.signal })
       .then((items) => {
-        if (!controller.signal.aborted) {
-          setState({ items, loading: false, error: null });
-        }
+        if (run === runRef.current) setState({ items, loading: false, error: null });
       })
       .catch((error) => {
-        if (error?.name === "AbortError") return;
-        setState({ items: [], loading: false, error });
+        // The newest run always settles, so a shelf can never stay in its
+        // loading state after an abort.
+        if (run !== runRef.current) return;
+        setState({
+          items: [],
+          loading: false,
+          error: error?.name === "AbortError" ? null : error,
+        });
       });
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps

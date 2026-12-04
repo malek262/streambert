@@ -191,6 +191,55 @@ test("refuses keyless calls that need a key and reports API errors", async () =>
   }
 });
 
+test("a response without rate-limit headers never looks like an empty quota", async () => {
+  _internal.setCacheFile(tmpFile());
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    headers: new Map(),
+    text: async () => JSON.stringify({ movies: [], shows: [] }),
+  });
+  try {
+    const first = await mdblist.call("listItems", { listId: 91 }, "key");
+    assert.equal(first.ok, true);
+    const quota = mdblist.quotaSnapshot();
+    assert.equal(quota.exhausted, false);
+    // a second, uncached call must still be attempted
+    const second = await mdblist.call("listItems", { listId: 92 }, "key");
+    assert.equal(second.ok, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("the /user body is used when the headers carry no counter", async () => {
+  _internal.setCacheFile(tmpFile());
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    headers: new Map(),
+    text: async () =>
+      JSON.stringify({
+        username: "someone",
+        rate_limit: 1000,
+        rate_limit_remaining: 42,
+        rate_limit_reset: Math.floor(Date.now() / 1000) + 3600,
+      }),
+  });
+  try {
+    const result = await mdblist.call("user", {}, "key");
+    assert.equal(result.ok, true);
+    const quota = mdblist.quotaSnapshot();
+    assert.equal(quota.limit, 1000);
+    assert.equal(quota.remaining, 42);
+    assert.equal(quota.exhausted, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("retries are not attempted for a catalog that is still being built", async () => {
   _internal.setCacheFile(tmpFile());
   const originalFetch = globalThis.fetch;

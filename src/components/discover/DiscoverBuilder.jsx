@@ -130,6 +130,8 @@ export default function DiscoverBuilder({
   onBackendChange,
   showBackendSwitch = true,
   availableFilters = null,
+  sortOptions: sortOptionsProp = null,
+  sortHint = null,
   query,
   onQueryChange,
   searchYear,
@@ -181,8 +183,8 @@ export default function DiscoverBuilder({
   }, [menuOpen]);
 
   const sorts = useMemo(
-    () => sortOptionsFor(backend, mediaType),
-    [backend, mediaType],
+    () => sortOptionsProp || sortOptionsFor(backend, mediaType),
+    [sortOptionsProp, backend, mediaType],
   );
 
   const available = useMemo(() => {
@@ -430,6 +432,7 @@ export default function DiscoverBuilder({
                 </option>
               ))}
             </select>
+            {sortHint && <span className="db-hint db-sort__hint">{sortHint}</span>}
             <button
               type="button"
               className="db-icon-btn"
