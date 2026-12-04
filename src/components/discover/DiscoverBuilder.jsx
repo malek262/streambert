@@ -130,6 +130,9 @@ export default function DiscoverBuilder({
   onBackendChange,
   showBackendSwitch = true,
   availableFilters = null,
+  filterLabels = null,
+  ratingHint = null,
+  mediaTypeOptions = null,
   sortOptions: sortOptionsProp = null,
   sortHint = null,
   query,
@@ -140,6 +143,10 @@ export default function DiscoverBuilder({
   loading,
 }) {
   const { t } = useTranslation();
+  const labels = useMemo(
+    () => ({ ...FILTER_LABELS, ...(filterLabels || {}) }),
+    [filterLabels],
+  );
   const [openKey, setOpenKey] = useState(null);
   const [addedKeys, setAddedKeys] = useState([]);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -187,12 +194,13 @@ export default function DiscoverBuilder({
     [sortOptionsProp, backend, mediaType],
   );
 
+  // An explicit list is authoritative: list and search views offer exactly the
+  // filters they can apply locally, whatever the backend supports.
   const available = useMemo(() => {
-    const supported = FILTER_KEYS.filter((key) =>
-      supportsFilter(backend, key, mediaType),
-    );
-    if (!availableFilters) return supported;
-    return supported.filter((key) => availableFilters.includes(key));
+    if (availableFilters) {
+      return FILTER_KEYS.filter((key) => availableFilters.includes(key));
+    }
+    return FILTER_KEYS.filter((key) => supportsFilter(backend, key, mediaType));
   }, [backend, mediaType, availableFilters]);
 
   const setDraft = (next) => onChange(next);
@@ -263,7 +271,7 @@ export default function DiscoverBuilder({
             min={0}
             max={10}
             step={0.5}
-            hint={t("discover.builder.ratingHint")}
+            hint={t(ratingHint || "discover.builder.ratingHint")}
           />
         );
       case "score":
@@ -358,14 +366,20 @@ export default function DiscoverBuilder({
       <div className="db-toolbar">
         {onMediaTypeChange && (
           <div className="db-segmented db-segmented--types" role="group">
-            {["movie", "tv"].map((type) => (
+            {(mediaTypeOptions || ["movie", "tv"]).map((type) => (
               <button
                 type="button"
                 key={type}
                 className={mediaType === type ? "active" : ""}
                 onClick={() => onMediaTypeChange(type)}
               >
-                {t(type === "tv" ? "common.series" : "common.movie")}
+                {t(
+                  type === "all"
+                    ? "discover.builder.allTypes"
+                    : type === "tv"
+                      ? "common.series"
+                      : "common.movie",
+                )}
               </button>
             ))}
           </div>
@@ -456,8 +470,47 @@ export default function DiscoverBuilder({
         )}
       </div>
 
-      {/* ── Row 2: filters or search ── */}
-      {mode === "browse" ? (
+      {/* ── Row 2: search form, then the filter chips ── */}
+      {mode === "search" && (
+        <form
+          className="db-search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSearchSubmit();
+          }}
+        >
+          <input
+            className="db-input db-search__input"
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+            placeholder={t("discover.builder.searchPlaceholder")}
+          />
+          <input
+            className="db-input db-search__year"
+            type="number"
+            min="1870"
+            max="2100"
+            value={searchYear}
+            placeholder={t("discover.builder.year")}
+            onChange={(event) => onSearchYearChange(event.target.value)}
+          />
+          <button type="submit" className="db-btn db-btn--primary" disabled={loading}>
+            {t("discover.builder.search")}
+          </button>
+          <button
+            type="button"
+            className="db-btn db-btn--ghost"
+            onClick={() => {
+              onQueryChange("");
+              onSearchYearChange("");
+            }}
+          >
+            {t("discover.builder.clear")}
+          </button>
+        </form>
+      )}
+
+      {mode === "browse" || availableFilters ? (
         <>
           <div className="db-chips">
             <div className="db-menu-wrap" ref={menuRef}>
@@ -478,7 +531,7 @@ export default function DiscoverBuilder({
                       key={key}
                       onClick={() => addFilter(key)}
                     >
-                      {t(FILTER_LABELS[key])}
+                      {t(labels[key])}
                     </button>
                   ))}
                   {!hasMdblistKey && (
@@ -491,7 +544,7 @@ export default function DiscoverBuilder({
             </div>
 
             {chips.map(({ key, filter }) => {
-              const label = t(FILTER_LABELS[key]);
+              const label = t(labels[key]);
               const summary = filter
                 ? describe(filter, t, { providerNames })
                 : "";
@@ -554,7 +607,7 @@ export default function DiscoverBuilder({
             </button>
           </div>
 
-          {presets?.length > 0 && (
+          {mode === "browse" && presets?.length > 0 && (
             <div className="db-presets">
               <span className="db-presets__caption">
                 {t("discover.presets.title")}
@@ -576,44 +629,7 @@ export default function DiscoverBuilder({
             </div>
           )}
         </>
-      ) : (
-        <form
-          className="db-search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            onSearchSubmit();
-          }}
-        >
-          <input
-            className="db-input db-search__input"
-            value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
-            placeholder={t("discover.builder.searchPlaceholder")}
-          />
-          <input
-            className="db-input db-search__year"
-            type="number"
-            min="1870"
-            max="2100"
-            value={searchYear}
-            placeholder={t("discover.builder.year")}
-            onChange={(event) => onSearchYearChange(event.target.value)}
-          />
-          <button type="submit" className="db-btn db-btn--primary" disabled={loading}>
-            {t("discover.builder.search")}
-          </button>
-          <button
-            type="button"
-            className="db-btn db-btn--ghost"
-            onClick={() => {
-              onQueryChange("");
-              onSearchYearChange("");
-            }}
-          >
-            {t("discover.builder.clear")}
-          </button>
-        </form>
-      )}
+      ) : null}
     </div>
   );
 }

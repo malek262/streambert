@@ -27,6 +27,47 @@ test("validates every op before a request is built", () => {
   assert.equal(_internal.buildRequest("user", {}).needsKey, true);
 });
 
+test("the batch media endpoint resolves up to 200 ids in one request", () => {
+  const request = _internal.buildRequest("mediaBatch", {
+    type: "movie",
+    ids: Array.from({ length: 250 }, (_, index) => index + 1),
+  });
+  assert.equal(request.method, "POST");
+  assert.equal(request.path, "/tmdb/movie/");
+  assert.equal(request.body.ids.length, _internal.MAX_MEDIA_BATCH_IDS);
+  assert.equal(_internal.buildRequest("mediaBatch", { type: "movie", ids: [] }).error, "No ids");
+  assert.equal(
+    _internal.buildRequest("mediaBatch", { type: "nope", ids: [1] }).error,
+    "Invalid media type",
+  );
+  // IMDb ids are validated as such when that provider is used
+  const imdb = _internal.buildRequest("mediaBatch", {
+    type: "show",
+    provider: "imdb",
+    ids: ["tt0133093", "nope"],
+  });
+  assert.deepEqual(imdb.body.ids, ["tt0133093"]);
+});
+
+test("list items accept a cursor, the full append set and a release bound", () => {
+  const request = _internal.buildRequest("listItems", {
+    listId: 42,
+    limit: 1000,
+    cursor: "opaque-cursor",
+    append: "genres,poster,description,ratings_all",
+    releasedTo: "2026-01-01",
+  });
+  assert.equal(request.params.cursor, "opaque-cursor");
+  assert.equal(request.params.append_to_response, "genres,poster,description,ratings_all");
+  assert.equal(request.params.released_to, "2026-01-01");
+  // a malformed bound is dropped rather than sent
+  assert.equal(
+    _internal.buildRequest("listItems", { listId: 42, releasedTo: "tomorrow" }).params
+      .released_to,
+    undefined,
+  );
+});
+
 test("clamps pagination, batch size and enum values", () => {
   const items = _internal.buildRequest("listItems", {
     listId: 42,

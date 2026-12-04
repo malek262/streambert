@@ -907,7 +907,8 @@
       "runtime": "Runtime",
       "budget": "Budget",
       "added": "Date added",
-      "random": "Random"
+      "random": "Random",
+      "trakt": "Trakt"
     },
     "country": "Country",
     "allCountries": "All countries",
@@ -1013,7 +1014,7 @@
       "mdblistSource": "Sorted with MDBList data",
       "catalogLimit": "Your MDBList plan allows {{limit}} distinct catalog queries. Change the filters or wait for the cache to expire.",
       "quotaExhausted": "The MDBList daily request limit is used up. Cached data is still shown; the quota resets within 24 hours.",
-      "listKeylessNotice": "Public list: shown in list order. Add an MDBList API key in Settings to sort it by IMDb rating, score or release date.",
+      "listKeylessNotice": "This list is read without an API key (public JSON), so posters and ratings come from TMDB and take a moment to appear.",
       "last": {
         "30d": "Last 30 days",
         "90d": "Last 90 days",
@@ -1021,9 +1022,12 @@
         "3y": "Last 3 years",
         "10y": "Last 10 years"
       },
-      "sortNeedsKey": "This list is read without an API key, so only sorts that can be computed locally are available. Add a key in Settings for IMDb, score and critic sorts.",
-      "sortWindow": "Sorting without an API key covers the first {{count}} titles of this list. Add an MDBList key to sort the whole list."
-    }
+      "sortNeedsKey": "This list is read without an API key, so it carries no ratings: only list order, title and release year can be sorted. Add an MDBList key in Settings for rating sorts.",
+      "allTypes": "All",
+      "listTruncated": "This list has more than {{count}} titles, so only the first {{count}} are loaded.",
+      "imdbRatingHint": "IMDb rating (0–10) of the titles in this list."
+    },
+    "listTotal": "{{count}} titles in this list"
   },
   "mediaCard": {
     "noImage": "No Image",
@@ -1255,6 +1259,9 @@
   },
   "ratings": {
     "loading": "Loading ratings…",
-    "votes": "{{count}} votes"
+    "votes": "{{count}} votes",
+    "imdb": "IMDb rating",
+    "votesShort": "{{count}} votes",
+    "noRatings": "No ratings yet"
   }
 }

@@ -8,8 +8,8 @@ import {
   WatchedIcon,
   RatingShieldIcon,
   RatingLockIcon,
+  StarIcon,
 } from "./Icons";
-import StarRating from "./StarRating";
 
 const MediaCard = memo(function MediaCard({
   item,
@@ -28,8 +28,9 @@ const MediaCard = memo(function MediaCard({
   const isTV = item.media_type === "tv";
   const isAnime = isAnimeContent(item);
 
-  // IMDb first (MDBList), TMDB as the fallback when no MDBList data exists.
-  const imdb = Number(imdbRating);
+  // IMDb first (MDBList, inline on list items or from the ratings store), TMDB
+  // only as a fallback when no MDBList data exists.
+  const imdb = Number(imdbRating ?? item?._ratings?.imdb?.value);
   const hasImdb = Number.isFinite(imdb) && imdb > 0;
   const tmdb = Number(item.vote_average);
   const hasTmdb = Number.isFinite(tmdb) && tmdb > 0;
@@ -158,10 +159,11 @@ const MediaCard = memo(function MediaCard({
                   : t("mediaCard.tmdbRating", { rating: ratingValue.toFixed(1) })
               }
             >
+              <StarIcon size={11} />
+              <span className="card-rating__value">{ratingValue.toFixed(1)}</span>
               <span className="card-rating__source">
                 {ratingSource === "imdb" ? "IMDb" : "TMDB"}
               </span>
-              <StarRating value={ratingValue} size={9} />
             </div>
           )}
         </div>

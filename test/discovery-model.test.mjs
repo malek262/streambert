@@ -10,6 +10,7 @@ import {
   getPresets,
   hasCustomFilters,
   LIST_FILTER_KEYS,
+  SEARCH_FILTER_KEYS,
   listSortOptions,
   sortOptionsFor,
   supportsFilter,
@@ -255,34 +256,45 @@ test("catalog entries become hydratable list entries", () => {
   assert.equal(entries[0].release_year, 2008);
 });
 
-test("list view only exposes what a list endpoint can filter", () => {
-  assert.deepEqual(LIST_FILTER_KEYS, ["releaseStatus"]);
+test("list view exposes the filters the payload can answer", () => {
+  assert.deepEqual(LIST_FILTER_KEYS, [
+    "genre",
+    "releaseDate",
+    "rating",
+    "votes",
+    "score",
+    "releaseStatus",
+  ]);
+  assert.deepEqual(SEARCH_FILTER_KEYS, [
+    "genre",
+    "releaseDate",
+    "rating",
+    "votes",
+    "releaseStatus",
+  ]);
   assert.deepEqual(toListSort(createModel({ sort: "imdbrating" })), {
     sort: "imdbrating",
     order: "desc",
-    client: "imdb",
+    client: "imdbrating",
   });
   assert.deepEqual(toListSort(createModel({ sort: "rank", order: "asc" })), {
     sort: "rank",
     order: "asc",
     client: "rank",
   });
-  // an unknown key falls back to the list order instead of breaking the request
-  assert.equal(toListSort(createModel({ sort: "nonsense" })).sort, "rank");
+  // an unknown key falls back to the list order instead of breaking the view
+  assert.equal(toListSort(createModel({ sort: "nonsense" })).client, "rank");
 });
 
-test("a keyless list only offers sorts the renderer can compute", () => {
+test("a keyless list only offers sorts that need no ratings", () => {
   const all = listSortOptions();
   const client = listSortOptions({ clientOnly: true });
   assert.ok(all.length > client.length);
-  assert.ok(all.some((option) => option.key === "imdbpopular"));
-  assert.ok(!client.some((option) => option.key === "imdbpopular"));
-  assert.ok(!client.some((option) => option.key === "added"));
-  // ratings are not in the public JSON, so rating sorts are unavailable
+  assert.ok(all.some((option) => option.key === "imdbrating"));
   assert.ok(!client.some((option) => option.key === "imdbrating"));
   assert.ok(!client.some((option) => option.key === "score"));
-  // TMDB-backed sorts stay available
-  for (const key of ["rank", "release", "tmdbpopular", "runtime", "title"]) {
+  assert.ok(!client.some((option) => option.key === "added"));
+  for (const key of ["rank", "release", "title", "random"]) {
     assert.ok(client.some((option) => option.key === key), key);
   }
 });

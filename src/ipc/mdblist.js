@@ -21,6 +21,9 @@ const CACHE_MAX_ENTRIES = 800;
 const CACHE_WRITE_DELAY_MS = 1500;
 const DEFAULT_TIMEOUT_MS = 20000;
 const MAX_BATCH_IDS = 100;
+// POST /{provider}/{type}/ resolves up to 200 titles with their ratings in one
+// request; the per-source rating endpoint only allows 10 ids on the free plan.
+const MAX_MEDIA_BATCH_IDS = 200;
 
 // ── Cache TTLs (ms) ─────────────────────────────────────────────────────────
 // Ratings barely move, lists change a few times a day, catalog queries are
@@ -198,8 +201,10 @@ function buildRequest(op, args = {}) {
       const params = {
         limit: clampInt(args.limit, 1, 1000, 100),
         offset: clampInt(args.offset, 0, 100000, 0),
+        // Cursor pagination is the current mechanism; offset is deprecated.
+        cursor: cleanString(args.cursor, 200) || undefined,
         append_to_response: args.append
-          ? cleanString(args.append, 80)
+          ? cleanString(args.append, 120)
           : undefined,
         sort: LIST_SORTS.has(args.sort) ? args.sort : undefined,
         order: args.order === "asc" || args.order === "desc" ? args.order : undefined,
@@ -277,6 +282,26 @@ function buildRequest(op, args = {}) {
         params: {},
         method: "POST",
         body: { ids, provider: ID_PROVIDERS.has(args.provider) ? args.provider : "tmdb" },
+        ttl: TTL.ratings,
+        needsKey: true,
+      };
+    }
+
+    // Batch companion of the single-title lookup: many ids, one request.
+    case "mediaBatch": {
+      const type = MEDIA_TYPES.has(args.type) ? args.type : null;
+      const provider = ID_PROVIDERS.has(args.provider) ? args.provider : "tmdb";
+      if (!type) return { error: "Invalid media type" };
+      const ids = (Array.isArray(args.ids) ? args.ids : [])
+        .map((id) => (provider === "imdb" ? String(id) : Number(id)))
+        .filter((id) => (provider === "imdb" ? isImdbId(id) : isDigits(id)))
+        .slice(0, MAX_MEDIA_BATCH_IDS);
+      if (!ids.length) return { error: "No ids" };
+      return {
+        path: `/${provider}/${type}/`,
+        params: {},
+        method: "POST",
+        body: { ids },
         ttl: TTL.ratings,
         needsKey: true,
       };
@@ -781,6 +806,7 @@ module.exports = {
     SITE_BASE,
     TTL,
     MAX_BATCH_IDS,
+    MAX_MEDIA_BATCH_IDS,
     buildRequest,
     buildUrl,
     cacheKeyFor,

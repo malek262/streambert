@@ -995,7 +995,7 @@ body.no-anim *::after {
 /* ── Detail Page ────────────────────────────────────────────────────────── */
 .detail-hero {
     position: relative;
-    min-height: 420px;
+    min-height: 460px;
     background: var(--surface);
 }
 
@@ -1016,32 +1016,39 @@ body.no-anim *::after {
 .detail-gradient {
     position: absolute;
     inset: 0;
-    background: linear-gradient(
-        to top,
-        var(--bg) 0%,
-        var(--bg) 5%,
-        color-mix(in srgb, var(--bg) 85%, transparent) 20%,
-        color-mix(in srgb, var(--bg) 60%, transparent) 35%,
-        color-mix(in srgb, var(--bg) 35%, transparent) 50%,
-        color-mix(in srgb, var(--bg) 10%, transparent) 65%,
-        transparent 80%
-    );
+    /* Vertical fade into the page plus a left-to-right fade so the text column
+       stays readable over bright backdrops. */
+    background:
+        linear-gradient(
+            to right,
+            color-mix(in srgb, var(--bg) 86%, transparent) 0%,
+            color-mix(in srgb, var(--bg) 52%, transparent) 40%,
+            transparent 72%
+        ),
+        linear-gradient(
+            to top,
+            var(--bg) 0%,
+            var(--bg) 4%,
+            color-mix(in srgb, var(--bg) 82%, transparent) 22%,
+            color-mix(in srgb, var(--bg) 45%, transparent) 48%,
+            transparent 78%
+        );
 }
 
 .detail-content {
     position: relative;
     display: flex;
-    gap: 40px;
-    padding: 48px;
+    gap: 44px;
+    padding: 56px 48px 44px;
     align-items: flex-end;
 }
 
 .detail-poster {
-    width: 200px;
+    width: 220px;
     flex-shrink: 0;
-    border-radius: var(--radius);
+    border-radius: 12px;
     overflow: hidden;
-    box-shadow: 0 8px 32px color-mix(in srgb, var(--bg) 55%, transparent);
+    box-shadow: 0 18px 48px color-mix(in srgb, #000 55%, transparent);
     border: 1px solid var(--border);
     background: var(--surface3);
     aspect-ratio: 2/3;
@@ -1070,46 +1077,34 @@ body.no-anim *::after {
 
 .detail-title {
     font-family: var(--font-display);
-    font-size: 56px;
-    line-height: 1;
-    margin-bottom: 16px;
+    font-size: clamp(34px, 4.4vw, 60px);
+    line-height: 1.04;
+    margin-bottom: 18px;
     letter-spacing: 1px;
+    text-wrap: balance;
 }
 
 .detail-meta {
     display: flex;
     flex-wrap: wrap;
-    gap: 16px;
+    gap: 8px 16px;
     align-items: center;
     font-size: 13px;
     color: var(--text2);
-    margin-bottom: 20px;
-}
-
-.detail-rating {
-    color: #f5c518;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    font-weight: 600;
-}
-
-.detail-rating svg {
-    width: 14px;
-    height: 14px;
+    margin-bottom: 18px;
 }
 
 .detail-overview {
-    font-size: 14px;
+    font-size: 15px;
     color: var(--text2);
-    line-height: 1.7;
-    margin-bottom: 24px;
-    max-width: 680px;
+    line-height: 1.75;
+    margin-bottom: 26px;
+    max-width: 62ch;
 }
 
 .detail-actions {
     display: flex;
-    gap: 12px;
+    gap: 10px;
     flex-wrap: wrap;
 }
 
@@ -4416,136 +4411,178 @@ html[data-win-titlebar][data-maximized] .main {
     padding: 8px 0;
 }
 
-/* ── Star rating ───────────────────────────────────────────────────────── */
-.star-rating {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-}
-
-.star-rating__stars {
-    position: relative;
-    display: inline-block;
-    line-height: 1;
-    letter-spacing: 1px;
-    white-space: nowrap;
-}
-
-.star-rating__base {
-    color: rgba(255, 255, 255, 0.28);
-}
-
-.star-rating__fill {
+/* ── Card rating ────────────────────────────────────────────────────────── */
+/* No box: a star, the value and a small source label sit on a soft scrim at
+   the bottom of the poster, the way streaming apps keep artwork clean. */
+.card-poster::after {
+    content: "";
     position: absolute;
-    inset: 0;
-    color: #f5c518;
-    overflow: hidden;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 42%;
+    background: linear-gradient(
+        to top,
+        color-mix(in srgb, #000 82%, transparent) 0%,
+        color-mix(in srgb, #000 38%, transparent) 55%,
+        transparent 100%
+    );
+    pointer-events: none;
+    z-index: 1;
 }
 
-.star-rating__value {
+.card-overlay {
+    z-index: 2;
+}
+
+.card-progress,
+.card-age-badge,
+.card-watched-badge {
+    z-index: 3;
+}
+
+.card-rating {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    z-index: 3;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    color: #fff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.card-rating svg {
+    width: 11px;
+    height: 11px;
+    align-self: center;
+    color: #f5c518;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
+}
+
+.card-rating__value {
+    font-size: 12px;
     font-weight: 700;
-    color: var(--text);
     font-variant-numeric: tabular-nums;
 }
 
-/* ── Card rating badge ─────────────────────────────────────────────────── */
-.card-rating {
-    position: absolute;
-    left: 7px;
-    bottom: 7px;
-    z-index: 3;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 6px;
-    border-radius: 5px;
-    background: color-mix(in srgb, var(--bg) 84%, transparent);
-    border: 1px solid var(--border);
-    backdrop-filter: blur(4px);
+.card-rating__source {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.7);
 }
 
-.card-rating__source {
-    font-size: 8px;
-    font-weight: 800;
-    letter-spacing: 0.4px;
-    padding: 1px 4px;
-    border-radius: 3px;
-    background: #f5c518;
-    color: #111;
+.card-rating--tmdb svg {
+    color: #4fc3f7;
 }
 
 .card-rating--tmdb .card-rating__source {
-    background: #01b4e4;
-    color: #04222c;
-}
-
-.card-rating .star-rating__value {
-    font-size: 11px;
+    color: #8fdcf5;
 }
 
 /* ── Detail page ratings ───────────────────────────────────────────────── */
-.ratings-panel {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin: 12px 0 16px;
+/* One headline rating (IMDb) plus a strip of the other sources: source name
+   and value, no boxes. */
+.detail-rating {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    color: #f5c518;
+    font-weight: 700;
 }
 
-.ratings-panel--loading {
+.detail-rating svg {
+    width: 15px;
+    height: 15px;
+    align-self: center;
+}
+
+.detail-rating__value {
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+}
+
+.detail-rating__max {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text3);
+}
+
+.detail-rating__votes {
+    margin-left: 3px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text3);
+}
+
+.ratings-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 22px;
+    margin: 14px 0 18px;
+}
+
+.ratings-strip--loading {
     color: var(--text3);
     font-size: 12px;
 }
 
-.rating-tile {
-    min-width: 96px;
-    padding: 8px 12px;
-    border-radius: var(--radius);
-    background: color-mix(in srgb, var(--surface) 85%, transparent);
-    border: 1px solid var(--border);
+.rating-chip {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
 }
 
-.rating-tile__source {
+.rating-chip__source {
     font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
-    letter-spacing: 0.06em;
     color: var(--text3);
 }
 
-.rating-tile__value {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 3px;
-    font-size: 18px;
+.rating-chip__value {
+    font-size: 15px;
     font-weight: 700;
     color: var(--text);
     font-variant-numeric: tabular-nums;
 }
 
-.rating-tile__votes {
-    margin-top: 2px;
-    font-size: 11px;
-    color: var(--text3);
+.rating-chip--imdb .rating-chip__source,
+.rating-chip--imdb .rating-chip__value {
+    color: #f5c518;
 }
 
-.rating-tile--imdb {
-    border-color: color-mix(in srgb, #f5c518 45%, var(--border));
-}
-
-.rating-tile--tomatoes .rating-tile__value {
+.rating-chip--tomatoes .rating-chip__value {
     color: #fa320a;
 }
 
-.rating-tile--audience .rating-tile__value {
+.rating-chip--audience .rating-chip__value {
     color: #f9a825;
 }
 
-.rating-tile--metacritic .rating-tile__value {
+.rating-chip--metacritic .rating-chip__value {
     color: #66cc33;
 }
 
-.rating-tile--letterboxd .rating-tile__value {
+.rating-chip--letterboxd .rating-chip__value {
     color: #00e054;
+}
+
+.rating-chip--trakt .rating-chip__value {
+    color: #a678ff;
+}
+
+.rating-chip--rogerebert .rating-chip__value {
+    color: #f2c14e;
+}
+
+.rating-chip--mal .rating-chip__value {
+    color: #7aa2ff;
 }
 
 /* ── Discover builder ──────────────────────────────────────────────────── */

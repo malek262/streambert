@@ -7,9 +7,11 @@ import { useEffect, useRef, useState } from "react";
 import { fetchDiscover, tmdbFetch } from "./api";
 import { dedupeMediaItems } from "./discovery.mjs";
 import {
-  fetchListItems,
-  hydrateItems,
+  enrichItems,
+  entryMediaType,
+  fetchListEntries,
   isUnreleased,
+  itemsFromEntries,
   rememberListRatings,
 } from "./mdblist";
 
@@ -65,9 +67,18 @@ async function loadRow(row, { needed, apiKey, history, signal }) {
     }
 
     case "mdblist": {
-      const result = await fetchListItems(row.list, { limit: Math.max(needed * 2, 40) });
+      // One request for the whole shelf: the payload already carries posters,
+      // titles, genres and ratings. TMDB only fills what it cannot provide
+      // (artwork for the keyless JSON, titles in the metadata language) and
+      // those lookups are cached for a week.
+      const today = new Date().toISOString().slice(0, 10);
+      const result = await fetchListEntries(row.list, {
+        maxItems: Math.max(needed * 3, 60),
+        releasedTo: today,
+        signal,
+      });
       if (!result.ok) throw new Error(result.error || "List unavailable");
-      rememberListRatings(result.items);
+      rememberListRatings(result.entries);
       const wanted =
         row.mediaType === "tv"
           ? "show"
@@ -75,13 +86,11 @@ async function loadRow(row, { needed, apiKey, history, signal }) {
             ? "movie"
             : null;
       const entries = wanted
-        ? result.items.filter((entry) => entry.mediatype === wanted)
-        : result.items;
-      const hydrated = await hydrateItems(entries, apiKey, {
-        signal,
-        limit: Math.max(needed + 4, 24),
-      });
-      return hydrated.filter((item) => !isUnreleased(item));
+        ? result.entries.filter((entry) => entryMediaType(entry) === wanted)
+        : result.entries;
+      const built = itemsFromEntries(entries).slice(0, needed + 6);
+      const enriched = await enrichItems(built, apiKey, { signal });
+      return enriched.filter((item) => !isUnreleased(item));
     }
 
     default:

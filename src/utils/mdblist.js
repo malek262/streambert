@@ -5,18 +5,33 @@
 // the same titles.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { tmdbFetch } from "./api";
+import { getTmdbLanguage, tmdbFetch } from "./api";
 import { secureStorage, storage, STORAGE_KEYS } from "./storage";
 import { listReferenceLabel, parseListReference } from "./mdblistRef.mjs";
 import { entryMatches, pickSearchResult } from "./titleMatch.mjs";
-import { tmdbPathFromUrl } from "./imagePath.mjs";
+import {
+  entryMediaType,
+  itemsFromEntries,
+  normalizeEntryRatings,
+} from "./mdblistEntry.mjs";
 
 export { listReferenceLabel, parseListReference };
+export {
+  entryMediaType,
+  entryToItem,
+  itemsFromEntries,
+  listGenreVocabulary,
+  listMediaTypes,
+} from "./mdblistEntry.mjs";
 
 const RATINGS_CACHE_KEY = "mdblistRatingsCache";
 const RATINGS_TTL = 7 * 24 * 60 * 60 * 1000; // 7 days
 const MAX_CACHE_ENTRIES = 3000;
 const BATCH_SIZE = 100;
+// POST /{provider}/{type}/ takes up to 200 ids in one request.
+const MEDIA_BATCH_SIZE = 200;
+// POST /rating/{type}/{source} only accepts 10 ids on the free plan.
+const RATING_CHUNK_SIZE = 10;
 
 let _keyPromise = null;
 let _keyCache = null;
@@ -101,8 +116,15 @@ export async function fetchListItems(list, options = {}) {
   const { limit = 60, signal } = options;
   const args = {
     limit,
-    offset: options.offset || 0,
-    append: options.append === false ? undefined : "genres,poster,description,ratings",
+    // Cursor pagination supersedes offset; sending both is ambiguous.
+    offset: options.cursor ? undefined : options.offset || 0,
+    cursor: options.cursor,
+    // ratings_all carries every source (IMDb, TMDB, MDBList, Rotten Tomatoes,
+    // Metacritic, Trakt, Letterboxd, …) so sorting never needs another request.
+    append:
+      options.append === false
+        ? undefined
+        : "genres,poster,description,ratings_all",
     sort: options.sort,
     order: options.order,
     unified: options.unified,
@@ -145,7 +167,9 @@ export async function fetchListItems(list, options = {}) {
   const items = [...movies, ...shows]
     .map((item, index) => ({
       ...item,
-      mediatype: item?.mediatype || (index < movies.length ? "movie" : "show"),
+      // The array an entry arrived in is the most reliable type signal when the
+      // payload itself does not say (or says "tv" instead of "show").
+      _source: index < movies.length ? "movies" : "shows",
       _order: Number.isFinite(Number(item?.rank)) ? Number(item.rank) : index + 1,
       _index: index,
     }))
@@ -155,10 +179,62 @@ export async function fetchListItems(list, options = {}) {
     ok: true,
     items,
     hasMore: payload.hasMore === true,
+    nextCursor: payload.pagination?.next_cursor || null,
     cached: result.cached === true,
     stale: result.stale === true,
     source: payload.source || "api",
   };
+}
+
+/**
+ * Every entry of a list, fetched once.
+ *
+ * A list is small (tens to a few hundred titles) and MDBList returns up to 1000
+ * items per request with poster, genres, description and ratings appended, so
+ * one request is enough for the whole list. Sorting, filtering and paging then
+ * happen in memory and never cost another request.
+ *
+ * @returns {Promise<{ok: boolean, entries: Array, source: string, truncated: boolean, error?: string, status?: number}>}
+ */
+export async function fetchListEntries(list, options = {}) {
+  const { maxItems = 1000, pageSize = 1000, releasedTo, signal } = options;
+  const entries = [];
+  let offset = 0;
+  let cursor = null;
+  let source = "api";
+  let truncated = false;
+
+  while (entries.length < maxItems) {
+    const limit = Math.min(pageSize, maxItems - entries.length);
+    const page = await fetchListItems(list, {
+      limit,
+      offset,
+      cursor,
+      releasedTo,
+      signal,
+    });
+    if (!page.ok) {
+      return {
+        ok: false,
+        entries: [],
+        source: page.source || source,
+        truncated: false,
+        error: page.error,
+        status: page.status,
+      };
+    }
+    source = page.source;
+    entries.push(...page.items);
+    // The keyless public JSON is not paginated: one response is the whole list.
+    if (page.source === "public-json" || !page.hasMore || !page.items.length) {
+      break;
+    }
+    if (page.nextCursor) cursor = page.nextCursor;
+    else offset += page.items.length;
+    if (entries.length >= maxItems) truncated = true;
+  }
+
+  return { ok: true, entries, source, truncated };
 }
 
 // ── Ratings store ────────────────────────────────────────────────────────────
@@ -222,7 +298,7 @@ export function rememberListRatings(items) {
   for (const item of items || []) {
     const ratings = normalizeRatings(item?.ratings);
     if (!ratings) continue;
-    const key = itemKey(item?.mediatype, item?.id ?? item?.ids?.tmdb);
+    const key = itemKey(entryMediaType(item), item?.id ?? item?.ids?.tmdb);
     if (!key || key.endsWith("_undefined")) continue;
     const existing = readEntry(key);
     if (existing && JSON.stringify(existing.ratings) === JSON.stringify(ratings)) continue;
@@ -238,28 +314,37 @@ const toNumber = (value) => {
   return Number.isFinite(number) ? number : null;
 };
 
-function normalizeRatings(ratings) {
-  if (!Array.isArray(ratings) || !ratings.length) return null;
-  const out = {};
-  for (const entry of ratings) {
-    const source = String(entry?.source || "").toLowerCase();
-    if (!source) continue;
-    const value = toNumber(entry?.value);
-    const score = toNumber(entry?.score);
-    const votes = toNumber(entry?.votes);
-    if (value == null && score == null) continue;
-    out[source] = { value, score, votes };
-  }
-  return Object.keys(out).length ? out : null;
-}
+const normalizeRatings = normalizeEntryRatings;
 
 export function getCachedRatings(type, id) {
   return readEntry(itemKey(type, id))?.ratings || null;
 }
 
+/** { id → { source: {value, score, votes} } } from a batch media response. */
+function ratingsFromMediaBatch(data) {
+  const rows = Array.isArray(data)
+    ? data
+    : Array.isArray(data?.items)
+      ? data.items
+      : [
+          ...(Array.isArray(data?.movies) ? data.movies : []),
+          ...(Array.isArray(data?.shows) ? data.shows : []),
+        ];
+  const out = {};
+  for (const row of rows) {
+    const id = Number(row?.ids?.tmdb ?? row?.ids?.tmdbid ?? row?.id);
+    if (!Number.isInteger(id) || id <= 0) continue;
+    const ratings = normalizeEntryRatings(row?.ratings);
+    if (ratings) out[id] = ratings;
+  }
+  return out;
+}
+
 /**
- * IMDb (and friends) for many titles at once.
- * One request per media type and rating source, cached for a week.
+ * Ratings for many titles at once.
+ * One request per 200 titles through the batch media endpoint (every source at
+ * once); the per-source endpoint is only used as a fallback because the free
+ * plan caps it at 10 ids. Results are cached for a week.
  */
 export async function fetchRatingsBatch(type, ids, source = "imdb") {
   const kind = type === "tv" || type === "show" ? "show" : "movie";
@@ -274,23 +359,44 @@ export async function fetchRatingsBatch(type, ids, source = "imdb") {
       missing.push(id);
     }
   }
-  for (let i = 0; i < missing.length; i += BATCH_SIZE) {
-    const chunk = missing.slice(i, i + BATCH_SIZE);
-    const result = await mdblistCall("ratingsBatch", {
-      type: kind,
-      source,
-      ids: chunk,
-    });
-    if (!result.ok) break;
-    const list = Array.isArray(result.data?.ratings) ? result.data.ratings : [];
-    for (const entry of list) {
-      const id = Number(entry?.id);
-      const rating = Number(entry?.rating);
-      if (!Number.isInteger(id) || !Number.isFinite(rating)) continue;
-      out[id] = { value: rating, score: null, votes: null };
-      const key = itemKey(kind, id);
-      const existing = readEntry(key)?.ratings || {};
-      writeEntry(key, { ...existing, [source]: out[id] });
+
+  for (let i = 0; i < missing.length; i += MEDIA_BATCH_SIZE) {
+    const chunk = missing.slice(i, i + MEDIA_BATCH_SIZE);
+    const batch = await mdblistCall("mediaBatch", { type: kind, ids: chunk });
+    if (batch.ok) {
+      const found = ratingsFromMediaBatch(batch.data);
+      for (const [id, ratings] of Object.entries(found)) {
+        const numeric = Number(id);
+        const key = itemKey(kind, numeric);
+        const existing = readEntry(key)?.ratings || {};
+        writeEntry(key, { ...existing, ...ratings });
+        if (ratings[source]) out[numeric] = ratings[source];
+      }
+      const stillMissing = chunk.filter((id) => !found[id]);
+      if (!stillMissing.length) continue;
+      // Anything the batch did not answer falls through to the per-source call.
+      chunk.length = 0;
+      chunk.push(...stillMissing);
+    }
+
+    for (let j = 0; j < chunk.length; j += RATING_CHUNK_SIZE) {
+      const part = chunk.slice(j, j + RATING_CHUNK_SIZE);
+      const result = await mdblistCall("ratingsBatch", {
+        type: kind,
+        source,
+        ids: part,
+      });
+      if (!result.ok) break;
+      const list = Array.isArray(result.data?.ratings) ? result.data.ratings : [];
+      for (const entry of list) {
+        const id = Number(entry?.id);
+        const rating = Number(entry?.rating);
+        if (!Number.isInteger(id) || !Number.isFinite(rating)) continue;
+        out[id] = { value: rating, score: null, votes: null };
+        const key = itemKey(kind, id);
+        const existing = readEntry(key)?.ratings || {};
+        writeEntry(key, { ...existing, [source]: out[id] });
+      }
     }
   }
   return out;
@@ -476,12 +582,10 @@ async function hydrateOne(entry, apiKey, signal) {
 
   return {
     ...details,
-    // MDBList often has artwork for titles TMDB answers without a poster.
-    poster_path: details.poster_path || tmdbPathFromUrl(entry?.poster),
-    backdrop_path: details.backdrop_path || tmdbPathFromUrl(entry?.backdrop),
     media_type: type,
     _mdblist: entry,
     _ratings: normalizeRatings(entry?.ratings) || null,
+    _tmdb: true,
   };
 }
 
@@ -524,6 +628,176 @@ export async function hydrateItems(entries, apiKey, options = {}) {
     Array.from({ length: Math.min(concurrency, list.length) }, worker),
   );
   return results.filter(Boolean);
+}
+
+// ── TMDB enrichment ─────────────────────────────────────────────────────────
+// List entries already carry everything a card needs. TMDB is only asked for
+// what the payload cannot give: artwork for the keyless public JSON, and
+// titles / overviews in the user's metadata language. Results are cached on
+// disk for a week, so a list that was opened once costs nothing afterwards.
+
+const META_CACHE_KEY = "streambert_tmdbMetaCache";
+const META_TTL = 7 * 24 * 60 * 60 * 1000;
+const META_MAX_ENTRIES = 3000;
+const META_FIELDS = [
+  "title",
+  "name",
+  "original_title",
+  "original_name",
+  "overview",
+  "poster_path",
+  "backdrop_path",
+  "genre_ids",
+  "genres",
+  "vote_average",
+  "vote_count",
+  "popularity",
+  "runtime",
+  "release_date",
+  "first_air_date",
+  "imdb_id",
+  "original_language",
+  "origin_country",
+  "status",
+  "number_of_seasons",
+  "number_of_episodes",
+];
+
+let _metaCache = null;
+let _metaTimer = null;
+
+function readMetaCache() {
+  if (_metaCache) return _metaCache;
+  try {
+    const raw = storage.get(META_CACHE_KEY);
+    _metaCache = raw && typeof raw === "object" ? raw : {};
+  } catch {
+    _metaCache = {};
+  }
+  return _metaCache;
+}
+
+function flushMetaCache() {
+  try {
+    const entries = Object.entries(readMetaCache());
+    if (entries.length > META_MAX_ENTRIES) {
+      entries.sort((a, b) => (b[1].ts || 0) - (a[1].ts || 0));
+      _metaCache = Object.fromEntries(entries.slice(0, META_MAX_ENTRIES));
+    }
+    storage.set(META_CACHE_KEY, _metaCache);
+  } catch {
+    /* best effort */
+  }
+}
+
+function scheduleMetaFlush() {
+  if (_metaTimer) return;
+  _metaTimer = setTimeout(() => {
+    _metaTimer = null;
+    flushMetaCache();
+  }, 800);
+}
+
+function readMeta(key) {
+  const entry = readMetaCache()[key];
+  if (!entry) return null;
+  if (Date.now() - (entry.ts || 0) > META_TTL) return null;
+  return entry.data || null;
+}
+
+function writeMeta(key, data) {
+  const cache = readMetaCache();
+  cache[key] = { ts: Date.now(), data };
+  scheduleMetaFlush();
+}
+
+const isEnglish = (language) => /^en\b/i.test(String(language || ""));
+
+/** True when this item still needs a TMDB lookup. */
+export function needsEnrichment(item, language) {
+  if (!item?.id || item._tmdb) return false;
+  if (!item.poster_path) return true;
+  return !isEnglish(language);
+}
+
+function mergeMeta(item, meta, language) {
+  const localized = !isEnglish(language);
+  const merged = { ...item, ...meta, _tmdb: true };
+  if (!localized) {
+    // Same language on both sides: the payload's own text is kept.
+    if (item.title) merged.title = item.title;
+    if (item.name) merged.name = item.name;
+    if (item.overview) merged.overview = item.overview;
+  }
+  merged.poster_path = meta.poster_path || item.poster_path || null;
+  merged.backdrop_path = meta.backdrop_path || item.backdrop_path || null;
+  merged.media_type = item.media_type;
+  merged._mdblist = item._mdblist;
+  merged._ratings = item._ratings;
+  merged._fromMdblist = item._fromMdblist;
+  // The list's own genre vocabulary drives the genre filter, so payload genres
+  // win; TMDB only fills the gap.
+  if (item.genre_ids?.length) {
+    merged.genre_ids = item.genre_ids;
+    merged.genres = item.genres;
+  }
+  return merged;
+}
+
+/**
+ * Fill in what a list payload cannot provide.
+ * @param {Array} items          items built by `itemsFromEntries`
+ * @param {string} apiKey        TMDB key
+ * @param {{signal?: AbortSignal, concurrency?: number, language?: string, onItem?: (item: object, index: number) => void}} options
+ * @returns {Promise<Array>} a new array with the enriched items
+ */
+export async function enrichItems(items, apiKey, options = {}) {
+  const { signal, concurrency = 6, onItem } = options;
+  const language = options.language || getTmdbLanguage();
+  const list = Array.isArray(items) ? items : [];
+  const targets = [];
+  list.forEach((item, index) => {
+    if (needsEnrichment(item, language)) targets.push(index);
+  });
+  if (!targets.length) return list;
+
+  const out = [...list];
+  let next = 0;
+
+  const worker = async () => {
+    while (next < targets.length) {
+      if (signal?.aborted) return;
+      const index = targets[next];
+      next += 1;
+      const item = out[index];
+      const type = item.media_type === "tv" ? "tv" : "movie";
+      const cacheKey = `${type}_${item.id}_${language}`;
+      let meta = readMeta(cacheKey);
+      if (!meta) {
+        try {
+          const details = await tmdbFetch(`/${type}/${item.id}`, apiKey, { signal });
+          meta = Object.fromEntries(
+            META_FIELDS.filter((field) => details?.[field] !== undefined).map(
+              (field) => [field, details[field]],
+            ),
+          );
+          if (Object.keys(meta).length) writeMeta(cacheKey, meta);
+        } catch (error) {
+          if (error?.name === "AbortError") return;
+          meta = null;
+        }
+      }
+      if (!meta) continue;
+      const merged = mergeMeta(item, meta, language);
+      out[index] = merged;
+      onItem?.(merged, index);
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, targets.length) }, worker),
+  );
+  return out;
 }
 
 // ── Release helpers ──────────────────────────────────────────────────────────

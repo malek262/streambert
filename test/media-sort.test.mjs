@@ -6,8 +6,12 @@ import {
   titlesComparable,
   titlesMatch,
 } from "../src/utils/titleMatch.mjs";
-import { canSortClient, sortItems } from "../src/utils/mediaSort.mjs";
-import { tmdbPathFromUrl } from "../src/utils/imagePath.mjs";
+import {
+  availableSorts,
+  canSortClient,
+  sortItems,
+  sortValueOf,
+} from "../src/utils/mediaSort.mjs";
 
 test("titles in different scripts are not comparable", () => {
   assert.equal(titlesComparable("The Institute", "The Institute"), true);
@@ -105,15 +109,48 @@ test("titles are compared on words, not on shared bigrams", () => {
   assert.equal(titlesMatch("The Institute", "The Bear"), false);
 });
 
-test("MDBList image URLs become TMDB paths", () => {
-  assert.equal(
-    tmdbPathFromUrl("https://image.tmdb.org/t/p/original/lxM6kqilAdpdhqUl2biYp5frUxE.jpg"),
-    "/lxM6kqilAdpdhqUl2biYp5frUxE.jpg",
+test("only sorts with data behind them are offered", () => {
+  const items = [
+    {
+      id: 1,
+      _mdblist: {
+        rank: 1,
+        title: "One",
+        release_year: 2024,
+        ratings: [{ source: "imdb", value: 7.4 }],
+      },
+    },
+    { id: 2, _mdblist: { rank: 2, title: "Two", release_year: 2023, ratings: [] } },
+  ];
+  const keys = ["rank", "imdbrating", "imdbvotes", "runtime", "budget", "title", "random"];
+  const usable = availableSorts(items, keys);
+  assert.ok(usable.includes("rank"));
+  assert.ok(usable.includes("imdbrating"));
+  assert.ok(usable.includes("title"));
+  assert.ok(usable.includes("random"));
+  // no entry carries votes, a runtime or a budget, so those sorts would be no-ops
+  assert.ok(!usable.includes("imdbvotes"));
+  assert.ok(!usable.includes("runtime"));
+  assert.ok(!usable.includes("budget"));
+});
+
+test("sorting a list reads the payload, not the TMDB shape", () => {
+  const items = [
+    { id: 1, _mdblist: { rank: 1, title: "B", ratings: [{ source: "imdb", value: 6 }] } },
+    { id: 2, _mdblist: { rank: 2, title: "A", ratings: [{ source: "imdb", value: 9 }] } },
+  ];
+  assert.deepEqual(
+    sortItems(items, "imdbrating", "desc").map((item) => item.id),
+    [2, 1],
   );
-  assert.equal(
-    tmdbPathFromUrl("https://image.tmdb.org/t/p/w1920_and_h800_multi_faces/3nYlM34QhzdtAvWRV5bN4nLtnTc.jpg"),
-    "/3nYlM34QhzdtAvWRV5bN4nLtnTc.jpg",
+  assert.deepEqual(
+    sortItems(items, "title", "asc").map((item) => item.id),
+    [2, 1],
   );
-  assert.equal(tmdbPathFromUrl("https://example.com/poster.jpg"), null);
-  assert.equal(tmdbPathFromUrl(null), null);
+  // rank keeps the order the list came in
+  assert.deepEqual(
+    sortItems(items, "rank", "desc").map((item) => item.id),
+    [1, 2],
+  );
+  assert.equal(sortValueOf(items[0], "imdbrating"), 6);
 });

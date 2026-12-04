@@ -509,159 +509,93 @@ export function toMdblistParams(model, mediaType = "movie", { limit = 40, cursor
 }
 
 // ── List view (a single MDBList list) ───────────────────────────────────────
+// A list is fetched once, in full, and then sorted / filtered / paged in
+// memory. `client` is the field the renderer sorts by; `mdblist` is the server
+// sort name, kept for reference. Options whose data the payload does not carry
+// are dropped at runtime by `availableSorts`, so the menu never offers a sort
+// that would leave the order untouched.
 
-// Every sort the MDBList list endpoints accept. `client` is the field the
-// renderer can sort by itself when the list came from the keyless public JSON
-// (no API key, or the daily quota is spent) and the server cannot sort it.
 export const LIST_SORT_OPTIONS = [
   { key: "rank", labelKey: "discover.sorts.rank", mdblist: "rank", client: "rank" },
-  {
-    key: "score",
-    labelKey: "discover.sorts.score",
-    mdblist: "score",
-    client: "score",
-    needsRatings: true,
-  },
+  { key: "score", labelKey: "discover.sorts.score", mdblist: "score", client: "score" },
   {
     key: "scoreAverage",
     labelKey: "discover.sorts.scoreAverage",
     mdblist: "score_average",
     client: "scoreAverage",
-    needsRatings: true,
   },
-  {
-    key: "release",
-    labelKey: "discover.sorts.release",
-    mdblist: "released",
-    client: "release",
-  },
+  { key: "release", labelKey: "discover.sorts.release", mdblist: "released", client: "release" },
   {
     key: "releasedigital",
     labelKey: "discover.sorts.releasedigital",
     mdblist: "releasedigital",
-    client: null,
-    needsRatings: true,
+    client: "releasedigital",
   },
-  {
-    key: "imdbrating",
-    labelKey: "discover.sorts.imdbrating",
-    mdblist: "imdbrating",
-    client: "imdb",
-    needsRatings: true,
-  },
-  {
-    key: "imdbvotes",
-    labelKey: "discover.sorts.imdbvotes",
-    mdblist: "imdbvotes",
-    client: "imdbVotes",
-    needsRatings: true,
-  },
-  {
-    key: "imdbpopular",
-    labelKey: "discover.sorts.imdbpopular",
-    mdblist: "imdbpopular",
-    client: null,
-    needsRatings: true,
-  },
-  {
-    key: "tmdbpopular",
-    labelKey: "discover.sorts.popularity",
-    mdblist: "tmdbpopular",
-    client: "popularity",
-  },
-  {
-    key: "metacritic",
-    labelKey: "discover.sorts.metacritic",
-    mdblist: "metacritic",
-    client: "metacritic",
-    needsRatings: true,
-  },
-  {
-    key: "rtomatoes",
-    labelKey: "discover.sorts.tomatoes",
-    mdblist: "rtomatoes",
-    client: "tomatoes",
-    needsRatings: true,
-  },
-  {
-    key: "rtaudience",
-    labelKey: "discover.sorts.rtaudience",
-    mdblist: "rtaudience",
-    client: "audience",
-    needsRatings: true,
-  },
-  {
-    key: "letterrating",
-    labelKey: "discover.sorts.letterboxd",
-    mdblist: "letterrating",
-    client: "letterboxd",
-    needsRatings: true,
-  },
-  {
-    key: "rogerebert",
-    labelKey: "discover.sorts.rogerebert",
-    mdblist: "rogerebert",
-    client: "rogerebert",
-    needsRatings: true,
-  },
-  {
-    key: "myanimelist",
-    labelKey: "discover.sorts.myanimelist",
-    mdblist: "myanimelist",
-    client: "mal",
-    needsRatings: true,
-  },
-  {
-    key: "runtime",
-    labelKey: "discover.sorts.runtime",
-    mdblist: "runtime",
-    client: "runtime",
-  },
-  {
-    key: "budget",
-    labelKey: "discover.sorts.budget",
-    mdblist: "budget",
-    client: "budget",
-  },
-  {
-    key: "revenue",
-    labelKey: "discover.sorts.revenue",
-    mdblist: "revenue",
-    client: "revenue",
-  },
-  {
-    key: "title",
-    labelKey: "discover.sorts.title",
-    mdblist: "title",
-    client: "title",
-  },
-  {
-    key: "added",
-    labelKey: "discover.sorts.added",
-    mdblist: "added",
-    client: null,
-    needsRatings: true,
-  },
-  {
-    key: "random",
-    labelKey: "discover.sorts.random",
-    mdblist: "random",
-    client: "random",
-  },
+  { key: "imdbrating", labelKey: "discover.sorts.imdbrating", mdblist: "imdbrating", client: "imdbrating" },
+  { key: "imdbvotes", labelKey: "discover.sorts.imdbvotes", mdblist: "imdbvotes", client: "imdbvotes" },
+  { key: "imdbpopular", labelKey: "discover.sorts.imdbpopular", mdblist: "imdbpopular", client: "imdbpopular" },
+  { key: "tmdbpopular", labelKey: "discover.sorts.popularity", mdblist: "tmdbpopular", client: "tmdbpopular" },
+  { key: "metacritic", labelKey: "discover.sorts.metacritic", mdblist: "metacritic", client: "metacritic" },
+  { key: "rtomatoes", labelKey: "discover.sorts.tomatoes", mdblist: "rtomatoes", client: "rtomatoes" },
+  { key: "rtaudience", labelKey: "discover.sorts.rtaudience", mdblist: "rtaudience", client: "rtaudience" },
+  { key: "letterrating", labelKey: "discover.sorts.letterboxd", mdblist: "letterrating", client: "letterrating" },
+  { key: "rogerebert", labelKey: "discover.sorts.rogerebert", mdblist: "rogerebert", client: "rogerebert" },
+  { key: "myanimelist", labelKey: "discover.sorts.myanimelist", mdblist: "myanimelist", client: "myanimelist" },
+  { key: "trakt", labelKey: "discover.sorts.trakt", mdblist: "trakt", client: "trakt" },
+  { key: "runtime", labelKey: "discover.sorts.runtime", mdblist: "runtime", client: "runtime" },
+  { key: "budget", labelKey: "discover.sorts.budget", mdblist: "budget", client: "budget" },
+  { key: "revenue", labelKey: "discover.sorts.revenue", mdblist: "revenue", client: "revenue" },
+  { key: "title", labelKey: "discover.sorts.title", mdblist: "title", client: "title" },
+  { key: "added", labelKey: "discover.sorts.added", mdblist: "added", client: "added" },
+  { key: "random", labelKey: "discover.sorts.random", mdblist: "random", client: "random" },
 ];
 
-/** Filters a list view can express (everything else is hidden in that mode). */
-export const LIST_FILTER_KEYS = ["releaseStatus"];
+/**
+ * Filters a list view can express. Everything is applied locally: the payload
+ * carries genres, release year, ratings and the MDBList score.
+ */
+export const LIST_FILTER_KEYS = [
+  "genre",
+  "releaseDate",
+  "rating",
+  "votes",
+  "score",
+  "releaseStatus",
+];
+
+/** Filters that can be applied to search results once they are on screen. */
+export const SEARCH_FILTER_KEYS = [
+  "genre",
+  "releaseDate",
+  "rating",
+  "votes",
+  "releaseStatus",
+];
 
 /**
  * Sort options for a list view.
  * @param {{clientOnly?: boolean}} options  clientOnly: the list came from the
- *   public JSON, so only sorts the renderer can compute are offered.
+ *   public JSON, which carries no ratings, so only data-free sorts are offered.
  */
 export function listSortOptions({ clientOnly = false } = {}) {
+  const ratingBacked = new Set([
+    "score",
+    "scoreAverage",
+    "imdbrating",
+    "imdbvotes",
+    "imdbpopular",
+    "metacritic",
+    "rtomatoes",
+    "rtaudience",
+    "letterrating",
+    "rogerebert",
+    "myanimelist",
+    "trakt",
+    "releasedigital",
+    "added",
+  ]);
   return LIST_SORT_OPTIONS.filter(
-    (option) =>
-      !clientOnly || (option.client && option.needsRatings !== true),
+    (option) => !clientOnly || !ratingBacked.has(option.key),
   );
 }
 

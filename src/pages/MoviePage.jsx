@@ -38,7 +38,6 @@ import {
   BookmarkIcon,
   BookmarkFillIcon,
   BackIcon,
-  StarIcon,
   FilmIcon,
   DownloadIcon,
   WatchedIcon,
@@ -55,7 +54,10 @@ import TrailerModal from "../components/TrailerModal";
 import BlockedStatsModal from "../components/BlockedStatsModal";
 import { useBlockedStats } from "../utils/useBlockedStats";
 import MediaCard from "../components/MediaCard";
-import RatingsPanel from "../components/RatingsPanel";
+import RatingsPanel, {
+  PrimaryRating,
+  primaryRatingSource,
+} from "../components/RatingsPanel";
 import { useMediaRatings } from "../utils/mdblist";
 import {
   storage,
@@ -996,11 +998,7 @@ export default function MoviePage({
               ))}
             </div>
             <div className="detail-meta">
-              {displayScore && (
-                <span className="detail-rating">
-                  <StarIcon /> {displayScore}
-                </span>
-              )}
+              <PrimaryRating ratings={mdblistRatings} fallback={displayScore} />
               {year && <span>{year}</span>}
               {d.runtime && <span>{t("movie.runtimeMin", { runtime: d.runtime })}</span>}
               {d.original_language && (
@@ -1011,6 +1009,9 @@ export default function MoviePage({
               ratings={mdblistRatings}
               score={mdblistScore}
               loading={mdblistRatingsLoading}
+              exclude={
+                primaryRatingSource(mdblistRatings) || (displayScore ? "tmdb" : null)
+              }
             />
             {rating.cert && (
               <div
