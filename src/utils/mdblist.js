@@ -203,16 +203,35 @@ export async function fetchListEntries(list, options = {}) {
   let cursor = null;
   let source = "api";
   let truncated = false;
+  // ratings_all asks for every rating source; if the account cannot have it,
+  // the basic set (IMDb, TMDB, MDBList) is used instead of failing the list.
+  let append = undefined;
 
   while (entries.length < maxItems) {
     const limit = Math.min(pageSize, maxItems - entries.length);
-    const page = await fetchListItems(list, {
+    let page = await fetchListItems(list, {
       limit,
       offset,
       cursor,
       releasedTo,
+      append,
       signal,
     });
+    if (
+      !page.ok &&
+      append === undefined &&
+      [400, 403, 422].includes(Number(page.status))
+    ) {
+      page = await fetchListItems(list, {
+        limit,
+        offset,
+        cursor,
+        releasedTo,
+        append: "genres,poster,description,ratings",
+        signal,
+      });
+      if (page.ok) append = "genres,poster,description,ratings";
+    }
     if (!page.ok) {
       return {
         ok: false,
