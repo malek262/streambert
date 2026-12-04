@@ -233,6 +233,21 @@ export function saveCustomRows(rows) {
   storage.set("homeCustomRows", rows);
 }
 
+/** Labels the user typed for a row (built-in rows can be renamed too). */
+export function loadRowLabels() {
+  const saved = storage.get("homeRowLabels");
+  return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+}
+
+export function setRowLabel(id, label) {
+  const labels = loadRowLabels();
+  const value = String(label ?? "").trim().slice(0, 80);
+  if (value) labels[id] = value;
+  else delete labels[id];
+  storage.set("homeRowLabels", labels);
+  notifyRowsChanged();
+}
+
 export function loadRemovedRows() {
   const saved = storage.get("homeRemovedRows");
   return Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : [];
@@ -254,7 +269,12 @@ export function getAllRows() {
 }
 
 export function loadHomeLayout() {
-  const rows = getAllRows();
+  const labels = loadRowLabels();
+  const rows = getAllRows().map((row) =>
+    labels[row.id]
+      ? { ...row, label: labels[row.id], labelKey: undefined }
+      : row,
+  );
   const knownIds = new Set(rows.map((r) => r.id));
   const savedOrder = storage.get("homeRowOrder");
   const savedVisible = storage.get("homeRowVisible");
@@ -349,6 +369,7 @@ export function resetHomeLayout() {
   storage.remove("homeRowOrder");
   storage.remove("homeRowVisible");
   storage.remove("homeRemovedRows");
+  storage.remove("homeRowLabels");
   saveCustomRows([]);
   saveHomeViewMode("grid");
   notifyRowsChanged();

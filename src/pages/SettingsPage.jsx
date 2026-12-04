@@ -34,6 +34,8 @@ import {
   resetHomeLayout,
   saveHomeLayout,
   saveHomeViewMode,
+  setRowLabel,
+  updateCustomRow,
 } from "../utils/homeLayout";
 import MdblistSection from "../components/settings/MdblistSection";
 import AddRowModal from "../components/settings/AddRowModal";
@@ -779,6 +781,7 @@ function HomeLayoutSection() {
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [editing, setEditing] = useState(null); // { id, label, mediaType }
   const dragItem = useRef(null);
   const dragOver = useRef(null);
 
@@ -838,6 +841,24 @@ function HomeLayoutSection() {
   const handleAdd = (row) => {
     addCustomRow(row);
     setAddOpen(false);
+    reload();
+  };
+
+  const startEdit = (row) => {
+    const label = row.labelKey ? t(row.labelKey, row.label) : row.label;
+    setEditing({ id: row.id, label, mediaType: row.mediaType || "mixed" });
+  };
+
+  const commitEdit = () => {
+    if (!editing) return;
+    const row = layout.rowById[editing.id];
+    const label = editing.label.trim();
+    if (row?.custom) {
+      updateCustomRow(editing.id, { label: label || row.label, mediaType: editing.mediaType });
+    } else if (label) {
+      setRowLabel(editing.id, label);
+    }
+    setEditing(null);
     reload();
   };
 
@@ -964,6 +985,43 @@ function HomeLayoutSection() {
               </span>
 
               {/* Label */}
+              {editing?.id === id ? (
+                <span style={{ flex: 1, display: "flex", gap: 6, minWidth: 0 }}>
+                  <input
+                    className="apikey-input"
+                    style={{ flex: 1, minWidth: 0, padding: "6px 8px", fontSize: 13 }}
+                    value={editing.label}
+                    autoFocus
+                    onChange={(event) =>
+                      setEditing((current) => ({ ...current, label: event.target.value }))
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") commitEdit();
+                      if (event.key === "Escape") setEditing(null);
+                    }}
+                  />
+                  {row.custom && (
+                    <select
+                      className="apikey-input"
+                      style={{ width: 96, padding: "6px 4px", fontSize: 12 }}
+                      value={editing.mediaType}
+                      onChange={(event) =>
+                        setEditing((current) => ({
+                          ...current,
+                          mediaType: event.target.value,
+                        }))
+                      }
+                    >
+                      <option value="movie">{t("common.movie")}</option>
+                      <option value="tv">{t("common.series")}</option>
+                      <option value="mixed">{t("settings.homeLayout.mixed")}</option>
+                    </select>
+                  )}
+                  <button className="btn btn-secondary" onClick={commitEdit}>
+                    {t("settings.common.save")}
+                  </button>
+                </span>
+              ) : (
               <span
                 style={{
                   flex: 1,
@@ -994,6 +1052,27 @@ function HomeLayoutSection() {
                   </span>
                 )}
               </span>
+              )}
+
+              {/* Edit */}
+              {editing?.id !== id && (
+                <button
+                  type="button"
+                  onClick={() => startEdit(row)}
+                  title={t("settings.homeLayout.editRow")}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    color: "var(--text3)",
+                    fontSize: 13,
+                    lineHeight: 1,
+                    cursor: "pointer",
+                    padding: "2px 4px",
+                  }}
+                >
+                  ✎
+                </button>
+              )}
 
               {/* Toggle */}
               <Toggle

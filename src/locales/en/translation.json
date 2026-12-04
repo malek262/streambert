@@ -123,7 +123,9 @@
       "itemsCount": "{{count}} items",
       "customBadge": "MDBList",
       "builtinBadge": "Built-in",
-      "genreBadge": "Genre"
+      "genreBadge": "Genre",
+      "editRow": "Rename row",
+      "mixed": "Movies + Series"
     },
     "backup": {
       "onStart": "On App Start",

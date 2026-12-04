@@ -62,6 +62,7 @@ export const STORAGE_KEYS = {
   // Rows the user added (MDBList lists) and built-in rows they removed
   HOME_CUSTOM_ROWS: "homeCustomRows",
   HOME_REMOVED_ROWS: "homeRemovedRows",
+  HOME_ROW_LABELS: "homeRowLabels",
   // MDBList integration
   MDBLIST_API_KEY: "mdblistApiKey",
   MDBLIST_ROWS_ENABLED: "mdblistRowsEnabled",
