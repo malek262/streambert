@@ -60,6 +60,7 @@ const EMBED_ERRORS = new Set([2, 5, 100, 101, 150, 153]);
 export default function TrailerModal({ trailerKey, title, onClose }) {
   const { t } = useTranslation();
   const webviewRef = useRef(null);
+  const startedRef = useRef(false);
   const [started, setStarted] = useState(false);
   const [failed, setFailed] = useState(false);
   const [stuck, setStuck] = useState(false);
@@ -81,18 +82,32 @@ export default function TrailerModal({ trailerKey, title, onClose }) {
     if (!wv || failed) return undefined;
 
     let ready = false;
+    startedRef.current = false;
 
-    const start = () => {
-      wv.executeJavaScript(BRIDGE_JS).catch(() => {});
-      const loading = wv.loadURL(embedUrl(trailerKey, true), {
-        httpReferrer: EMBED_REFERRER,
-      });
-      if (loading && typeof loading.catch === "function") {
-        loading.catch(() => setFailed(true));
+    // The bridge belongs to the embed document, so it is installed on every
+    // `dom-ready`; the navigation itself happens exactly once.
+    const kick = () => {
+      try {
+        wv.executeJavaScript(BRIDGE_JS).catch(() => {});
+      } catch {
+        /* guest not attached yet */
+      }
+      if (startedRef.current) return;
+      startedRef.current = true;
+      try {
+        const loading = wv.loadURL(embedUrl(trailerKey, true), {
+          httpReferrer: EMBED_REFERRER,
+        });
+        if (loading && typeof loading.catch === "function") {
+          loading.catch(() => setFailed(true));
+        }
+      } catch {
+        // Not attached yet: `dom-ready` starts it.
+        startedRef.current = false;
       }
     };
 
-    const onDomReady = () => start();
+    const onDomReady = () => kick();
 
     const onConsole = (event) => {
       const message = String(event?.message || "");
@@ -107,7 +122,13 @@ export default function TrailerModal({ trailerKey, title, onClose }) {
       }
     };
 
-    const onFailLoad = () => setFailed(true);
+    // Blocked ad frames and superseded navigations fail too; only a failed main
+    // frame means the trailer itself is gone.
+    const onFailLoad = (event) => {
+      if (!event?.isMainFrame) return;
+      if (event.errorCode === -3) return; // ERR_ABORTED
+      setFailed(true);
+    };
 
     // A click inside the embed (channel, "watch on YouTube") must not replace
     // the player with a full page; it opens in the browser instead.
@@ -128,6 +149,8 @@ export default function TrailerModal({ trailerKey, title, onClose }) {
     wv.addEventListener("console-message", onConsole);
     wv.addEventListener("did-fail-load", onFailLoad);
     wv.addEventListener("will-navigate", onWillNavigate);
+    // The guest can finish about:blank before this effect runs.
+    kick();
     return () => {
       clearTimeout(watchdog);
       wv.removeEventListener("dom-ready", onDomReady);

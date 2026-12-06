@@ -585,23 +585,17 @@ const IMDb_ID = /^tt\d{6,10}$/;
 async function resolveEntryDetails(entry, type, apiKey, signal) {
   const tmdbId = entryTmdbId(entry);
   if (tmdbId) {
-    const meta = await fetchMediaMeta(type, tmdbId, apiKey, { signal });
+    const meta = await fetchMediaMeta(type, tmdbId, apiKey);
     if (meta && entryMatches(entry, meta)) return meta;
   }
 
   const imdbId = String(entry?.ids?.imdb ?? entry?.imdb_id ?? "");
   if (IMDb_ID.test(imdbId)) {
-    const found = await findByImdbId(imdbId, apiKey, { signal });
+    const found = await findByImdbId(imdbId, apiKey);
     if (found && entryMatches(entry, found)) return found;
   }
 
-  const searched = await searchMedia(
-    type,
-    entry?.title,
-    entry?.release_year,
-    apiKey,
-    { signal },
-  );
+  const searched = await searchMedia(type, entry?.title, entry?.release_year, apiKey);
   return searched && entryMatches(entry, searched) ? searched : null;
 }
 
@@ -611,8 +605,9 @@ async function hydrateOne(entry, apiKey, signal) {
   const details = await resolveEntryDetails(entry, type, apiKey, signal);
 
   if (!details) {
-    // TMDB has nothing usable for this entry: keep what the payload knows
-    // instead of dropping the title from the page.
+    // TMDB has nothing usable for this entry. A card built from the payload
+    // alone still opens its detail page, so it is kept; an entry with no TMDB
+    // id at all cannot, and is dropped rather than shown as a dead card.
     const fallback = entryToItem(entry);
     return fallback ? { ...fallback, media_type: type, _ratings: ratings } : null;
   }
@@ -710,7 +705,7 @@ function mergeMeta(item, meta, language) {
 
 /** Metadata for a payload-built item: by id, then IMDb id, then title + year. */
 async function resolveItemMeta(item, type, apiKey, signal) {
-  const byId = await fetchMediaMeta(type, item.id, apiKey, { signal });
+  const byId = await fetchMediaMeta(type, item.id, apiKey);
   if (byId) return byId;
 
   const imdbId = String(
@@ -721,17 +716,11 @@ async function resolveItemMeta(item, type, apiKey, signal) {
     release_year: itemYear(item),
   };
   if (IMDb_ID.test(imdbId)) {
-    const found = await findByImdbId(imdbId, apiKey, { signal });
+    const found = await findByImdbId(imdbId, apiKey);
     if (found && entryMatches(probe, found)) return found;
   }
 
-  const searched = await searchMedia(
-    type,
-    probe.title,
-    probe.release_year,
-    apiKey,
-    { signal },
-  );
+  const searched = await searchMedia(type, probe.title, probe.release_year, apiKey);
   return searched && entryMatches(probe, searched) ? searched : null;
 }
 

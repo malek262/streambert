@@ -74,6 +74,10 @@ function scheduleFlush() {
 
 const cacheKey = (type, id) => `${type}_${id}_${getTmdbLanguage()}`;
 
+// A title that cannot be resolved is remembered for an hour, so a list full of
+// them does not re-request every time it is opened.
+const MISS_TTL = 60 * 60 * 1000;
+
 function pick(details) {
   return Object.fromEntries(
     FIELDS.filter((field) => details?.[field] !== undefined).map((field) => [
@@ -83,84 +87,89 @@ function pick(details) {
   );
 }
 
+/**
+ * Stored entry for a key: the data, null for a remembered miss, or undefined
+ * when nothing usable is stored.
+ */
+function lookup(key) {
+  const entry = readCache()[key];
+  if (!entry) return undefined;
+  const age = Date.now() - (entry.ts || 0);
+  if (age > (entry.miss ? MISS_TTL : TTL)) return undefined;
+  return entry.data || null;
+}
+
+function remember(key, data) {
+  const cache = readCache();
+  cache[key] = { ts: Date.now(), data: data || null, miss: !data };
+  scheduleFlush();
+}
+
 /** Cached metadata without a request; null when nothing is stored. */
 export function getCachedMediaMeta(type, id) {
-  const entry = readCache()[cacheKey(type, id)];
-  if (!entry || Date.now() - (entry.ts || 0) > TTL) return null;
-  return entry.data || null;
+  const hit = lookup(cacheKey(type, id));
+  return hit === undefined ? null : hit;
+}
+
+// Requests are shared between callers, so an abort signal is deliberately not
+// forwarded: one caller leaving must never cancel a lookup another caller is
+// still waiting for. A caller that no longer needs the answer ignores it.
+function shared(key, run) {
+  if (_pending.has(key)) return _pending.get(key);
+  const promise = run().finally(() => _pending.delete(key));
+  _pending.set(key, promise);
+  return promise;
 }
 
 /**
  * Metadata for one title. Concurrent callers share a single request.
  * @returns {Promise<object|null>}
  */
-export function fetchMediaMeta(type, id, apiKey, { signal } = {}) {
+export function fetchMediaMeta(type, id, apiKey) {
   const kind = type === "tv" ? "tv" : "movie";
   const key = cacheKey(kind, id);
-  const cached = getCachedMediaMeta(kind, id);
-  if (cached) return Promise.resolve(cached);
-  if (_pending.has(key)) return _pending.get(key);
+  const hit = lookup(key);
+  if (hit !== undefined) return Promise.resolve(hit);
 
-  const promise = tmdbFetch(`/${kind}/${id}`, apiKey, { signal })
-    .then((details) => {
-      const data = pick(details);
-      if (Object.keys(data).length) {
-        const cache = readCache();
-        cache[key] = { ts: Date.now(), data };
-        scheduleFlush();
-      }
-      return data;
-    })
-    .catch(() => null)
-    .finally(() => _pending.delete(key));
-
-  _pending.set(key, promise);
-  return promise;
+  return shared(key, () =>
+    tmdbFetch(`/${kind}/${id}`, apiKey)
+      .then((details) => {
+        const data = pick(details);
+        const result = Object.keys(data).length ? data : null;
+        remember(key, result);
+        return result;
+      })
+      .catch(() => null),
+  );
 }
 
 const IMDb_ID = /^tt\d{6,10}$/;
-
-function cached(key) {
-  const entry = readCache()[key];
-  if (!entry || Date.now() - (entry.ts || 0) > TTL) return null;
-  return entry.data || null;
-}
-
-function remember(key, data) {
-  if (!data) return;
-  const cache = readCache();
-  cache[key] = { ts: Date.now(), data };
-  scheduleFlush();
-}
 
 /**
  * TMDB title behind an IMDb id (`/find`), with its media type.
  * @returns {Promise<object|null>}
  */
-export function findByImdbId(imdbId, apiKey, { signal } = {}) {
+export function findByImdbId(imdbId, apiKey) {
   const id = String(imdbId ?? "");
   if (!IMDb_ID.test(id)) return Promise.resolve(null);
   const key = `find_${id}_${getTmdbLanguage()}`;
-  const hit = cached(key);
-  if (hit) return Promise.resolve(hit);
-  if (_pending.has(key)) return _pending.get(key);
+  const hit = lookup(key);
+  if (hit !== undefined) return Promise.resolve(hit);
 
-  const promise = tmdbFetch(`/find/${id}?external_source=imdb_id`, apiKey, { signal })
-    .then((data) => {
-      const movie = data?.movie_results?.[0];
-      const show = data?.tv_results?.[0];
-      const found = movie || show || null;
-      const result = found
-        ? { ...pick(found), media_type: movie ? "movie" : "tv" }
-        : null;
-      remember(key, result);
-      return result;
-    })
-    .catch(() => null)
-    .finally(() => _pending.delete(key));
-
-  _pending.set(key, promise);
-  return promise;
+  return shared(key, () =>
+    tmdbFetch(`/find/${id}?external_source=imdb_id`, apiKey)
+      .then((data) => {
+        const movie = data?.movie_results?.[0];
+        const show = data?.tv_results?.[0];
+        const found = movie || show || null;
+        const result = found
+          ? { ...pick(found), media_type: movie ? "movie" : "tv" }
+          : null;
+        remember(key, result);
+        return result;
+      })
+      .catch(() => null),
+  );
 }
 
 /**
@@ -168,35 +177,35 @@ export function findByImdbId(imdbId, apiKey, { signal } = {}) {
  * entry that only resolves through search costs one request per month.
  * @returns {Promise<object|null>}
  */
-export function searchMedia(type, title, year, apiKey, { signal } = {}) {
+export function searchMedia(type, title, year, apiKey) {
   const kind = type === "tv" ? "tv" : "movie";
   const text = String(title ?? "").trim();
   if (!text) return Promise.resolve(null);
   const key = `search_${kind}_${text.toLowerCase()}_${year || ""}_${getTmdbLanguage()}`;
-  const hit = cached(key);
-  if (hit) return Promise.resolve(hit);
-  if (_pending.has(key)) return _pending.get(key);
+  const hit = lookup(key);
+  if (hit !== undefined) return Promise.resolve(hit);
 
   const query = new URLSearchParams({ query: text });
   if (year) query.set(kind === "tv" ? "first_air_date_year" : "year", String(year));
 
-  const promise = tmdbFetch(`/search/${kind}?${query.toString()}`, apiKey, { signal })
-    .then((data) => {
-      const match = pickSearchResult(data?.results, text, year);
-      const result = match ? { ...pick(match), media_type: kind } : null;
-      remember(key, result);
-      return result;
-    })
-    .catch(() => null)
-    .finally(() => _pending.delete(key));
-
-  _pending.set(key, promise);
-  return promise;
+  return shared(key, () =>
+    tmdbFetch(`/search/${kind}?${query.toString()}`, apiKey)
+      .then((data) => {
+        const match = pickSearchResult(data?.results, text, year);
+        const result = match ? { ...pick(match), media_type: kind } : null;
+        remember(key, result);
+        return result;
+      })
+      .catch(() => null),
+  );
 }
 
 /** Drop the metadata cache (Settings → clear cache). */
 export function clearMediaMetaCache() {
-  _cache = {};
+  // Mutated in place: an effect that is already running holds a reference to
+  // this object and would otherwise keep writing into a discarded copy.
+  const cache = readCache();
+  for (const key of Object.keys(cache)) delete cache[key];
   _pending.clear();
   try {
     storage.remove(CACHE_KEY);

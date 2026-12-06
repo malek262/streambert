@@ -28,7 +28,9 @@ export default function HeroCarousel({ items = [], onSelect }) {
   const count = slides.length;
 
   const [active, setActive] = useState(0);
-  const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = hovered || focused;
   const touchStartX = useRef(null);
 
   const { ratings } = useMdblistRatings(slides);
@@ -84,10 +86,13 @@ export default function HeroCarousel({ items = [], onSelect }) {
       aria-roledescription="carousel"
       aria-label={t("home.heroType")}
       tabIndex={0}
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocus={() => setPaused(true)}
-      onBlur={() => setPaused(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        // Focus moving between controls inside the hero keeps it paused.
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+      }}
       onKeyDown={(event) => {
         if (event.key === "ArrowRight") {
           event.preventDefault();

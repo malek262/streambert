@@ -118,7 +118,8 @@ export function useSimilar(type, id, apiKey, { enabled = true, limit = 18 } = {}
 
 /** Drop the recommendation cache (Settings → clear cache). */
 export function clearSimilarCache() {
-  _cache = {};
+  const cache = readCache();
+  for (const key of Object.keys(cache)) delete cache[key];
   try {
     storage.remove(CACHE_KEY);
   } catch {

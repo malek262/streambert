@@ -172,6 +172,8 @@ export default function DiscoverPage({
   const activeIdRef = useRef(0);
   const controllerRef = useRef(null);
   const mountedRef = useRef(true);
+  // The browse model set aside while search mode is active.
+  const browseModelRef = useRef(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -652,6 +654,10 @@ export default function DiscoverPage({
 
       try {
         const type = mediaType === "tv" ? "tv" : "movie";
+        // A catalog pager carries an opaque cursor and a TMDB pager a page
+        // number; after a fallback the two must never be mixed.
+        const appendPage = append && pager.kind === "page" ? pager.next : 1;
+        const appendCursor = append && pager.kind === "cursor" ? pager.next : undefined;
         let result;
         if (mode === "search") {
           result = await fetchSearch(signal, onItem);
@@ -661,18 +667,13 @@ export default function DiscoverPage({
           (category?.kind === "trending" || category?.kind === "topRated") &&
           !hasCustomFilters(effective)
         ) {
-          result = await fetchTmdbCategory(
-            effective,
-            type,
-            append ? pager.next : 1,
-            signal,
-          );
+          result = await fetchTmdbCategory(effective, type, appendPage, signal);
         } else if (effective.backend === "mdblist" && hasKey) {
           try {
             result = await fetchCatalog(
               effective,
               type,
-              append ? pager.next : undefined,
+              appendCursor,
               signal,
               onItem,
             );
@@ -694,7 +695,7 @@ export default function DiscoverPage({
               result = await fetchTmdbDiscover(
                 switchBackend(effective, "tmdb"),
                 type,
-                append ? pager.next : 1,
+                appendPage,
                 signal,
               );
             } else {
@@ -702,12 +703,7 @@ export default function DiscoverPage({
             }
           }
         } else {
-          result = await fetchTmdbDiscover(
-            effective,
-            type,
-            append ? pager.next : 1,
-            signal,
-          );
+          result = await fetchTmdbDiscover(effective, type, appendPage, signal);
         }
 
         if (!mountedRef.current || id !== activeIdRef.current) return;
@@ -742,6 +738,7 @@ export default function DiscoverPage({
       mediaType,
       mode,
       offline,
+      pager.kind,
       pager.next,
       t,
     ],
@@ -789,22 +786,33 @@ export default function DiscoverPage({
 
   const changeMode = useCallback(
     (next) => {
+      if (next === mode) return;
       setMode(next);
-      if (next !== "search") return;
-      // Search results are TMDB-shaped whichever backend served them, so the
-      // backend-specific parts of the model (MDBList genre slugs, the MDBList
-      // score) cannot be applied to them and are dropped on the way in.
-      const converted = {
-        ...draft,
-        genresInclude: [],
-        genresExclude: [],
-        scoreMin: "",
-        scoreMax: "",
-      };
-      setDraft(converted);
-      setApplied(converted);
+      if (next === "search") {
+        // Search results are TMDB-shaped whichever backend served them, so the
+        // backend-specific parts of the model (MDBList genre slugs, the MDBList
+        // score) cannot be applied to them. They are set aside and restored on
+        // the way back to browse.
+        browseModelRef.current = draft;
+        const converted = {
+          ...draft,
+          genresInclude: [],
+          genresExclude: [],
+          scoreMin: "",
+          scoreMax: "",
+        };
+        setDraft(converted);
+        setApplied(converted);
+        return;
+      }
+      const restored = browseModelRef.current;
+      if (restored) {
+        browseModelRef.current = null;
+        setDraft(restored);
+        setApplied(restored);
+      }
     },
-    [draft],
+    [draft, mode],
   );
 
   const changeBackend = useCallback(

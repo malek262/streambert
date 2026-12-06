@@ -12,10 +12,18 @@ export {
 // ── TMDB metadata language ────────────────────────────────────────────────────
 // Read lazily from localStorage so it always reflects the current setting.
 // Falls back to "en-US".
+let _langRaw;
+let _langValue = "en-US";
+
 export function getTmdbLanguage() {
   try {
     const raw = localStorage.getItem("streambert_tmdbLang");
-    return raw ? JSON.parse(raw) : "en-US";
+    // The value is re-parsed only when the stored string actually changes.
+    if (raw !== _langRaw) {
+      _langRaw = raw;
+      _langValue = raw ? JSON.parse(raw) : "en-US";
+    }
+    return _langValue;
   } catch {
     return "en-US";
   }

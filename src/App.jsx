@@ -887,7 +887,8 @@ export default function App() {
       title: item.title || item.name,
       poster_path: item.poster_path,
       backdrop_path: item.backdrop_path || null,
-      media_type: getMediaType(item),
+      // Normalised, so history keys, groups and dismissals always agree.
+      media_type: getMediaType(item) === "tv" ? "tv" : "movie",
       watchedAt: Date.now(),
       // Store as numbers so the progress key always matches exactly
       season: item.season != null ? Number(item.season) : null,

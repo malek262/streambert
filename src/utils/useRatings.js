@@ -38,9 +38,14 @@ function writeCache() {
 function evictStale() {
   const cache = readCache();
   const now = Date.now();
+  let removed = false;
   for (const key of Object.keys(cache)) {
-    if (now - (cache[key].ts || 0) > CACHE_TTL) delete cache[key];
+    if (now - (cache[key].ts || 0) > CACHE_TTL) {
+      delete cache[key];
+      removed = true;
+    }
   }
+  return removed;
 }
 
 // In-flight lookups are shared, so a cancelled run never leaves work that the
@@ -85,8 +90,7 @@ export function useRatings(items, runtimeApiKey = null) {
     if (!itemsKey || !apiKey) return undefined;
 
     const cache = readCache();
-    evictStale();
-    let cacheModified = false;
+    let cacheModified = evictStale();
 
     // Seed from cache immediately (no flash)
     const initial = {};
@@ -109,7 +113,10 @@ export function useRatings(items, runtimeApiKey = null) {
       setRatingsMap((prev) => ({ ...prev, ...initial }));
     }
 
-    if (!missing.length) return undefined;
+    if (!missing.length) {
+      if (cacheModified) writeCache();
+      return undefined;
+    }
 
     let cancelled = false;
     (async () => {
@@ -155,7 +162,10 @@ export function getRatingForItem(item, ratingsMap) {
 
 /** Drop the age-rating cache (Settings → clear cache). */
 export function clearRatingsCache() {
-  _cache = {};
+  // Mutated in place so an effect that is already running keeps writing into
+  // the cache this function clears.
+  const cache = readCache();
+  for (const key of Object.keys(cache)) delete cache[key];
   try {
     storage.remove(CACHE_KEY);
   } catch {
