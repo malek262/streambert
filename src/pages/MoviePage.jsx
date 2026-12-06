@@ -47,7 +47,6 @@ import {
   SourceIcon,
   ShieldBlockIcon,
   PopOutIcon,
-  CastIcon,
 } from "../components/Icons";
 import DownloadModal from "../components/DownloadModal";
 import TrailerModal from "../components/TrailerModal";
@@ -72,7 +71,9 @@ import {
   getAgeLimitSetting,
   getRatingCountry,
 } from "../utils/ageRating";
-import CastModal from "../components/CastModal";
+import CastSection from "../components/CastSection";
+import SimilarSection from "../components/SimilarSection";
+import DetailBackdrop from "../components/DetailBackdrop";
 import { useCredits } from "../utils/useCredits";
 import {
   GAMEPAD_PLAYER_SCRIPT,
@@ -92,6 +93,7 @@ import {
 } from "../utils/arabicSourceFlow";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
+import { isFutureDate } from "../utils/dates.mjs";
 
 export default function MoviePage({
   item,
@@ -118,7 +120,6 @@ export default function MoviePage({
   const [showDownload, setShowDownload] = useState(false);
   const [trailerKey, setTrailerKey] = useState(null);
   const [showTrailer, setShowTrailer] = useState(false);
-  const [showCast, setShowCast] = useState(false);
   const credits = useCredits("movie", item.id, apiKey);
 
   const [m3u8Url, setM3u8Url] = useState(null);
@@ -318,7 +319,13 @@ export default function MoviePage({
 
   useEffect(() => {
     let mounted = true;
-    tmdbFetch(`/movie/${item.id}`, apiKey)
+    // Videos and images ride along with the details, so the trailer button and
+    // the backdrop are ready with the first response instead of a second
+    // round-trip.
+    tmdbFetch(
+      `/movie/${item.id}?append_to_response=videos,images`,
+      apiKey,
+    )
       .then((d) => {
         if (mounted) setDetails(d);
       })
@@ -340,7 +347,10 @@ export default function MoviePage({
     };
   }, [item.id, apiKey, ratingCountry]);
 
+  // The trailer key comes with the details; the separate call only covers the
+  // case where the details request failed and the page fell back to `item`.
   useEffect(() => {
+    if (!details || details.videos) return undefined;
     let mounted = true;
     tmdbFetch(`/movie/${item.id}/videos`, apiKey)
       .then((data) => {
@@ -355,7 +365,19 @@ export default function MoviePage({
     return () => {
       mounted = false;
     };
-  }, [item.id, apiKey]);
+  }, [details, item.id, apiKey]);
+
+  // Trailer key from the appended videos, preferring an official trailer.
+  useEffect(() => {
+    const videos = details?.videos?.results;
+    if (!Array.isArray(videos)) return;
+    const youtube = videos.filter((video) => video.site === "YouTube" && video.key);
+    const trailer =
+      youtube.find((video) => video.type === "Trailer" && video.official) ||
+      youtube.find((video) => video.type === "Trailer") ||
+      youtube[0];
+    setTrailerKey(trailer ? trailer.key : null);
+  }, [details]);
 
   // Fetch movie collection (sequels/prequels)
   useEffect(() => {
@@ -936,12 +958,7 @@ export default function MoviePage({
       : d.genres || [];
 
   // Unreleased detection
-  const isUnreleased = useMemo(() => {
-    if (!d.release_date) return false;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return new Date(d.release_date) > today;
-  }, [d.release_date]);
+  const isUnreleased = useMemo(() => isFutureDate(d.release_date), [d.release_date]);
 
   // Check if this movie is already downloaded or currently downloading
   const movieDownload = (downloads || []).find(
@@ -956,11 +973,9 @@ export default function MoviePage({
   return (
     <div className="fade-in">
       <div className="detail-hero">
-        <div
-          className="detail-bg"
-          style={{
-            backgroundImage: `url(${imgUrl(d.backdrop_path, "w1280")})`,
-          }}
+        <DetailBackdrop
+          path={d.backdrop_path}
+          backdrops={d.images?.backdrops}
         />
         <div className="detail-gradient" />
         <div className="detail-content">
@@ -1083,12 +1098,6 @@ export default function MoviePage({
                     <TrailerIcon /> {t("movie.trailer")}
                   </button>
                 ))}
-              <button
-                className="btn btn-secondary"
-                onClick={() => setShowCast(true)}
-              >
-                <CastIcon /> {t("movie.cast")}
-              </button>
               <button className="btn btn-secondary" onClick={onSave}>
                 {isSaved ? <BookmarkFillIcon /> : <BookmarkIcon />}
                 {isSaved ? t("movie.saved") : t("movie.save")}
@@ -1557,20 +1566,25 @@ export default function MoviePage({
         </div>
       )}
 
+      <CastSection cast={credits.cast} crew={credits.crew} />
+
+      {onSelect && (
+        <SimilarSection
+          type="movie"
+          id={item.id}
+          apiKey={apiKey}
+          onSelect={onSelect}
+          watched={watched}
+          onMarkWatched={onMarkWatched}
+          onMarkUnwatched={onMarkUnwatched}
+        />
+      )}
+
       {showTrailer && trailerKey && (
         <TrailerModal
           trailerKey={trailerKey}
           title={title}
           onClose={() => setShowTrailer(false)}
-        />
-      )}
-
-      {showCast && (
-        <CastModal
-          cast={credits.cast}
-          crew={credits.crew}
-          title={title}
-          onClose={() => setShowCast(false)}
         />
       )}
 

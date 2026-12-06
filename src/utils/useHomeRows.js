@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchDiscover, tmdbFetch } from "./api";
 import { dedupeMediaItems } from "./discovery.mjs";
+import { localDate } from "./dates.mjs";
 import {
   enrichItems,
   entryMediaType,
@@ -71,7 +72,7 @@ async function loadRow(row, { needed, apiKey, history, signal }) {
       // titles, genres and ratings. TMDB only fills what it cannot provide
       // (artwork for the keyless JSON, titles in the metadata language) and
       // those lookups are cached for a week.
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localDate();
       const result = await fetchListEntries(row.list, {
         maxItems: Math.max(needed * 3, 60),
         releasedTo: today,
@@ -203,9 +204,12 @@ async function loadRow(row, { needed, apiKey, history, signal }) {
 export function useHomeRow(row, { needed, apiKey, offline, history, enabled = true }) {
   const [state, setState] = useState({ items: [], loading: true, error: null });
   const runRef = useRef(0);
+  // Only the recommendation shelf reads the watch history; every other shelf
+  // must not refetch when a new title is watched.
+  const historySignal = row?.id === "recommended" ? (history || []).length : 0;
   const signature = `${row?.id}|${needed}|${apiKey ? "key" : "nokey"}|${
     offline ? "off" : "on"
-  }|${(history || []).length}`;
+  }|${historySignal}`;
 
   useEffect(() => {
     if (!enabled || !row || !apiKey || offline) {

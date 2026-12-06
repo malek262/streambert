@@ -23,6 +23,7 @@ import {
 } from "../utils/discoveryModel.mjs";
 import { availableSorts, sortItems } from "../utils/mediaSort.mjs";
 import { applyLocalFilters } from "../utils/localFilters.mjs";
+import { localDate } from "../utils/dates.mjs";
 import {
   enrichItems,
   fetchListEntries,
@@ -41,16 +42,47 @@ import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { isRestricted } from "../utils/ageRating";
 
 const LIST_PAGE_SIZE = 60;
-const CATALOG_PAGE_SIZE = 40;
+// The catalog endpoint serves up to 100 rows per request.
+const CATALOG_PAGE_SIZE = 100;
 const MIN_RELEASED_ITEMS = 20;
 const MAX_BACKFILL_PAGES = 3;
 const LIST_MAX_ITEMS = 1000;
+const CATALOG_RETRIES = 2;
 
 const withType = (items, mediaType) =>
   (items || []).map((item) => ({ ...item, media_type: mediaType }));
 
+/** Positive integer TMDB id, or null when the payload has none. */
+const toTmdbId = (value) => {
+  if (value === null || value === undefined || value === "") return null;
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : null;
+};
+
 const releasedOnly = (items, model) =>
   model.releasedOnly ? items.filter((item) => !isUnreleased(item)) : items;
+
+/** Abortable delay, used while MDBList builds a catalog query (HTTP 202). */
+const wait = (ms, signal) =>
+  new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      const error = new Error("Aborted");
+      error.name = "AbortError";
+      reject(error);
+      return;
+    }
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        const error = new Error("Aborted");
+        error.name = "AbortError";
+        reject(error);
+      },
+      { once: true },
+    );
+  });
 
 const initialListType = (category) => {
   if (category?.mediaType === "tv") return "tv";
@@ -121,10 +153,12 @@ export default function DiscoverPage({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
   const [hasKey, setHasKey] = useState(false);
+  const [keyLoaded, setKeyLoaded] = useState(false);
   const [mdblistGenres, setMdblistGenres] = useState([]);
   const [query, setQuery] = useState("");
   const [searchYear, setSearchYear] = useState("");
   const [searchToken, setSearchToken] = useState(0);
+  const [fallbackNotice, setFallbackNotice] = useState(null);
 
   // ── List state (one request, everything else in memory) ────────────────────
   const [listEntries, setListEntries] = useState([]);
@@ -149,7 +183,9 @@ export default function DiscoverPage({
   useEffect(() => {
     let cancelled = false;
     getMdblistKey().then((key) => {
-      if (!cancelled) setHasKey(Boolean(key));
+      if (cancelled) return;
+      setHasKey(Boolean(key));
+      setKeyLoaded(true);
     });
     return () => {
       cancelled = true;
@@ -197,9 +233,7 @@ export default function DiscoverPage({
   // list payload only carries a release year and cannot be filtered precisely
   // in memory. Turning that filter off is the one change that costs a request.
   const listKey = JSON.stringify(category?.row?.list || {});
-  const releasedTo = applied.releasedOnly
-    ? new Date().toISOString().slice(0, 10)
-    : undefined;
+  const releasedTo = applied.releasedOnly ? localDate() : undefined;
 
   useEffect(() => {
     if (!isList) return undefined;
@@ -301,7 +335,7 @@ export default function DiscoverPage({
     [sortedList, visibleCount],
   );
   const renderedList = useMemo(
-    () => visibleList.map((item) => meta[itemKey(item)] || item),
+    () => visibleList.map((item) => meta[itemKey(item.media_type, item.id)] || item),
     [meta, visibleList],
   );
 
@@ -327,7 +361,7 @@ export default function DiscoverPage({
 
   // Titles in the metadata language and missing artwork come from TMDB, cached.
   const renderedKey = useMemo(
-    () => renderedList.map((item) => itemKey(item)).join(","),
+    () => renderedList.map((item) => itemKey(item.media_type, item.id)).join(","),
     [renderedList],
   );
 
@@ -338,7 +372,7 @@ export default function DiscoverPage({
       signal: controller.signal,
       onItem: (merged) => {
         if (!mountedRef.current) return;
-        const key = itemKey(merged);
+        const key = itemKey(merged.media_type, merged.id);
         setMeta((previous) =>
           previous[key] === merged ? previous : { ...previous, [key]: merged },
         );
@@ -422,20 +456,32 @@ export default function DiscoverPage({
 
   const fetchTmdbDiscover = useCallback(
     async (model, type, page, signal) => {
-      const data = await fetchDiscover(
-        type,
-        toTmdbFilters(model, type, page),
-        apiKey,
-        { signal },
-      );
+      // TMDB lists upcoming titles even with an upper date bound, and a page can
+      // come back almost empty after the unreleased rows are dropped, so keep
+      // paging until the grid has something to show.
+      let collected = [];
+      let current = page;
+      let hasMore = false;
+      for (let step = 0; step < MAX_BACKFILL_PAGES; step += 1) {
+        const data = await fetchDiscover(
+          type,
+          toTmdbFilters(model, type, current),
+          apiKey,
+          { signal },
+        );
+        collected = dedupeMediaItems([
+          ...collected,
+          ...releasedOnly(withType(data?.results, type), model),
+        ]);
+        const totalPages = Math.min(data?.total_pages || 1, 500);
+        hasMore = (data?.page || current) < totalPages;
+        if (collected.length >= MIN_RELEASED_ITEMS || !hasMore) break;
+        current += 1;
+      }
       return {
-        items: releasedOnly(withType(data?.results, type), model),
-        hasMore: (data?.page || page) < Math.min(data?.total_pages || 1, 500),
-        pager: {
-          kind: "page",
-          value: data?.page || page,
-          next: (data?.page || page) + 1,
-        },
+        items: collected,
+        hasMore,
+        pager: { kind: "page", value: current, next: current + 1 },
       };
     },
     [apiKey],
@@ -443,32 +489,66 @@ export default function DiscoverPage({
 
   const fetchCatalog = useCallback(
     async (model, type, cursor, signal, onItem) => {
-      const params = toMdblistParams(model, type, {
-        limit: CATALOG_PAGE_SIZE,
-        cursor,
-      });
-      const result = await mdblistCall("catalog", params);
-      if (!result.ok) {
-        const catalogError = new Error(result.error || "MDBList catalog failed");
-        catalogError.status = result.status;
-        catalogError.retryAfter = result.retryAfter;
-        catalogError.catalogLimit = result.catalogLimit;
-        throw catalogError;
+      let collected = [];
+      let nextCursor = cursor || null;
+      let hasMore = false;
+      // Progressive painting indexes into one buffer, so the second backfill page
+      // continues where the first one stopped.
+      let baseOffset = 0;
+
+      for (let step = 0; step < MAX_BACKFILL_PAGES; step += 1) {
+        const params = toMdblistParams(model, type, {
+          limit: CATALOG_PAGE_SIZE,
+          cursor: nextCursor,
+        });
+        let result = null;
+        for (let attempt = 0; attempt <= CATALOG_RETRIES; attempt += 1) {
+          result = await mdblistCall("catalog", params);
+          // 202 means MDBList is still building this query: wait and ask again.
+          if (result.ok || result.status !== 202) break;
+          await wait((result.retryAfter || 5) * 1000, signal);
+        }
+        if (!result.ok) {
+          const catalogError = new Error(result.error || "MDBList catalog failed");
+          catalogError.status = result.status;
+          catalogError.retryAfter = result.retryAfter;
+          catalogError.catalogLimit = result.catalogLimit;
+          // Rows already collected stay usable; the caller decides whether a
+          // partial catalog is better than falling back to TMDB.
+          catalogError.partial = {
+            items: collected,
+            hasMore: true,
+            pager: { kind: "cursor", value: cursor || null, next: nextCursor },
+          };
+          throw catalogError;
+        }
+
+        const entries = catalogEntries(result.data, type);
+        const hydrated = await hydrateItems(entries, apiKey, {
+          signal,
+          limit: entries.length,
+          onItem: (item, index) => onItem?.(item, baseOffset + index),
+        });
+        baseOffset += entries.length;
+        collected = dedupeMediaItems([
+          ...collected,
+          ...releasedOnly(hydrated, model),
+        ]);
+
+        const pagination = result.data?.pagination || {};
+        hasMore = pagination.has_more === true;
+        const cursorAfter = pagination.next_cursor || null;
+        if (collected.length >= MIN_RELEASED_ITEMS || !hasMore || !cursorAfter) {
+          nextCursor = cursorAfter;
+          break;
+        }
+        nextCursor = cursorAfter;
       }
-      const entries = catalogEntries(result.data, type);
-      const hydrated = await hydrateItems(entries, apiKey, {
-        signal,
-        limit: CATALOG_PAGE_SIZE,
-        onItem,
-      });
+
       return {
-        items: releasedOnly(hydrated, model),
-        hasMore: result.data?.pagination?.has_more === true,
-        pager: {
-          kind: "cursor",
-          value: cursor || null,
-          next: result.data?.pagination?.next_cursor || null,
-        },
+        items: collected,
+        hasMore,
+        pager: { kind: "cursor", value: cursor || null, next: nextCursor },
       };
     },
     [apiKey],
@@ -492,18 +572,25 @@ export default function DiscoverPage({
           searchError.status = response.status;
           throw searchError;
         }
-        const entries = (response.data?.search || []).map((row, index) => ({
-          id: Number(row?.ids?.tmdbid ?? row?.ids?.tmdb),
-          ids: { tmdb: Number(row?.ids?.tmdbid ?? row?.ids?.tmdb) },
-          mediatype: row?.type === "show" ? "show" : "movie",
-          title: row?.title,
-          release_year: Number(row?.year) || null,
-          rank: index + 1,
-          ratings: null,
-        }));
+        const entries = (response.data?.search || []).map((row, index) => {
+          const tmdbId = toTmdbId(row?.ids?.tmdbid ?? row?.ids?.tmdb ?? row?.id);
+          const imdbId = /^tt\d{6,10}$/.test(String(row?.ids?.imdbid ?? row?.ids?.imdb ?? ""))
+            ? String(row?.ids?.imdbid ?? row?.ids?.imdb)
+            : null;
+          return {
+            id: tmdbId,
+            ids: { tmdb: tmdbId, imdb: imdbId },
+            imdb_id: imdbId,
+            mediatype: row?.type === "show" ? "show" : "movie",
+            title: row?.title,
+            release_year: Number(row?.year) || null,
+            rank: index + 1,
+            ratings: null,
+          };
+        });
         const hydrated = await hydrateItems(entries, apiKey, {
           signal,
-          limit: 60,
+          limit: entries.length,
           onItem,
         });
         return { items: hydrated, hasMore: false, pager: null };
@@ -537,12 +624,27 @@ export default function DiscoverPage({
       else setLoading(true);
       setError(null);
 
+      // An MDBList model must never reach TMDB: the score filter has no TMDB
+      // equivalent and would silently wipe the results. Without a key the model
+      // is converted, exactly as the backend switch does.
+      const effective =
+        applied.backend === "mdblist" && !hasKey
+          ? switchBackend(applied, "tmdb")
+          : applied;
+      // Server-driven modes already applied every filter; only search results
+      // (which come back unfiltered) are filtered here.
+      const localModel = mode === "search" ? effective : null;
+      const visibleItems = (list) =>
+        localModel
+          ? applyLocalFilters(releasedOnly(list, effective), localModel)
+          : releasedOnly(list, effective);
+
       // Items are painted as they resolve instead of after the whole page.
       const buffer = [];
       const onItem = (item, index) => {
         buffer[index] = item;
         if (!mountedRef.current || id !== activeIdRef.current) return;
-        const visible = releasedOnly(buffer.filter(Boolean), applied);
+        const visible = visibleItems(buffer.filter(Boolean));
         setItems((previous) =>
           append ? dedupeMediaItems([...previous, ...visible]) : visible,
         );
@@ -553,29 +655,55 @@ export default function DiscoverPage({
         let result;
         if (mode === "search") {
           result = await fetchSearch(signal, onItem);
-        } else if (category?.kind === "recommended" && !hasCustomFilters(applied)) {
+        } else if (category?.kind === "recommended" && !hasCustomFilters(effective)) {
           result = await fetchRecommendations(type, signal);
         } else if (
           (category?.kind === "trending" || category?.kind === "topRated") &&
-          !hasCustomFilters(applied)
+          !hasCustomFilters(effective)
         ) {
           result = await fetchTmdbCategory(
-            applied,
+            effective,
             type,
             append ? pager.next : 1,
             signal,
           );
-        } else if (applied.backend === "mdblist" && hasKey) {
-          result = await fetchCatalog(
-            applied,
-            type,
-            append ? pager.next : undefined,
-            signal,
-            onItem,
-          );
+        } else if (effective.backend === "mdblist" && hasKey) {
+          try {
+            result = await fetchCatalog(
+              effective,
+              type,
+              append ? pager.next : undefined,
+              signal,
+              onItem,
+            );
+          } catch (catalogError) {
+            if (catalogError?.name === "AbortError") throw catalogError;
+            if (catalogError.partial?.items?.length) {
+              // The catalog answered before it refused: keep what it gave.
+              result = catalogError.partial;
+            } else if ([403, 429].includes(Number(catalogError?.status))) {
+              // The plan's catalog allowance is spent (or the query is refused):
+              // a dead end would be worse than TMDB results for the same intent.
+              setFallbackNotice(
+                catalogError.catalogLimit
+                  ? t("discover.builder.catalogFallbackLimit", {
+                      limit: catalogError.catalogLimit,
+                    })
+                  : t("discover.builder.catalogFallback"),
+              );
+              result = await fetchTmdbDiscover(
+                switchBackend(effective, "tmdb"),
+                type,
+                append ? pager.next : 1,
+                signal,
+              );
+            } else {
+              throw catalogError;
+            }
+          }
         } else {
           result = await fetchTmdbDiscover(
-            applied,
+            effective,
             type,
             append ? pager.next : 1,
             signal,
@@ -583,7 +711,7 @@ export default function DiscoverPage({
         }
 
         if (!mountedRef.current || id !== activeIdRef.current) return;
-        const nextItems = applyLocalFilters(result.items, applied);
+        const nextItems = visibleItems(result.items);
         setItems((previous) =>
           append ? dedupeMediaItems([...previous, ...nextItems]) : nextItems,
         );
@@ -615,6 +743,7 @@ export default function DiscoverPage({
       mode,
       offline,
       pager.next,
+      t,
     ],
   );
 
@@ -624,6 +753,7 @@ export default function DiscoverPage({
     const controller = new AbortController();
     controllerRef.current = controller;
     setItems([]);
+    setFallbackNotice(null);
     setPager({ kind: "page", value: 0, next: 1 });
     load({ append: false, signal: controller.signal });
     return () => controller.abort();
@@ -653,6 +783,26 @@ export default function DiscoverPage({
       const next = { ...draft, network: type === "tv" ? draft.network : "" };
       setDraft(next);
       setApplied(next);
+    },
+    [draft],
+  );
+
+  const changeMode = useCallback(
+    (next) => {
+      setMode(next);
+      if (next !== "search") return;
+      // Search results are TMDB-shaped whichever backend served them, so the
+      // backend-specific parts of the model (MDBList genre slugs, the MDBList
+      // score) cannot be applied to them and are dropped on the way in.
+      const converted = {
+        ...draft,
+        genresInclude: [],
+        genresExclude: [],
+        scoreMin: "",
+        scoreMax: "",
+      };
+      setDraft(converted);
+      setApplied(converted);
     },
     [draft],
   );
@@ -705,7 +855,6 @@ export default function DiscoverPage({
         ? t("discover.builder.quotaExhausted")
         : shownError.message || t("discover.error")
     : null;
-
   const notices = [];
   if (isList && listSource === "public-json") {
     notices.push(t("discover.builder.listKeylessNotice"));
@@ -713,6 +862,10 @@ export default function DiscoverPage({
   if (isList && listTruncated) {
     notices.push(t("discover.builder.listTruncated", { count: LIST_MAX_ITEMS }));
   }
+  if (!isList && keyLoaded && applied.backend === "mdblist" && !hasKey) {
+    notices.push(t("discover.builder.mdblistKeyMissing"));
+  }
+  if (fallbackNotice) notices.push(fallbackNotice);
 
   const availableFilters = isList
     ? LIST_FILTER_KEYS
@@ -751,7 +904,7 @@ export default function DiscoverPage({
           }
           mediaTypeOptions={mediaTypeOptions}
           mode={mode}
-          onModeChange={setMode}
+          onModeChange={changeMode}
           model={draft}
           onChange={setDraft}
           onApply={apply}
@@ -837,7 +990,7 @@ export default function DiscoverPage({
         <div className="discover-state">
           <span>{t(offline ? "discover.offline" : "discover.apiKeyRequired")}</span>
         </div>
-      ) : shownItems.length === 0 ? (
+      ) : shownItems.length === 0 && !errorText ? (
         <div className="discover-state">
           <span>
             {mode === "search" && !query.trim()
@@ -845,7 +998,7 @@ export default function DiscoverPage({
               : t("discover.noResults")}
           </span>
         </div>
-      ) : (
+      ) : shownItems.length === 0 ? null : (
         <>
           <div className="discover-results-meta">
             <span>{t("discover.results", { count: shownItems.length })}</span>

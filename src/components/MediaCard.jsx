@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, memo } from "react";
 import { useTranslation } from "react-i18next";
 import { imgUrl, isAnimeContent } from "../utils/api";
+import { isUnreleasedItem } from "../utils/dates.mjs";
 import {
   PlayIcon,
   FilmIcon,
@@ -8,8 +9,8 @@ import {
   WatchedIcon,
   RatingShieldIcon,
   RatingLockIcon,
-  StarIcon,
 } from "./Icons";
+import { ImdbIcon, TmdbIcon } from "./BrandIcons";
 
 const MediaCard = memo(function MediaCard({
   item,
@@ -21,6 +22,7 @@ const MediaCard = memo(function MediaCard({
   ageRating,
   restricted,
   imdbRating,
+  onRemove,
 }) {
   const { t } = useTranslation();
   const title = item.title || item.name;
@@ -38,10 +40,7 @@ const MediaCard = memo(function MediaCard({
   const ratingValue = hasImdb ? imdb : hasTmdb ? tmdb : null;
 
   // Unreleased detection
-  const rawDate = item.release_date || item.first_air_date;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const isUnreleased = rawDate ? new Date(rawDate) > today : false;
+  const isUnreleased = isUnreleasedItem(item);
 
   // Build watched key for TV cards from Continue Watching we get season/episode
   const watchedKey = isTV
@@ -58,15 +57,16 @@ const MediaCard = memo(function MediaCard({
 
   // For TV series cards without a specific episode, watched marking is disabled
   const canMarkWatched = !isTV || (item.season != null && item.episode != null);
+  const canOpenMenu = canMarkWatched || !!onRemove;
 
   const openMenu = useCallback(
     (e) => {
-      if (!canMarkWatched) return; // no context menu for whole series
+      if (!canOpenMenu) return; // nothing to offer for a whole series
       e.preventDefault();
       e.stopPropagation();
       setMenu({ x: e.clientX, y: e.clientY });
     },
-    [canMarkWatched],
+    [canOpenMenu],
   );
 
   useEffect(() => {
@@ -90,6 +90,16 @@ const MediaCard = memo(function MediaCard({
     onMarkUnwatched?.(watchedKey);
     setMenu(null);
   };
+  const handleRemove = (e) => {
+    e.stopPropagation();
+    onRemove?.(item);
+    setMenu(null);
+  };
+
+  const episodeLabel =
+    isTV && item.season != null && item.episode != null
+      ? `S${item.season}E${item.episode}${item.episodeName ? ` · ${item.episodeName}` : ""}`
+      : null;
 
   return (
     <>
@@ -125,6 +135,16 @@ const MediaCard = memo(function MediaCard({
               {ageRating}
             </div>
           )}
+          {onRemove && (
+            <button
+              className="card-remove-btn"
+              title={t("mediaCard.removeFromContinue")}
+              aria-label={t("mediaCard.removeFromContinue")}
+              onClick={handleRemove}
+            >
+              ✕
+            </button>
+          )}
 
           <div className="card-overlay">
             {isUnreleased ? (
@@ -159,11 +179,12 @@ const MediaCard = memo(function MediaCard({
                   : t("mediaCard.tmdbRating", { rating: ratingValue.toFixed(1) })
               }
             >
-              <StarIcon size={11} />
+              {ratingSource === "imdb" ? (
+                <ImdbIcon height={13} />
+              ) : (
+                <TmdbIcon height={13} />
+              )}
               <span className="card-rating__value">{ratingValue.toFixed(1)}</span>
-              <span className="card-rating__source">
-                {ratingSource === "imdb" ? "IMDb" : "TMDB"}
-              </span>
             </div>
           )}
         </div>
@@ -172,9 +193,8 @@ const MediaCard = memo(function MediaCard({
             {title}
           </div>
           <div className="card-year">
-            {isTV && item.season != null && item.episode != null
-              ? `S${item.season}E${item.episode}${item.episodeName ? ` · ${item.episodeName}` : ""}`
-              : `${year} · ${isTV ? t("common.series") : t("common.movie")}`}
+            {episodeLabel ||
+              `${year} · ${isTV ? t("common.series") : t("common.movie")}`}
           </div>
         </div>
         <span
@@ -197,13 +217,19 @@ const MediaCard = memo(function MediaCard({
           style={{ top: menu.y, left: menu.x }}
           onClick={(e) => e.stopPropagation()}
         >
-          {isWatched ? (
-            <button className="context-menu-item" onClick={handleMarkUnwatched}>
-              {t("mediaCard.markUnwatched")}
-            </button>
-          ) : (
-            <button className="context-menu-item" onClick={handleMarkWatched}>
-              {t("mediaCard.markWatched")}
+          {canMarkWatched &&
+            (isWatched ? (
+              <button className="context-menu-item" onClick={handleMarkUnwatched}>
+                {t("mediaCard.markUnwatched")}
+              </button>
+            ) : (
+              <button className="context-menu-item" onClick={handleMarkWatched}>
+                {t("mediaCard.markWatched")}
+              </button>
+            ))}
+          {onRemove && (
+            <button className="context-menu-item" onClick={handleRemove}>
+              {t("mediaCard.removeFromContinue")}
             </button>
           )}
         </div>

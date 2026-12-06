@@ -1,3 +1,5 @@
+import { localDate, localDaysAgo } from "./dates.mjs";
+
 export const MOVIE_DISCOVER_SORTS = [
   "popularity.asc",
   "popularity.desc",
@@ -194,7 +196,7 @@ export function buildDiscoverQuery(type, filters = {}) {
   const params = new URLSearchParams();
   const datePrefix = isTv ? "first_air_date" : "primary_release_date";
   const normalized = normalizeDiscoverFilters(filters);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDate();
   const values = {
     page: normalizeNumber(filters.page || 1, 1, 500),
     sort_by: normalized.sortBy,
@@ -288,9 +290,7 @@ export function normalizeDiscoverFilters(filters = {}) {
 }
 
 function dateDaysAgo(days) {
-  const date = new Date();
-  date.setDate(date.getDate() - days);
-  return date.toISOString().slice(0, 10);
+  return localDaysAgo(days);
 }
 
 export function getDiscoverPresets(type, watchRegion = "US") {

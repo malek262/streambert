@@ -21,6 +21,7 @@ import {
 import { collectBackupData } from "./utils/backup";
 import { tmdbFetch, setApiErrorHandlers, imgUrl } from "./utils/api";
 import { clearAppCaches } from "./utils/storage";
+import { resetRendererCaches } from "./utils/cacheReset";
 import {
   readDiscordRpcSettings,
   applyDiscordRpcEnabled,
@@ -35,6 +36,10 @@ import SetupScreen from "./components/SetupScreen";
 import CloseConfirmModal from "./components/CloseConfirmModal";
 import UpdateModal from "./components/UpdateModal";
 import { useGamepadNav } from "./utils/useGamepadNav";
+import {
+  mediaKeyFromProgressKey,
+  mediaKeyOf,
+} from "./utils/historyGroup.mjs";
 
 // Lazy-loaded pages: each chunk is only downloaded when the user first visits
 const HomePage = lazy(() => import("./pages/HomePage"));
@@ -77,6 +82,12 @@ export default function App() {
   const [progress, setProgress] = useState(() => storage.get("progress") || {});
   const [history, setHistory] = useState(() => storage.get("history") || []);
   const [watched, setWatched] = useState(() => storage.get("watched") || {});
+  // Titles the user removed from Continue Watching. Cleared again as soon as
+  // new progress arrives for them, so the row is a view of the data, not a
+  // second copy of it.
+  const [dismissed, setDismissed] = useState(
+    () => storage.get(STORAGE_KEYS.CONTINUE_DISMISSED) || {},
+  );
   const [toast, setToast] = useState(null);
   const [updateBanner, setUpdateBanner] = useState(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
@@ -138,6 +149,7 @@ export default function App() {
       const lastVersion = localStorage.getItem("streambert_lastVersion");
       if (lastVersion && lastVersion !== version) {
         clearAppCaches();
+        resetRendererCaches();
       }
       localStorage.setItem("streambert_lastVersion", version);
     });
@@ -865,16 +877,29 @@ export default function App() {
     // Respect the "disable watch history" setting
     const historyEnabled = storage.get(STORAGE_KEYS.HISTORY_ENABLED);
     if (historyEnabled === 0 || historyEnabled === false) return;
+    const genres = Array.isArray(item.genres)
+      ? item.genres
+          .filter((genre) => genre?.id != null)
+          .map((genre) => ({ id: genre.id, name: genre.name || null }))
+      : [];
     const entry = {
       id: item.id,
       title: item.title || item.name,
       poster_path: item.poster_path,
+      backdrop_path: item.backdrop_path || null,
       media_type: getMediaType(item),
       watchedAt: Date.now(),
       // Store as numbers so the progress key always matches exactly
       season: item.season != null ? Number(item.season) : null,
       episode: item.episode != null ? Number(item.episode) : null,
       episodeName: item.episodeName || null,
+      // Genres drive the library's grouping (documentaries get their own
+      // bucket) without a lookup per row.
+      genres,
+      vote_average: Number.isFinite(Number(item.vote_average))
+        ? Number(item.vote_average)
+        : null,
+      year: String(item.release_date || item.first_air_date || "").slice(0, 4) || null,
     };
     // Functional update - never reads stale history from closure
     setHistory((prev) => {
@@ -903,6 +928,19 @@ export default function App() {
       storage.set("progress", next);
       return next;
     });
+    // Fresh progress brings a title back into Continue Watching.
+    if (Number(pct) > 2) {
+      const mediaKey = mediaKeyFromProgressKey(key);
+      if (mediaKey) {
+        setDismissed((prev) => {
+          if (!prev[mediaKey]) return prev;
+          const next = { ...prev };
+          delete next[mediaKey];
+          storage.set(STORAGE_KEYS.CONTINUE_DISMISSED, next);
+          return next;
+        });
+      }
+    }
   }, []); // no deps needed
 
   const markWatched = useCallback((key) => {
@@ -935,6 +973,30 @@ export default function App() {
       return next;
     });
   }, []);
+
+  /** Remove every history row of a title (all seasons and episodes). */
+  const removeHistoryGroup = useCallback((group) => {
+    setHistory((prev) => {
+      const next = prev.filter(
+        (h) => !(h.id === group.id && h.media_type === group.media_type),
+      );
+      storage.set("history", next);
+      return next;
+    });
+  }, []);
+
+  /** Hide a title from Continue Watching without touching its history. */
+  const dismissContinue = useCallback((item) => {
+    const mediaKey = mediaKeyOf(item);
+    if (!mediaKey) return;
+    setDismissed((prev) => {
+      if (prev[mediaKey]) return prev;
+      const next = { ...prev, [mediaKey]: Date.now() };
+      storage.set(STORAGE_KEYS.CONTINUE_DISMISSED, next);
+      return next;
+    });
+    showToast(i18n.t("app.toast.removedFromContinueWatching"));
+  }, [showToast]);
 
   // Memoized, avoids re-filtering on every download-progress event
   // Pre-compute progress keys for history items once; only re-runs when history changes.
@@ -969,12 +1031,12 @@ export default function App() {
       const seenShows = new Set();
       return candidates.filter((h) => {
         const showKey = `${h.media_type}_${h.id}`;
-        if (seenShows.has(showKey)) return false;
+        if (seenShows.has(showKey) || dismissed[showKey]) return false;
         seenShows.add(showKey);
         return true;
       });
     },
-    [historyWithKeys, progress, watched],
+    [historyWithKeys, progress, watched, dismissed],
   );
 
   // Memoized, avoids re-mapping on every download-progress event
@@ -1094,6 +1156,7 @@ export default function App() {
                 watched={watched}
                 onMarkWatched={markWatched}
                 onMarkUnwatched={markUnwatched}
+                onDismissContinue={dismissContinue}
                 history={history}
                 apiKey={apiKey}
                 onOpenCategory={handleOpenCategory}
@@ -1159,6 +1222,7 @@ export default function App() {
                 downloads={downloads}
                 onGoToDownloads={handleGoToDownloads}
                 onEpisodeChange={setWatchingEpisode}
+                onSelect={handleSelectResult}
               />
             )}
             {page === "history" && (
@@ -1173,6 +1237,8 @@ export default function App() {
                 onMarkWatched={markWatched}
                 onMarkUnwatched={markUnwatched}
                 onRemoveHistory={removeHistory}
+                onRemoveHistoryGroup={removeHistoryGroup}
+                onDismissContinue={dismissContinue}
               />
             )}
             {page === "settings" && (

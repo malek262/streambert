@@ -3,7 +3,9 @@
     "close": "",
     "save": "",
     "movie": "",
-    "series": ""
+    "series": "",
+    "previous": "",
+    "next": ""
   },
   "sidebar": {
     "back": "",
@@ -19,17 +21,48 @@
   "library": {
     "title": "",
     "subtitle": "",
-    "continueWatching": "",
     "watchlist": "",
-    "watchHistory": "",
     "removeFromHistory": "",
-    "emptyTitle": "",
-    "emptyText": "",
     "sort": {
       "manual": "",
       "title": "",
       "rating": "",
       "year": ""
+    },
+    "tabs": {
+      "history": "",
+      "continue": "",
+      "watchlist": ""
+    },
+    "filters": {
+      "all": "",
+      "series": "",
+      "movies": "",
+      "documentaries": ""
+    },
+    "searchPlaceholder": "",
+    "noMatches": "",
+    "episodesWatched": "",
+    "lastWatched": "",
+    "season": "",
+    "specials": "",
+    "seasonWatched": "",
+    "episode": "",
+    "expand": "",
+    "collapse": "",
+    "empty": {
+      "history": {
+        "title": "",
+        "text": ""
+      },
+      "continue": {
+        "title": "",
+        "text": ""
+      },
+      "watchlist": {
+        "title": "",
+        "text": ""
+      }
     }
   },
   "blocked": {
@@ -211,14 +244,6 @@
       "maxAge": ""
     },
     "playback": {
-      "enterUrl": "",
-      "reachable": "",
-      "serverStatus": "",
-      "unreachable": "",
-      "invidiousTitle": "",
-      "invidiousDesc": "",
-      "checking": "",
-      "check": "",
       "thresholdTitle": "",
       "thresholdDesc": "",
       "seconds": "",
@@ -498,7 +523,8 @@
     "toast": {
       "controllerConnected": "",
       "removedFromWatchlist": "",
-      "addedToWatchlist": ""
+      "addedToWatchlist": "",
+      "removedFromContinueWatching": ""
     },
     "apiStatus": {
       "invalidToken": "",
@@ -775,7 +801,8 @@
     "badgeTV": "",
     "badgeHD": "",
     "markWatched": "",
-    "markUnwatched": ""
+    "markUnwatched": "",
+    "removeFromContinue": ""
   },
   "trending": {
     "ageRestricted": "",
@@ -787,21 +814,19 @@
     "goTo": ""
   },
   "cast": {
-    "ariaLabel": "",
-    "title": "",
     "creators": "",
     "directors": "",
     "writers": "",
     "cast": "",
-    "empty": ""
+    "showAll": "",
+    "showLess": "",
+    "more": ""
   },
   "trailer": {
-    "loading": "",
-    "allFailed": "",
-    "trying": "",
-    "officialTrailer": "",
-    "openInBrowserTitle": "",
-    "openInBrowser": ""
+    "title": "",
+    "openOnYouTube": "",
+    "embedBlocked": "",
+    "slowHint": ""
   },
   "hianimeLoader": {
     "lookingUpMovie": "",
@@ -991,6 +1016,17 @@
       "title": "",
       "hint": "",
       "cancel": ""
+    }
+  },
+  "detail": {
+    "moreLikeThis": ""
+  },
+  "discover": {
+    "builder": {
+      "mdblistKeyMissing": "",
+      "catalogFallback": "",
+      "catalogFallbackLimit": "",
+      "catalogLimit": ""
     }
   }
 }

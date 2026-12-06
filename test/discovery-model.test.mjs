@@ -240,20 +240,54 @@ test("quick picks only carry values the active backend understands", () => {
   }
 });
 
+test("catalog parameters never send defaults or a daily release boundary", () => {
+  // Every distinct combination costs one of the plan's catalog queries, so a
+  // query that only differs by "today" would burn a new slot every day.
+  const params = toMdblistParams(createModel({ backend: "mdblist" }), "movie");
+  assert.equal(params.genreMode, undefined);
+  assert.equal(params.sortOrder, undefined);
+  assert.equal(params.releasedFrom, undefined);
+  assert.equal(params.limit, 100);
+  // "Released only" is bounded by the end of the year, which is stable.
+  const year = String(new Date().getFullYear());
+  assert.equal(params.releasedTo, `${year}-12-31`);
+
+  const unreleased = toMdblistParams(
+    createModel({ backend: "mdblist", releasedOnly: false }),
+    "movie",
+  );
+  assert.equal(unreleased.releasedTo, undefined);
+
+  const explicit = toMdblistParams(
+    createModel({ backend: "mdblist", releaseTo: "2021", genreMatch: "all", order: "asc" }),
+    "movie",
+  );
+  assert.equal(explicit.releasedTo, "2021-12-31");
+  assert.equal(explicit.genreMode, "and");
+  assert.equal(explicit.sortOrder, "asc");
+});
+
 test("catalog entries become hydratable list entries", () => {
   const entries = catalogEntries(
     {
       movies: [
-        { title: "A", year: 2008, ids: { tmdbid: 155, imdbid: "tt0468569" } },
+        { title: "A", year: 2008, score: 0, ids: { tmdbid: 155, imdbid: "tt0468569" } },
+        { title: "B", year: 1999, ids: { imdbid: "tt0123456" } },
         { title: "broken", ids: {} },
       ],
     },
     "movie",
   );
-  assert.equal(entries.length, 1);
+  assert.equal(entries.length, 2);
   assert.equal(entries[0].id, 155);
+  assert.equal(entries[0].imdb_id, "tt0468569");
   assert.equal(entries[0].mediatype, "movie");
   assert.equal(entries[0].release_year, 2008);
+  // A score of zero is a value, not a missing field.
+  assert.equal(entries[0].score, 0);
+  // An IMDb id alone is enough to be resolved against TMDB.
+  assert.equal(entries[1].id, null);
+  assert.equal(entries[1].ids.imdb, "tt0123456");
 });
 
 test("list view exposes the filters the payload can answer", () => {

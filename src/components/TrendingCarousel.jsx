@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useCallback, useMemo, memo } from "react";
 import { imgUrl, isAnimeContent } from "../utils/api";
-import { StarIcon, ChevronLeftIcon, ChevronRightIcon } from "./Icons";
+import { isUnreleasedItem } from "../utils/dates.mjs";
+import { ChevronLeftIcon, ChevronRightIcon } from "./Icons";
+import { TmdbIcon } from "./BrandIcons";
 import ShelfHeader from "./ShelfHeader";
 
 const VISIBLE = 5;
@@ -58,12 +60,7 @@ const CarouselSlot = memo(function CarouselSlot({
 
   // Stable date comparison — avoids new Date() on every render by caching today
   const rawDate = item.release_date || item.first_air_date;
-  const isUnreleased = useMemo(() => {
-    if (!rawDate) return false;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return new Date(rawDate) > today;
-  }, [rawDate]);
+  const isUnreleased = useMemo(() => isUnreleasedItem(item), [rawDate]);
 
   const releaseLabel = useMemo(
     () =>
@@ -115,7 +112,7 @@ const CarouselSlot = memo(function CarouselSlot({
 
         {isCenter && item.vote_average > 0 && (
           <div className="carousel-score">
-            <StarIcon size={10} />
+            <TmdbIcon height={12} />
             {item.vote_average.toFixed(1)}
           </div>
         )}

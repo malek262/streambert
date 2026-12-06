@@ -36,7 +36,6 @@ export const BACKUP_KEYS = [
   "downloadPath",
   "downloaderFolder",
   // Misc settings
-  "invidiousBase",
   "autoCheckUpdates",
   // Search history
   "searchHistory",

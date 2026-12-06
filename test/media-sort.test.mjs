@@ -63,6 +63,49 @@ test("search fallback prefers a comparable title, then the year", () => {
   assert.equal(pickSearchResult([{ id: 9, title: "Nope", release_date: "1999-01-01" }], "The Institute", 2025), null);
 });
 
+test("a matching year alone never resolves a search to another title", () => {
+  // Same year, different title: this is how a search turns into the wrong movie.
+  assert.equal(
+    pickSearchResult(
+      [{ id: 5, title: "Some Other Film", release_date: "2025-01-01" }],
+      "The Institute",
+      2025,
+    ),
+    null,
+  );
+  // Comparable titles exist but none matches.
+  assert.equal(
+    pickSearchResult(
+      [
+        { id: 6, title: "Night Watch", original_title: "Night Watch", release_date: "2025-01-01" },
+        { id: 7, title: "Day Watch", original_title: "Day Watch", release_date: "2025-01-01" },
+      ],
+      "The Institute",
+      2025,
+    ),
+    null,
+  );
+});
+
+test("titles in different scripts cannot be compared, so the top hit with the year wins", () => {
+  const results = [
+    { id: 8, title: "The Institute", original_title: "The Institute", release_date: "2025-01-01" },
+    { id: 9, title: "Something else", original_title: "Something else", release_date: "2025-01-01" },
+  ];
+  // The query was Arabic and TMDB answers with Latin titles: nothing can be
+  // compared, so only the first hit counts, and only with a matching year.
+  assert.equal(pickSearchResult(results, "المعهد", 2025)?.id, 8);
+  assert.equal(
+    pickSearchResult(
+      [{ id: 10, title: "The Institute", release_date: "1990-01-01" }],
+      "المعهد",
+      2025,
+    ),
+    null,
+  );
+  assert.equal(pickSearchResult(results, "", 2025), null);
+});
+
 test("client sorting is stable and keeps items without a value at the end", () => {
   const items = [
     { id: 1, vote_average: 7, _ratings: null },

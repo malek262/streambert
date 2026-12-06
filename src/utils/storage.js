@@ -46,6 +46,7 @@ export const STORAGE_KEYS = {
   WATCH_PROGRESS: "progress",
   WATCHED: "watched",
   HISTORY: "history",
+  CONTINUE_DISMISSED: "continueDismissed",
   SAVED: "saved",
   SAVED_ORDER: "savedOrder",
   LOCAL_FILES: "localFiles",
@@ -68,7 +69,6 @@ export const STORAGE_KEYS = {
   MDBLIST_ROWS_ENABLED: "mdblistRowsEnabled",
   MDBLIST_HIDE_UNRELEASED: "mdblistHideUnreleased",
   AUTO_CHECK_UPDATES: "autoCheckUpdates",
-  INVIDIOUS_BASE: "invidiousBase",
   // Subtitle settings
   SUBTITLE_ENABLED: "subtitleDownload",
   SUBTITLE_LANG: "subtitleLang",
@@ -205,6 +205,10 @@ export async function clearAppCaches() {
   localStorage.removeItem("streambert_anilistCache");
   localStorage.removeItem("streambert_episodeGroupCache");
   localStorage.removeItem("streambert_aniskipCache");
+  localStorage.removeItem("streambert_mediaMetaCache");
+  localStorage.removeItem("streambert_similarCache");
+  // Superseded by streambert_mediaMetaCache
+  localStorage.removeItem("streambert_tmdbMetaCache");
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith("dlDur_")) localStorage.removeItem(key);
   }

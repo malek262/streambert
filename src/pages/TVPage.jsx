@@ -57,7 +57,6 @@ import {
   SourceIcon,
   ShieldBlockIcon,
   PopOutIcon,
-  CastIcon,
 } from "../components/Icons";
 import DownloadModal from "../components/DownloadModal";
 import TrailerModal from "../components/TrailerModal";
@@ -83,7 +82,9 @@ import {
   getAgeLimitSetting,
   getRatingCountry,
 } from "../utils/ageRating";
-import CastModal from "../components/CastModal";
+import CastSection from "../components/CastSection";
+import SimilarSection from "../components/SimilarSection";
+import DetailBackdrop from "../components/DetailBackdrop";
 import { useCredits } from "../utils/useCredits";
 import {
   GAMEPAD_PLAYER_SCRIPT,
@@ -444,6 +445,7 @@ export default function TVPage({
   downloads,
   onGoToDownloads,
   onEpisodeChange,
+  onSelect,
 }) {
   const { t } = useTranslation();
   const [details, setDetails] = useState(null);
@@ -459,7 +461,6 @@ export default function TVPage({
   const [showDownload, setShowDownload] = useState(false);
   const [trailerKey, setTrailerKey] = useState(null);
   const [showTrailer, setShowTrailer] = useState(false);
-  const [showCast, setShowCast] = useState(false);
   const credits = useCredits("tv", item.id, apiKey);
   const [m3u8Url, setM3u8Url] = useState(null);
   const [interceptedSubs, setInterceptedSubs] = useState([]);
@@ -618,7 +619,9 @@ export default function TVPage({
   useEffect(() => {
     let mounted = true;
     setLoading(true);
-    tmdbFetch(`/tv/${item.id}`, apiKey)
+    // Videos and images ride along with the details, so the trailer button and
+    // the backdrop are ready with the first response.
+    tmdbFetch(`/tv/${item.id}?append_to_response=videos,images`, apiKey)
       .then((d) => {
         if (!mounted) return;
         setDetails(d);
@@ -680,7 +683,22 @@ export default function TVPage({
     };
   }, [item.id, apiKey]);
 
+  // Trailer key from the appended videos, preferring an official trailer.
   useEffect(() => {
+    const videos = details?.videos?.results;
+    if (!Array.isArray(videos)) return;
+    const youtube = videos.filter((video) => video.site === "YouTube" && video.key);
+    const trailer =
+      youtube.find((video) => video.type === "Trailer" && video.official) ||
+      youtube.find((video) => video.type === "Trailer") ||
+      youtube[0];
+    setTrailerKey(trailer ? trailer.key : null);
+  }, [details]);
+
+  // The separate call only covers the case where the details request failed and
+  // the page fell back to `item`.
+  useEffect(() => {
+    if (!details || details.videos) return undefined;
     let mounted = true;
     tmdbFetch(`/tv/${item.id}/videos`, apiKey)
       .then((data) => {
@@ -695,7 +713,7 @@ export default function TVPage({
     return () => {
       mounted = false;
     };
-  }, [item.id, apiKey]);
+  }, [details, item.id, apiKey]);
 
   useEffect(() => {
     let mounted = true;
@@ -1914,11 +1932,9 @@ export default function TVPage({
       {!loading && (
         <>
           <div className="detail-hero">
-            <div
-              className="detail-bg"
-              style={{
-                backgroundImage: `url(${imgUrl(d.backdrop_path, "w1280")})`,
-              }}
+            <DetailBackdrop
+              path={d.backdrop_path}
+              backdrops={d.images?.backdrops}
             />
             <div className="detail-gradient" />
             <div className="detail-content">
@@ -2010,12 +2026,6 @@ export default function TVPage({
                         <TrailerIcon /> {t("tv.trailer")}
                       </button>
                     ))}
-                  <button
-                    className="btn btn-secondary"
-                    onClick={() => setShowCast(true)}
-                  >
-                    <CastIcon /> {t("tv.cast")}
-                  </button>
                   <button className="btn btn-secondary" onClick={onSave}>
                     {isSaved ? <BookmarkFillIcon /> : <BookmarkIcon />}
                     {isSaved ? t("tv.saved") : t("common.save")}
@@ -2869,13 +2879,21 @@ export default function TVPage({
         />
       )}
 
-      {showCast && (
-        <CastModal
-          cast={credits.cast}
-          crew={credits.crew}
-          creators={details?.created_by || []}
-          title={title}
-          onClose={() => setShowCast(false)}
+      <CastSection
+        cast={credits.cast}
+        crew={credits.crew}
+        creators={details?.created_by || []}
+      />
+
+      {onSelect && (
+        <SimilarSection
+          type="tv"
+          id={item.id}
+          apiKey={apiKey}
+          onSelect={onSelect}
+          watched={watched}
+          onMarkWatched={onMarkWatched}
+          onMarkUnwatched={onMarkUnwatched}
         />
       )}
 

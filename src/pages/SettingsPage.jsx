@@ -10,6 +10,7 @@ import {
   clearAppCaches,
 } from "../utils/storage";
 import { clearTmdbCache } from "../utils/api";
+import { resetRendererCaches } from "../utils/cacheReset";
 import {
   ACCENT_PRESETS,
   applyAccentColor,
@@ -18,7 +19,6 @@ import {
   DEFAULT_CUSTOM_VARS,
 } from "../utils/appearance";
 import { SUBTITLE_LANGUAGES } from "../utils/subtitles";
-import { DEFAULT_INVIDIOUS_BASE } from "../components/TrailerModal";
 import { RATING_COUNTRIES } from "../utils/ageRating";
 import { WarningIcon } from "../components/Icons";
 import {
@@ -2873,7 +2873,6 @@ const SECTION_NAV = [
     labelKey: "settings.nav.playback",
     icon: "▶",
     keywords: [
-      "invidious",
       "trailer",
       "youtube",
       "threshold",
@@ -3721,57 +3720,6 @@ export default function SettingsPage({
     setTimeout(() => setAgeSaved(false), 2000);
   };
 
-  // Invidious
-  const [invidiousBase, setInvidiousBase] = useState(
-    () => storage.get(STORAGE_KEYS.INVIDIOUS_BASE) || DEFAULT_INVIDIOUS_BASE,
-  );
-  const [invidiousStatus, setInvidiousStatus] = useState(null); // null | { ok: bool, msg: string }
-  const [invidiousChecking, setInvidiousChecking] = useState(false);
-  const [invidiousSaved, setInvidiousSaved] = useState(false);
-
-  const checkInvidious = async (baseUrl) => {
-    const clean = (baseUrl || "").trim().replace(/\/$/, "");
-    if (!clean) {
-      setInvidiousStatus({
-        ok: false,
-        msg: t("settings.playback.enterUrl"),
-      });
-      return;
-    }
-    setInvidiousChecking(true);
-    setInvidiousStatus(null);
-    try {
-      const url = `${clean}/api/v1/stats`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
-      if (res.ok) {
-        setInvidiousStatus({
-          ok: true,
-          msg: t("settings.playback.reachable"),
-        });
-      } else {
-        setInvidiousStatus({
-          ok: false,
-          msg: t("settings.playback.serverStatus", { status: res.status }),
-        });
-      }
-    } catch (e) {
-      setInvidiousStatus({
-        ok: false,
-        msg: t("settings.playback.unreachable"),
-      });
-    } finally {
-      setInvidiousChecking(false);
-    }
-  };
-
-  const saveInvidiousBase = () => {
-    const clean = (invidiousBase || "").trim().replace(/\/$/, "");
-    storage.set(STORAGE_KEYS.INVIDIOUS_BASE, clean || DEFAULT_INVIDIOUS_BASE);
-    setInvidiousBase(clean || DEFAULT_INVIDIOUS_BASE);
-    setInvidiousSaved(true);
-    setTimeout(() => setInvidiousSaved(false), 2000);
-  };
-
   // Storage sizes - null = loading, -1 = unavailable, ≥0 = real value
   const [sizes, setSizes] = useState({ cache: null, downloads: null });
 
@@ -3827,6 +3775,7 @@ export default function SettingsPage({
 
   const handleClearCache = async () => {
     await clearAppCaches();
+    resetRendererCaches();
     setSizes((prev) => ({ ...prev, cache: 0 }));
     return { msg: t("settings.storage.cacheCleared") };
   };
@@ -4100,101 +4049,6 @@ export default function SettingsPage({
             title={t("settings.groups.playback.title")}
             subtitle={t("settings.groups.playback.subtitle")}
           />
-
-          {/* Invidious */}
-          <div style={{ marginBottom: 40 }}>
-            <div className="settings-section-title">
-              {t("settings.playback.invidiousTitle")}
-            </div>
-            <div
-              style={{
-                fontSize: 13,
-                color: "var(--text3)",
-                marginBottom: 16,
-                lineHeight: 1.6,
-              }}
-            >
-              <Trans
-                i18nKey="settings.playback.invidiousDesc"
-                values={{ defaultBase: DEFAULT_INVIDIOUS_BASE }}
-                components={{
-                  hl: <span style={{ color: "var(--text)", fontWeight: 600 }} />,
-                  code: <code style={{ fontSize: 12 }} />,
-                }}
-              />
-            </div>
-            <div
-              style={{
-                display: "flex",
-                gap: 12,
-                alignItems: "center",
-                flexWrap: "wrap",
-              }}
-            >
-              <input
-                className="apikey-input"
-                style={{ flex: 1, minWidth: 260, marginBottom: 0 }}
-                placeholder={DEFAULT_INVIDIOUS_BASE}
-                value={invidiousBase}
-                onChange={(e) => {
-                  setInvidiousBase(e.target.value);
-                  setInvidiousStatus(null);
-                }}
-              />
-              <button
-                className="btn btn-ghost"
-                disabled={invidiousChecking}
-                onClick={() => checkInvidious(invidiousBase)}
-                style={{ opacity: invidiousChecking ? 0.5 : 1 }}
-              >
-                {invidiousChecking
-                  ? t("settings.playback.checking")
-                  : t("settings.playback.check")}
-              </button>
-              <button className="btn btn-primary" onClick={saveInvidiousBase}>
-                {t("settings.common.save")}
-              </button>
-            </div>
-
-            {invidiousStatus && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  marginTop: 12,
-                }}
-              >
-                <div
-                  style={{
-                    width: 10,
-                    height: 10,
-                    borderRadius: "50%",
-                    flexShrink: 0,
-                    background: invidiousStatus.ok ? "#48c774" : "#ff3860",
-                    boxShadow: invidiousStatus.ok
-                      ? "0 0 6px rgba(72,199,116,0.6)"
-                      : "0 0 6px rgba(255,56,96,0.6)",
-                  }}
-                />
-                <span
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 500,
-                    color: invidiousStatus.ok ? "#48c774" : "#ff3860",
-                  }}
-                >
-                  {invidiousStatus.msg}
-                </span>
-              </div>
-            )}
-
-            {invidiousSaved && (
-              <div style={{ marginTop: 10, fontSize: 13, color: "#48c774" }}>
-                {t("settings.common.savedCheck")}
-              </div>
-            )}
-          </div>
 
           <Divider />
 

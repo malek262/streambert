@@ -11,32 +11,54 @@ const CACHE_KEY = "ratingsCache";
 const CACHE_TTL = 1000 * 60 * 60 * 24 * 7; // 7 days
 const CONCURRENCY = 4;
 
-// Read the whole cache once and return it, caller holds reference
+// One cache object for the whole session: a page that streams its items in
+// re-runs the effect many times, and every run must see what the previous one
+// learned instead of reading a stale copy from storage.
+let _cache = null;
+
 function readCache() {
+  if (_cache) return _cache;
   try {
-    return storage.get(CACHE_KEY) || {};
+    const raw = storage.get(CACHE_KEY);
+    _cache = raw && typeof raw === "object" ? raw : {};
   } catch {
-    return {};
+    _cache = {};
   }
+  return _cache;
 }
 
-function writeCache(cache) {
+function writeCache() {
   try {
-    storage.set(CACHE_KEY, cache);
-  } catch {}
+    storage.set(CACHE_KEY, readCache());
+  } catch {
+    /* best effort */
+  }
 }
 
-// Evict entries older than TTL and return the cleaned cache
-function evictStale(cache) {
+function evictStale() {
+  const cache = readCache();
   const now = Date.now();
-  let changed = false;
   for (const key of Object.keys(cache)) {
-    if (now - cache[key].ts > CACHE_TTL) {
-      delete cache[key];
-      changed = true;
-    }
+    if (now - (cache[key].ts || 0) > CACHE_TTL) delete cache[key];
   }
-  return cache; // mutated in-place; caller uses return value as signal via changed flag
+}
+
+// In-flight lookups are shared, so a cancelled run never leaves work that the
+// next run has to pay for again.
+const _inflight = new Map();
+
+function fetchRatingOnce(type, id, apiKey, ratingCountry) {
+  const cacheKey = `${type}_${id}_${ratingCountry}`;
+  if (_inflight.has(cacheKey)) return _inflight.get(cacheKey);
+  const promise = (
+    type === "tv"
+      ? fetchTVRating(id, apiKey, ratingCountry)
+      : fetchMovieRating(id, apiKey, ratingCountry)
+  )
+    .catch(() => null)
+    .finally(() => _inflight.delete(cacheKey));
+  _inflight.set(cacheKey, promise);
+  return promise;
 }
 
 /**
@@ -60,10 +82,10 @@ export function useRatings(items, runtimeApiKey = null) {
   }, [items]);
 
   useEffect(() => {
-    if (!itemsKey || !apiKey) return;
+    if (!itemsKey || !apiKey) return undefined;
 
-    // Read cache once for the whole effect run
-    const cache = evictStale(readCache());
+    const cache = readCache();
+    evictStale();
     let cacheModified = false;
 
     // Seed from cache immediately (no flash)
@@ -73,8 +95,7 @@ export function useRatings(items, runtimeApiKey = null) {
       const type = item.media_type === "tv" ? "tv" : "movie";
       const cacheKey = `${type}_${item.id}_${ratingCountry}`;
       const entry = cache[cacheKey];
-      const isValid = entry && Date.now() - entry.ts <= CACHE_TTL;
-      if (isValid) {
+      if (entry && Date.now() - entry.ts <= CACHE_TTL) {
         initial[`${type}_${item.id}`] = {
           cert: entry.cert,
           minAge: entry.minAge,
@@ -88,7 +109,7 @@ export function useRatings(items, runtimeApiKey = null) {
       setRatingsMap((prev) => ({ ...prev, ...initial }));
     }
 
-    if (!missing.length) return;
+    if (!missing.length) return undefined;
 
     let cancelled = false;
     (async () => {
@@ -96,36 +117,32 @@ export function useRatings(items, runtimeApiKey = null) {
       // without turning into a burst against TMDB.
       const queue = [...missing];
       const worker = async () => {
-        while (queue.length && !cancelled) {
+        while (queue.length) {
           const item = queue.shift();
           const type = item.media_type === "tv" ? "tv" : "movie";
           const mapKey = `${type}_${item.id}`;
           const cacheKey = `${type}_${item.id}_${ratingCountry}`;
-          try {
-            const result =
-              type === "tv"
-                ? await fetchTVRating(item.id, apiKey, ratingCountry)
-                : await fetchMovieRating(item.id, apiKey, ratingCountry);
-            if (!cancelled) {
-              cache[cacheKey] = {
-                cert: result.cert,
-                minAge: result.minAge,
-                ts: Date.now(),
-              };
-              cacheModified = true;
-              setRatingsMap((prev) => ({ ...prev, [mapKey]: result }));
-            }
-          } catch {}
+          const result = await fetchRatingOnce(type, item.id, apiKey, ratingCountry);
+          if (!result) continue;
+          // The cache is shared, so it is written even when this run was
+          // superseded: the next run then needs no request at all.
+          cache[cacheKey] = {
+            cert: result.cert,
+            minAge: result.minAge,
+            ts: Date.now(),
+          };
+          cacheModified = true;
+          if (!cancelled) setRatingsMap((prev) => ({ ...prev, [mapKey]: result }));
         }
       };
       await Promise.all(Array.from({ length: CONCURRENCY }, worker));
-      // Write cache once at the end instead of after each item
-      if (cacheModified && !cancelled) writeCache(cache);
+      if (cacheModified) writeCache();
     })();
 
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemsKey, apiKey, ratingCountry]);
 
   return { ratingsMap, ageLimitSetting, ratingCountry };
@@ -134,4 +151,14 @@ export function useRatings(items, runtimeApiKey = null) {
 export function getRatingForItem(item, ratingsMap) {
   const type = item.media_type === "tv" ? "tv" : "movie";
   return ratingsMap[`${type}_${item.id}`] || { cert: null, minAge: null };
+}
+
+/** Drop the age-rating cache (Settings → clear cache). */
+export function clearRatingsCache() {
+  _cache = {};
+  try {
+    storage.remove(CACHE_KEY);
+  } catch {
+    /* best effort */
+  }
 }

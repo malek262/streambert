@@ -3,7 +3,9 @@
     "close": "",
     "save": "",
     "movie": "",
-    "series": ""
+    "series": "",
+    "previous": "",
+    "next": ""
   },
   "sidebar": {
     "back": "",
@@ -20,17 +22,48 @@
   "library": {
     "title": "",
     "subtitle": "",
-    "continueWatching": "",
     "watchlist": "",
-    "watchHistory": "",
     "removeFromHistory": "",
-    "emptyTitle": "",
-    "emptyText": "",
     "sort": {
       "manual": "",
       "title": "",
       "rating": "",
       "year": ""
+    },
+    "tabs": {
+      "history": "",
+      "continue": "",
+      "watchlist": ""
+    },
+    "filters": {
+      "all": "",
+      "series": "",
+      "movies": "",
+      "documentaries": ""
+    },
+    "searchPlaceholder": "",
+    "noMatches": "",
+    "episodesWatched": "",
+    "lastWatched": "",
+    "season": "",
+    "specials": "",
+    "seasonWatched": "",
+    "episode": "",
+    "expand": "",
+    "collapse": "",
+    "empty": {
+      "history": {
+        "title": "",
+        "text": ""
+      },
+      "continue": {
+        "title": "",
+        "text": ""
+      },
+      "watchlist": {
+        "title": "",
+        "text": ""
+      }
     }
   },
   "blocked": {
@@ -214,14 +247,6 @@
       "maxAge": ""
     },
     "playback": {
-      "enterUrl": "",
-      "reachable": "",
-      "serverStatus": "",
-      "unreachable": "",
-      "invidiousTitle": "",
-      "invidiousDesc": "",
-      "checking": "",
-      "check": "",
       "thresholdTitle": "",
       "thresholdDesc": "",
       "seconds": "",
@@ -501,7 +526,8 @@
     "toast": {
       "controllerConnected": "",
       "removedFromWatchlist": "",
-      "addedToWatchlist": ""
+      "addedToWatchlist": "",
+      "removedFromContinueWatching": ""
     },
     "apiStatus": {
       "invalidToken": "",
@@ -823,14 +849,14 @@
       "vote_average.desc": "Höchste Bewertung",
       "vote_count.desc": "Am meisten bewertet",
       "primary_release_date.desc": "Neueste Veröffentlichungen",
-      "primary_release_date.asc": "Älteste Veröffentlichungen"
-      ,"popularity.asc": "Am wenigsten beliebt"
-      ,"vote_average.asc": "Niedrigste Bewertung"
-      ,"vote_count.asc": "Wenigste Stimmen"
-      ,"revenue.desc": "Höchster Umsatz"
-      ,"revenue.asc": "Niedrigster Umsatz"
-      ,"first_air_date.desc": "Neueste Ausstrahlungen"
-      ,"first_air_date.asc": "Älteste Ausstrahlungen"
+      "primary_release_date.asc": "Älteste Veröffentlichungen",
+      "popularity.asc": "Am wenigsten beliebt",
+      "vote_average.asc": "Niedrigste Bewertung",
+      "vote_count.asc": "Wenigste Stimmen",
+      "revenue.desc": "Höchster Umsatz",
+      "revenue.asc": "Niedrigster Umsatz",
+      "first_air_date.desc": "Neueste Ausstrahlungen",
+      "first_air_date.asc": "Älteste Ausstrahlungen"
     },
     "country": "Land",
     "allCountries": "Alle Länder",
@@ -864,7 +890,13 @@
     "error": "Der TMDB-Katalog konnte nicht geladen werden.",
     "retry": "Erneut versuchen",
     "offline": "Entdecken ist offline nicht verfügbar.",
-    "apiKeyRequired": "Füge ein TMDB Read Access Token hinzu, um Entdecken zu verwenden."
+    "apiKeyRequired": "Füge ein TMDB Read Access Token hinzu, um Entdecken zu verwenden.",
+    "builder": {
+      "mdblistKeyMissing": "",
+      "catalogFallback": "",
+      "catalogFallbackLimit": "",
+      "catalogLimit": ""
+    }
   },
   "mediaCard": {
     "noImage": "",
@@ -874,7 +906,8 @@
     "badgeTV": "",
     "badgeHD": "",
     "markWatched": "",
-    "markUnwatched": ""
+    "markUnwatched": "",
+    "removeFromContinue": ""
   },
   "trending": {
     "ageRestricted": "",
@@ -886,21 +919,19 @@
     "goTo": ""
   },
   "cast": {
-    "ariaLabel": "",
-    "title": "",
     "creators": "",
     "directors": "",
     "writers": "",
     "cast": "",
-    "empty": ""
+    "showAll": "",
+    "showLess": "",
+    "more": ""
   },
   "trailer": {
-    "loading": "",
-    "allFailed": "",
-    "trying": "",
-    "officialTrailer": "",
-    "openInBrowserTitle": "",
-    "openInBrowser": ""
+    "title": "",
+    "openOnYouTube": "",
+    "embedBlocked": "",
+    "slowHint": ""
   },
   "hianimeLoader": {
     "lookingUpMovie": "",
@@ -1091,5 +1122,8 @@
       "hint": "",
       "cancel": ""
     }
+  },
+  "detail": {
+    "moreLikeThis": ""
   }
 }

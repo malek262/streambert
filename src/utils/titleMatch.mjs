@@ -98,29 +98,50 @@ export function entryMatches(entry, details) {
 }
 
 /**
- * Best TMDB search result for an entry: a comparable title beats a matching
- * year, and anything beats a result that matches neither.
+ * Best TMDB search result for an entry.
+ *
+ * A comparable title that matches is required, unless no candidate can be
+ * compared at all (the two sides use different scripts): then, and only then,
+ * the top hit with a matching year is accepted. A year match on its own never
+ * resolves an entry, because that is how a search turns into the wrong title.
  */
 export function pickSearchResult(results, title, year) {
   const expectedYear = Number(year);
-  const scored = (Array.isArray(results) ? results : []).map((item) => {
+  const expected = String(title ?? "").trim();
+  const scored = (Array.isArray(results) ? results : []).map((item, index) => {
     const itemYear = yearOf(item?.release_date || item?.first_air_date);
     const yearOk =
       !Number.isInteger(expectedYear) ||
       expectedYear <= 0 ||
       !itemYear ||
       Math.abs(expectedYear - itemYear) <= 1;
-    const titleOk = [
+    const candidates = [
       item?.title,
       item?.name,
       item?.original_title,
       item?.original_name,
-    ].some(
-      (candidate) => titlesComparable(title, candidate) && titlesMatch(title, candidate),
+    ].filter(Boolean);
+    const comparable = candidates.some((candidate) =>
+      titlesComparable(expected, candidate),
     );
-    return { item, score: (titleOk ? 2 : 0) + (yearOk ? 1 : 0) };
+    const titleOk = candidates.some(
+      (candidate) =>
+        titlesComparable(expected, candidate) && titlesMatch(expected, candidate),
+    );
+    return {
+      item,
+      index,
+      comparable,
+      titleOk,
+      yearOk,
+      score: (titleOk ? 2 : 0) + (yearOk ? 1 : 0),
+    };
   });
-  scored.sort((a, b) => b.score - a.score);
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
   const best = scored[0];
-  return best && best.score > 0 ? best.item : null;
+  if (!best || !expected) return null;
+  if (best.titleOk) return best.item;
+  const anyComparable = scored.some((entry) => entry.comparable);
+  if (!anyComparable && best.yearOk && best.index === 0) return best.item;
+  return null;
 }

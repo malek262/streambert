@@ -3,7 +3,9 @@
     "close": "Close",
     "save": "Save",
     "movie": "Movie",
-    "series": "Series"
+    "series": "Series",
+    "previous": "Previous",
+    "next": "Next"
   },
   "sidebar": {
     "back": "Back (Ctrl+Z)",
@@ -20,17 +22,48 @@
   "library": {
     "title": "My Library",
     "subtitle": "Watch history, progress, and saved titles",
-    "continueWatching": "Continue Watching",
     "watchlist": "Watchlist ({{count}})",
-    "watchHistory": "Watch History",
     "removeFromHistory": "Remove from history",
-    "emptyTitle": "Nothing here yet",
-    "emptyText": "Start watching a movie or series and your history will appear here.",
     "sort": {
       "manual": "Custom order",
       "title": "A-Z",
       "rating": "Top rated",
       "year": "Newest first"
+    },
+    "tabs": {
+      "history": "History",
+      "continue": "Continue Watching",
+      "watchlist": "Watchlist"
+    },
+    "filters": {
+      "all": "All",
+      "series": "Series",
+      "movies": "Movies",
+      "documentaries": "Documentaries"
+    },
+    "searchPlaceholder": "Search your history…",
+    "noMatches": "Nothing in your history matches that.",
+    "episodesWatched": "{{count}} episodes watched",
+    "lastWatched": "Last watched {{date}}",
+    "season": "Season {{number}}",
+    "specials": "Specials",
+    "seasonWatched": "{{watched}} / {{total}} watched",
+    "episode": "Episode {{number}}",
+    "expand": "Show episodes",
+    "collapse": "Hide episodes",
+    "empty": {
+      "history": {
+        "title": "Nothing watched yet",
+        "text": "Everything you watch appears here, grouped by title."
+      },
+      "continue": {
+        "title": "Nothing in progress",
+        "text": "Start a movie or an episode and it waits for you here."
+      },
+      "watchlist": {
+        "title": "Your watchlist is empty",
+        "text": "Save a title from its page to keep it here."
+      }
     }
   },
   "blocked": {
@@ -237,14 +270,6 @@
       "maxAge": "Maximum Allowed Age Rating"
     },
     "playback": {
-      "enterUrl": "Please enter a URL first.",
-      "reachable": "Instance reachable and responding.",
-      "serverStatus": "Server responded with status {{status}}.",
-      "unreachable": "Could not reach instance. Check the URL or try another.",
-      "invidiousTitle": "Invidious Instance",
-      "invidiousDesc": "Trailers are played via <hl>Invidious</hl>, a privacy-friendly YouTube frontend. Your configured instance is tried first; if it fails, the app automatically falls back through a list of known working instances. The default is <code>{{defaultBase}}</code>. The instance must have its API enabled (<code>/api/v1/stats</code> reachable).",
-      "checking": "Checking…",
-      "check": "Check",
       "thresholdTitle": "Auto-Watched Threshold",
       "thresholdDesc": "A movie or episode is automatically marked as <ok>Watched ✓</ok> when the remaining time drops to this value or below. Set between 1 and 300 seconds.",
       "seconds": "seconds",
@@ -543,7 +568,8 @@
     "toast": {
       "controllerConnected": "Controller connected",
       "removedFromWatchlist": "Removed from watchlist",
-      "addedToWatchlist": "Added to watchlist"
+      "addedToWatchlist": "Added to watchlist",
+      "removedFromContinueWatching": "Removed from Continue Watching"
     },
     "apiStatus": {
       "invalidToken": "Your TMDB token is invalid, not set or has been revoked. Movies and shows won't load.",
@@ -1012,7 +1038,7 @@
       "searchPrompt": "Type a title to search",
       "mdblistKeyHint": "Add an MDBList API key in Settings to browse the MDBList catalog and IMDb ratings.",
       "mdblistSource": "Sorted with MDBList data",
-      "catalogLimit": "Your MDBList plan allows {{limit}} distinct catalog queries. Change the filters or wait for the cache to expire.",
+      "catalogLimit": "Your MDBList plan allows {{limit}} different catalog queries per 7 days. Try other filters, or a plan with a higher allowance.",
       "quotaExhausted": "The MDBList daily request limit is used up. Cached data is still shown; the quota resets within 24 hours.",
       "listKeylessNotice": "This list is read without an API key (public JSON), so posters and ratings come from TMDB and take a moment to appear.",
       "last": {
@@ -1025,7 +1051,10 @@
       "sortNeedsKey": "This list is read without an API key, so it carries no ratings: only list order, title and release year can be sorted. Add an MDBList key in Settings for rating sorts.",
       "allTypes": "All",
       "listTruncated": "This list has more than {{count}} titles, so only the first {{count}} are loaded.",
-      "imdbRatingHint": "IMDb rating (0–10) of the titles in this list."
+      "imdbRatingHint": "IMDb rating (0–10) of the titles in this list.",
+      "mdblistKeyMissing": "No MDBList API key: showing TMDB results for these filters.",
+      "catalogFallback": "The MDBList catalog is unavailable right now: showing TMDB results instead.",
+      "catalogFallbackLimit": "Your MDBList plan allows {{limit}} different catalog queries per 7 days: showing TMDB results instead."
     },
     "listTotal": "{{count}} titles in this list"
   },
@@ -1039,7 +1068,8 @@
     "markWatched": "✓ Mark as Watched",
     "markUnwatched": "↩ Mark as Unwatched",
     "imdbRating": "IMDb {{rating}}",
-    "tmdbRating": "TMDB {{rating}}"
+    "tmdbRating": "TMDB {{rating}}",
+    "removeFromContinue": "Remove from Continue Watching"
   },
   "trending": {
     "ageRestricted": "Age-restricted",
@@ -1051,21 +1081,19 @@
     "goTo": "Go to {{number}}"
   },
   "cast": {
-    "ariaLabel": "Cast & Crew — {{title}}",
-    "title": "🎭 Cast & Crew — {{title}}",
     "creators": "Creators",
     "directors": "Directors",
     "writers": "Writers",
     "cast": "Cast",
-    "empty": "No cast information available."
+    "showAll": "Show all {{count}}",
+    "showLess": "Show less",
+    "more": "More"
   },
   "trailer": {
-    "loading": "Loading trailer…",
-    "allFailed": "All Invidious instances failed. Try setting a custom instance in Settings.",
-    "trying": "Trying {{label}}…",
-    "officialTrailer": "🎬 {{title}} — Official Trailer",
-    "openInBrowserTitle": "Open in browser",
-    "openInBrowser": "Open in Browser"
+    "title": "Trailer — {{title}}",
+    "openOnYouTube": "Open on YouTube",
+    "embedBlocked": "This trailer cannot be played inside the app.",
+    "slowHint": "Still loading…"
   },
   "hianimeLoader": {
     "lookingUpMovie": "Looking up movie on HiAnime…",
@@ -1263,5 +1291,8 @@
     "imdb": "IMDb rating",
     "votesShort": "{{count}} votes",
     "noRatings": "No ratings yet"
+  },
+  "detail": {
+    "moreLikeThis": "More like this"
   }
 }

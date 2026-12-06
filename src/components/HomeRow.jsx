@@ -20,6 +20,7 @@ export default function HomeRow({
   watched,
   onMarkWatched,
   onMarkUnwatched,
+  onDismissContinue,
   onSelect,
   onOpenCategory,
   viewMode,
@@ -111,6 +112,7 @@ export default function HomeRow({
         ageRating={rating.cert}
         restricted={isRestricted(rating.minAge, ageLimitSetting)}
         imdbRating={mdblistRatings[key]?.imdb?.value ?? null}
+        onRemove={isContinue ? onDismissContinue : undefined}
       />
     );
   };

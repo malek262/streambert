@@ -1,240 +1,199 @@
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { CloseIcon, ExternalLinkIcon } from "./Icons";
-import { storage } from "../utils/storage";
 
-export const DEFAULT_INVIDIOUS_BASE = "https://inv.nadeko.net";
+// The renderer is loaded from file://, so a plain embed navigation would carry
+// no Referer and YouTube answers with "Error 153". A real navigation referrer
+// plus a matching `origin` parameter is what the player requires; `loadURL`
+// sets it, `src` cannot.
+const EMBED_ORIGIN = "https://github.com";
+const EMBED_REFERRER = "https://github.com/malek262/streambert";
 
-const FALLBACK_INSTANCES = [
-  "https://invidious.privacyredirect.com",
-  "https://inv.tux.pizza",
-  "https://yt.cdaut.de",
-  "https://invidious.lunar.icu",
-  "https://invidious.protokolla.fi",
-  "https://invidious.nerdvpn.de",
-  "https://iv.melmac.space",
-  "https://invidious.perennialte.ch",
-];
+const embedUrl = (key, autoplay) =>
+  `https://www.youtube-nocookie.com/embed/${key}` +
+  `?autoplay=${autoplay ? 1 : 0}&mute=0&playsinline=1&rel=0&modestbranding=1` +
+  `&iv_load_policy=3&disablekb=1&fs=1&enablejsapi=1` +
+  `&origin=${encodeURIComponent(EMBED_ORIGIN)}` +
+  `&widget_referrer=${encodeURIComponent(EMBED_REFERRER)}`;
 
-export function getInvidiousBase() {
-  return (storage.get("invidiousBase") || DEFAULT_INVIDIOUS_BASE).replace(
-    /\/$/,
-    "",
-  );
-}
+const posterUrl = (key) => `https://i.ytimg.com/vi/${key}/maxresdefault.jpg`;
 
-const DETECT_BOT_JS = `
-(function() {
-  var title = (document.title || '').toLowerCase()
-  var body  = (document.body  && document.body.innerText || '').toLowerCase()
-  var botKeywords = ['verifying', 'antibot', 'challenge', 'ddos', 'please wait', 'checking your browser', 'just a moment']
-  var isBot = botKeywords.some(function(k) { return title.includes(k) || body.includes(k) })
-  isBot
-})()
-`;
-
-// Hide the built-in Invidious button, detect video end
-const SETUP_JS = `
-(function() {
-  if (window.__trailerSetup) return
-  window.__trailerSetup = true
-
-  // Hide the "Watch on Invidious" button inside the player
-  var style = document.createElement('style')
-  style.textContent = '.player-container .invidious-link, a[href*="/watch"], .vjs-invidious-button { display: none !important; }'
-  document.head.appendChild(style)
-
-  // Detect video end and notify host
-  var attachEnded = function() {
-    var video = document.querySelector('video')
-    if (!video) return false
-    video.addEventListener('ended', function() {
-      window.__trailerEnded = true
-    })
-    return true
-  }
-  if (!attachEnded()) {
-    var obs = new MutationObserver(function() { if (attachEnded()) obs.disconnect() })
-    obs.observe(document.body, { childList: true, subtree: true })
-  }
-})()
-`;
-
-export default function TrailerModal({ trailerKey, title, onClose }) {
-  const webviewRef = useRef(null);
-  const [currentSrc, setCurrentSrc] = useState(null);
-  const [statusMsg, setStatusMsg] = useState("Loading trailer…");
-  const [failed, setFailed] = useState(false);
-  const instanceIndexRef = useRef(-1);
-
-  const tryNextInstance = useCallback(() => {
-    const preferred = getInvidiousBase();
-    const list = [
-      preferred,
-      ...FALLBACK_INSTANCES.filter((i) => i !== preferred),
-    ];
-    instanceIndexRef.current += 1;
-    const idx = instanceIndexRef.current;
-    if (idx >= list.length) {
-      setFailed(true);
-      setStatusMsg(
-        "All Invidious instances failed. Try setting a custom instance in Settings.",
-      );
-      return;
+// The embed page is the guest's top-level document, so its player messages come
+// back to the guest window itself. They are forwarded to the host through the
+// console, which is the one channel a <webview> exposes.
+const BRIDGE_JS = `
+(function () {
+  if (window.__trailerBridge) return;
+  window.__trailerBridge = true;
+  window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (typeof data === 'string') {
+      try { data = JSON.parse(data); } catch (error) { return; }
     }
-    const instance = list[idx];
-    const label = instance.replace(/^https?:\/\//, "");
-    setStatusMsg(idx === 0 ? "Loading trailer…" : `Trying ${label}…`);
-    setCurrentSrc(`${instance}/embed/${trailerKey}?autoplay=1&listen=0`);
+    if (!data || typeof data !== 'object') return;
+    if (data.event === 'onError') {
+      console.log('__trailer:error:' + (data.info && data.info.code));
+    } else if (data.event === 'onReady') {
+      console.log('__trailer:ready');
+    } else if (data.event === 'onStateChange') {
+      console.log('__trailer:state:' + data.info);
+    }
+  });
+  try {
+    window.postMessage(
+      JSON.stringify({ event: 'listening', id: 'streambert', channel: 'widget' }),
+      '*'
+    );
+  } catch (error) {}
+})();
+`;
+
+const EMBED_ERRORS = new Set([2, 5, 100, 101, 150, 153]);
+
+/**
+ * Trailer player.
+ *
+ * The modal opens instantly on the trailer's own poster, the embed loads behind
+ * it, and any refusal (embedding disabled, video gone, missing referrer) turns
+ * into a single "Open on YouTube" action instead of a black box.
+ */
+export default function TrailerModal({ trailerKey, title, onClose }) {
+  const { t } = useTranslation();
+  const webviewRef = useRef(null);
+  const [started, setStarted] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [stuck, setStuck] = useState(false);
+
+  const openExternal = useCallback(() => {
+    window.electron?.openExternal?.(`https://www.youtube.com/watch?v=${trailerKey}`);
   }, [trailerKey]);
 
   useEffect(() => {
-    instanceIndexRef.current = -1;
-    tryNextInstance();
-  }, [tryNextInstance]);
-
-  useEffect(() => {
-    const handler = (e) => {
-      if (e.key === "Escape") onClose();
+    const handler = (event) => {
+      if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [onClose]);
 
-  // Open current video on Invidious in system browser
-  const openInBrowser = () => {
-    const preferred = getInvidiousBase();
-    const url = `${preferred}/watch?v=${trailerKey}`;
-    window.electron?.openExternal(url);
-  };
-
   useEffect(() => {
     const wv = webviewRef.current;
-    if (!wv || !currentSrc) return;
+    if (!wv || failed) return undefined;
 
-    const onLoad = () => {
-      wv.executeJavaScript(DETECT_BOT_JS)
-        .then((isBot) => {
-          if (isBot) {
-            tryNextInstance();
-          } else {
-            wv.executeJavaScript(SETUP_JS).catch(() => {});
-            setStatusMsg(null);
-          }
-        })
-        .catch(() => tryNextInstance());
-    };
+    let ready = false;
 
-    const onFailLoad = () => {
-      tryNextInstance();
-    };
-
-    const onWillNavigate = (e) => {
-      const instanceBase = currentSrc.split("/embed/")[0];
-      if (!e.url.startsWith(instanceBase)) {
-        e.preventDefault();
-        window.electron?.openExternal(e.url);
+    const start = () => {
+      wv.executeJavaScript(BRIDGE_JS).catch(() => {});
+      const loading = wv.loadURL(embedUrl(trailerKey, true), {
+        httpReferrer: EMBED_REFERRER,
+      });
+      if (loading && typeof loading.catch === "function") {
+        loading.catch(() => setFailed(true));
       }
     };
 
-    const endedPoll = setInterval(() => {
-      wv.executeJavaScript("!!window.__trailerEnded")
-        .then((ended) => {
-          if (ended) {
-            clearInterval(endedPoll);
-            setTimeout(onClose, 1200);
-          }
-        })
-        .catch(() => {});
-    }, 800);
+    const onDomReady = () => start();
 
-    wv.addEventListener("did-finish-load", onLoad);
+    const onConsole = (event) => {
+      const message = String(event?.message || "");
+      if (message.startsWith("__trailer:error:")) {
+        const code = Number(message.slice("__trailer:error:".length));
+        if (EMBED_ERRORS.has(code)) setFailed(true);
+        return;
+      }
+      if (message.startsWith("__trailer:ready") || message.startsWith("__trailer:state:")) {
+        ready = true;
+        setStarted(true);
+      }
+    };
+
+    const onFailLoad = () => setFailed(true);
+
+    // A click inside the embed (channel, "watch on YouTube") must not replace
+    // the player with a full page; it opens in the browser instead.
+    const onWillNavigate = (event) => {
+      const url = String(event?.url || "");
+      if (/^https:\/\/(www\.)?youtube(-nocookie)?\.com\/embed\//.test(url)) return;
+      event.preventDefault();
+      if (/^https?:\/\//.test(url)) window.electron?.openExternal?.(url);
+    };
+
+    // A player that never reports in is not necessarily broken, so this only
+    // offers the escape hatch instead of hiding the embed.
+    const watchdog = setTimeout(() => {
+      if (!ready) setStuck(true);
+    }, 9000);
+
+    wv.addEventListener("dom-ready", onDomReady);
+    wv.addEventListener("console-message", onConsole);
     wv.addEventListener("did-fail-load", onFailLoad);
     wv.addEventListener("will-navigate", onWillNavigate);
     return () => {
-      clearInterval(endedPoll);
-      wv.removeEventListener("did-finish-load", onLoad);
+      clearTimeout(watchdog);
+      wv.removeEventListener("dom-ready", onDomReady);
+      wv.removeEventListener("console-message", onConsole);
       wv.removeEventListener("did-fail-load", onFailLoad);
       wv.removeEventListener("will-navigate", onWillNavigate);
     };
-  }, [currentSrc, tryNextInstance, onClose]);
+  }, [trailerKey, failed]);
 
   return (
     <div className="trailer-overlay" onClick={onClose}>
-      <div className="trailer-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="trailer-modal" onClick={(event) => event.stopPropagation()}>
         <div className="trailer-modal-header">
           <span className="trailer-modal-title">
-            🎬 {title} — Official Trailer
+            {t("trailer.title", { title })}
           </span>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div className="trailer-modal-actions">
             <button
-              onClick={openInBrowser}
-              title="Open in browser"
+              onClick={openExternal}
+              title={t("trailer.openOnYouTube")}
               className="trailer-openbrowser-btn"
             >
               <ExternalLinkIcon size={13} />
-              Open in Browser
+              {t("trailer.openOnYouTube")}
             </button>
             <button
               className="trailer-close-btn"
               onClick={onClose}
-              title="Close"
+              title={t("common.close")}
+              aria-label={t("common.close")}
             >
               <CloseIcon />
             </button>
           </div>
         </div>
+
         <div
           className="trailer-embed-wrap"
-          style={{ background: "#000", position: "relative" }}
+          style={{ backgroundImage: `url(${posterUrl(trailerKey)})` }}
         >
-          {(statusMsg || failed) && (
-            <div
-              style={{
-                position: "absolute",
-                inset: 0,
-                zIndex: 2,
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                justifyContent: "center",
-                background: "#000",
-                color: failed ? "#ff3860" : "rgba(255,255,255,0.6)",
-                fontSize: 14,
-                textAlign: "center",
-                padding: "0 32px",
-                gap: 10,
-              }}
-            >
-              {failed ? (
-                <>
-                  <span style={{ fontSize: 28 }}>⚠</span>
-                  <span>{statusMsg}</span>
-                </>
-              ) : (
-                <>
-                  <span style={{ opacity: 0.5 }}>⏳</span>
-                  <span>{statusMsg}</span>
-                </>
-              )}
+          {failed ? (
+            <div className="trailer-fallback">
+              <span className="trailer-fallback__icon">▶</span>
+              <span className="trailer-fallback__text">{t("trailer.embedBlocked")}</span>
+              <button className="btn btn-primary" onClick={openExternal}>
+                <ExternalLinkIcon size={14} />
+                {t("trailer.openOnYouTube")}
+              </button>
             </div>
-          )}
-
-          {currentSrc && (
+          ) : (
             <webview
               ref={webviewRef}
-              src={currentSrc}
+              src="about:blank"
               partition="persist:trailer"
               allowpopups="false"
-              style={{
-                position: "absolute",
-                inset: 0,
-                width: "100%",
-                height: "100%",
-                border: "none",
-                opacity: statusMsg ? 0 : 1,
-                transition: "opacity 0.2s",
-              }}
+              className={`trailer-webview${started ? " trailer-webview--ready" : ""}`}
             />
+          )}
+
+          {!failed && stuck && !started && (
+            <div className="trailer-stuck">
+              <span>{t("trailer.slowHint")}</span>
+              <button className="trailer-stuck__btn" onClick={openExternal}>
+                {t("trailer.openOnYouTube")}
+              </button>
+            </div>
           )}
         </div>
       </div>

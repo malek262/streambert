@@ -597,14 +597,18 @@ export default function DiscoverBuilder({
                 {t("discover.builder.reset")}
               </button>
             )}
-            <button
-              type="button"
-              className="db-btn db-btn--primary"
-              onClick={() => commit(model)}
-              disabled={loading}
-            >
-              {t("discover.builder.search")}
-            </button>
+            {/* In search mode the form above owns Search / Clear; a second
+                button here would fire the same query twice. */}
+            {mode !== "search" && (
+              <button
+                type="button"
+                className="db-btn db-btn--primary"
+                onClick={() => commit(model)}
+                disabled={loading}
+              >
+                {t("discover.builder.search")}
+              </button>
+            )}
           </div>
 
           {mode === "browse" && presets?.length > 0 && (

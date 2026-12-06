@@ -290,6 +290,46 @@ const BLOCKED_HOSTS = [
   "*://www.gstatic.com/*",
 ];
 
+// -- Trailer session block list ------------------------------------------------
+// The trailer partition plays the official YouTube embed. Its player is served
+// from googleapis / gstatic / fonts, so those hosts must stay open here even
+// though the embed providers in the player partition do not need them.
+const TRAILER_KEEP_OPEN = [
+  "*://googleapis.com/*",
+  "*://gstatic.com/*",
+  "*://www.gstatic.com/*",
+  "*://fonts.googleapis.com/*",
+  "*://fonts.gstatic.com/*",
+  "*://yt3.ggpht.com/ytc/*",
+];
+
+// Ad and telemetry endpoints of the embed player. This removes ad requests and
+// ad-slot bookkeeping; it cannot remove ad media that arrives on the regular
+// video paths, which is why the UI keeps an "Open on YouTube" escape hatch.
+const YOUTUBE_AD_PATTERNS = [
+  "*://*.youtube.com/pagead/*",
+  "*://*.youtube.com/api/stats/ads*",
+  "*://*.youtube.com/api/ads/*",
+  "*://*.youtube.com/get_midroll_*",
+  "*://*.youtube.com/ptracking*",
+  "*://*.youtube.com/youtubei/v1/player/ad_break*",
+  "*://*.youtube-nocookie.com/pagead/*",
+  "*://*.youtube-nocookie.com/api/stats/ads*",
+  "*://*.youtube-nocookie.com/get_midroll_*",
+  "*://*.youtube-nocookie.com/ptracking*",
+  "*://www.google.com/pagead/*",
+  "*://*.googlesyndication.com/*",
+  "*://*.googleadservices.com/*",
+  "*://googleads.g.doubleclick.net/*",
+  "*://s0.2mdn.net/*",
+  "*://*.fwmrm.net/*",
+];
+
+const TRAILER_BLOCKED_HOSTS = [
+  ...BLOCKED_HOSTS.filter((pattern) => !TRAILER_KEEP_OPEN.includes(pattern)),
+  ...YOUTUBE_AD_PATTERNS,
+];
+
 // -- Module-level state --------------------------------------------------------
 let mainWindow = null;
 const getMainWindow = () => mainWindow;
@@ -405,13 +445,10 @@ function setupSession(playerSession, trailerSession) {
     { urls: ["*://*/*"] },
     stripHeaders,
   );
-  trailerSession.webRequest.onHeadersReceived(
-    { urls: ["*://*/*"] },
-    stripHeaders,
-  );
 
-  // Trailer: block ads only (no media intercept needed)
-  trailerSession.webRequest.onBeforeRequest({ urls: BLOCKED_HOSTS }, (_, cb) =>
+  // Trailer: block ads only (no media intercept needed). The embed is loaded as
+  // a guest page, so its frame headers need no rewriting.
+  trailerSession.webRequest.onBeforeRequest({ urls: TRAILER_BLOCKED_HOSTS }, (_, cb) =>
     cb({ cancel: true }),
   );
 

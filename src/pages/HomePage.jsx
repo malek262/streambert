@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import HomeRow from "../components/HomeRow";
-import { PlayIcon, StarIcon } from "../components/Icons";
-import { imgUrl } from "../utils/api";
+import HeroCarousel from "../components/HeroCarousel";
 import { isUnreleased } from "../utils/mdblist";
 import { loadHomeLayout, loadHomeViewMode } from "../utils/homeLayout";
 import useShelfCapacity from "../utils/useShelfCapacity";
@@ -18,6 +17,7 @@ export default function HomePage({
   watched,
   onMarkWatched,
   onMarkUnwatched,
+  onDismissContinue,
   history,
   apiKey,
   onOpenCategory,
@@ -41,10 +41,10 @@ export default function HomePage({
   }, []);
 
   // The hero must never advertise an unreleased title.
-  const hero = useMemo(() => {
-    const released = (trending || []).filter((item) => !isUnreleased(item));
-    return released[0] || trending?.[0] || null;
-  }, [trending]);
+  const heroItems = useMemo(
+    () => (trending || []).filter((item) => !isUnreleased(item)),
+    [trending],
+  );
 
   const needed = capacity.count + 2;
 
@@ -86,42 +86,9 @@ export default function HomePage({
         </div>
       )}
 
-      {/* ── Hero (always first) ── */}
-      {!loading && hero && (
-        <div className="hero">
-          <div
-            className="hero-bg"
-            style={{
-              backgroundImage: `url(${imgUrl(hero.backdrop_path, "original")})`,
-            }}
-          />
-          <div className="hero-gradient" />
-          <div className="hero-content">
-            <div className="hero-type">{t("home.heroType")}</div>
-            <div className="hero-title">{hero.title || hero.name}</div>
-            <div className="hero-meta">
-              <span className="hero-rating">
-                <StarIcon /> {hero.vote_average?.toFixed(1)}
-              </span>
-              <span>{hero.release_date?.slice(0, 4)}</span>
-            </div>
-            <div className="hero-overview">{hero.overview}</div>
-            <div className="hero-actions">
-              <button
-                className="btn btn-primary"
-                onClick={() => onSelect({ ...hero, media_type: "movie" })}
-              >
-                <PlayIcon /> {t("home.watchNow")}
-              </button>
-              <button
-                className="btn btn-secondary"
-                onClick={() => onSelect({ ...hero, media_type: "movie" })}
-              >
-                {t("home.moreInfo")}
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* ── Hero slider (always first) ── */}
+      {!loading && heroItems.length > 0 && (
+        <HeroCarousel items={heroItems} onSelect={onSelect} />
       )}
 
       {/* ── Rows in user-configured order ── */}
@@ -144,6 +111,7 @@ export default function HomePage({
               watched={watched}
               onMarkWatched={onMarkWatched}
               onMarkUnwatched={onMarkUnwatched}
+              onDismissContinue={onDismissContinue}
               onSelect={onSelect}
               onOpenCategory={onOpenCategory}
               viewMode={viewMode}

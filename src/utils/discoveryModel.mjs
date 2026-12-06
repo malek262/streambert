@@ -5,6 +5,7 @@
 // Pure module (no React / network) so the mapping can be unit-tested.
 
 import { normalizeDiscoverFilters } from "./discovery.mjs";
+import { localDate, localDaysAgo } from "./dates.mjs";
 
 export const BACKENDS = ["tmdb", "mdblist"];
 
@@ -484,25 +485,32 @@ export function toTmdbFilters(model, mediaType = "movie", page = 1) {
   };
 }
 
-/** Model → MDBList catalog parameters. */
-export function toMdblistParams(model, mediaType = "movie", { limit = 40, cursor } = {}) {
+/**
+ * Model → MDBList catalog parameters.
+ *
+ * MDBList counts every distinct parameter combination against a per-plan
+ * catalog allowance, and a combination that includes "today" changes every
+ * day. So the implicit "released only" boundary is sent as the end of the
+ * current year instead: it is stable for a year, it keeps far-future titles off
+ * page one, and the exact day is applied locally from TMDB's release date.
+ */
+export function toMdblistParams(model, mediaType = "movie", { limit = 100, cursor } = {}) {
   const { sort, sortOrder } = resolveSort(model, mediaType);
-  const today = new Date().toISOString().slice(0, 10);
+  const yearEnd = model.releasedOnly ? `${localDate().slice(0, 4)}-12-31` : undefined;
   return {
     type: mediaType === "tv" ? "show" : "movie",
     genre: model.genresInclude.join(","),
-    genreMode: model.genreMatch === "all" ? "and" : "or",
+    genreMode: model.genreMatch === "all" ? "and" : undefined,
     country: model.country ? model.country.toLowerCase() : "",
     language: model.language,
     scoreMin: model.scoreMin === "" ? undefined : Math.round(Number(model.scoreMin)),
     scoreMax: model.scoreMax === "" ? undefined : Math.round(Number(model.scoreMax)),
     releasedFrom: toFullDate(model.releaseFrom) || undefined,
-    releasedTo:
-      toFullDate(model.releaseTo, true) || (model.releasedOnly ? today : undefined),
+    releasedTo: toFullDate(model.releaseTo, true) || yearEnd,
     runtimeMin: model.runtimeMin === "" ? undefined : Number(model.runtimeMin),
     runtimeMax: model.runtimeMax === "" ? undefined : Number(model.runtimeMax),
     sort,
-    sortOrder,
+    sortOrder: sortOrder === "asc" ? "asc" : undefined,
     limit,
     cursor: cursor || undefined,
   };
@@ -608,34 +616,45 @@ export function toListSort(model) {
   };
 }
 
-/** MDBList catalog entries → the shape `hydrateItems` expects. */export function catalogEntries(payload, mediaType = "movie") {
+/** MDBList catalog entries → the shape `hydrateItems` expects. */
+export function catalogEntries(payload, mediaType = "movie") {
   const rows = Array.isArray(payload?.movies)
     ? payload.movies
     : Array.isArray(payload?.shows)
       ? payload.shows
       : [];
+  const toNumber = (value) => {
+    if (value === null || value === undefined || value === "") return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  };
   return rows
-    .map((row, index) => ({
-      id: Number(row?.ids?.tmdbid ?? row?.ids?.tmdb ?? row?.id),
-      ids: { tmdb: Number(row?.ids?.tmdbid ?? row?.ids?.tmdb ?? row?.id) },
-      mediatype: mediaType === "tv" || row?.type === "show" ? "show" : "movie",
-      title: row?.title || "",
-      release_year: Number(row?.year) || null,
-      rank: index + 1,
-      score: Number(row?.score) || null,
-      score_average: Number(row?.score_average) || null,
-      ratings: null,
-    }))
-    .filter((entry) => Number.isInteger(entry.id) && entry.id > 0);
+    .map((row, index) => {
+      const tmdbId = toNumber(row?.ids?.tmdbid ?? row?.ids?.tmdb ?? row?.id);
+      const imdbId = /^tt\d{6,10}$/.test(String(row?.ids?.imdbid ?? row?.ids?.imdb ?? ""))
+        ? String(row?.ids?.imdbid ?? row?.ids?.imdb)
+        : null;
+      return {
+        id: tmdbId,
+        ids: { tmdb: tmdbId, imdb: imdbId },
+        imdb_id: imdbId,
+        mediatype: mediaType === "tv" || row?.type === "show" ? "show" : "movie",
+        title: row?.title || "",
+        release_year: toNumber(row?.year),
+        rank: index + 1,
+        // A score of 0 is a real value, not "missing".
+        score: toNumber(row?.score),
+        score_average: toNumber(row?.score_average),
+        ratings: null,
+      };
+    })
+    // An IMDb id is enough: the resolver can still find the title on TMDB.
+    .filter((entry) => (entry.id != null && entry.id > 0) || entry.imdb_id);
 }
 
 // ── Presets ──────────────────────────────────────────────────────────────────
 
-const daysAgo = (days) => {
-  const date = new Date();
-  date.setDate(date.getDate() - days);
-  return date.toISOString().slice(0, 10);
-};
+const daysAgo = (days) => localDaysAgo(days);
 
 /** Quick picks, expressed in the unified model. */
 export function getPresets(backend, mediaType = "movie") {

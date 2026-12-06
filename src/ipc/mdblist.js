@@ -31,10 +31,14 @@ const MAX_MEDIA_BATCH_IDS = 200;
 const TTL = {
   user: 60 * 60 * 1000, // 1 h
   lists: 6 * 60 * 60 * 1000, // 6 h
-  listItems: 6 * 60 * 60 * 1000, // 6 h
+  // A list changes a few times a day at most, and its cache entry already
+  // carries the release boundary, so a day of reuse costs no request.
+  listItems: 24 * 60 * 60 * 1000, // 24 h
   media: 7 * 24 * 60 * 60 * 1000, // 7 d
   ratings: 7 * 24 * 60 * 60 * 1000, // 7 d
-  catalog: 60 * 60 * 1000, // 1 h
+  // MDBList counts every distinct catalog query against a per-plan allowance
+  // that resets weekly, so re-running the same filters must not re-request.
+  catalog: 24 * 60 * 60 * 1000, // 24 h
   genres: 30 * 24 * 60 * 60 * 1000, // 30 d
   search: 60 * 60 * 1000, // 1 h
 };
@@ -390,12 +394,26 @@ function buildUrl(request) {
   return query ? `${base}?${query}` : base;
 }
 
-/** Stable cache key: never contains the API key. */
+/**
+ * Short, stable fingerprint of an API key.
+ * The key itself never reaches the cache, but two accounts must never share
+ * entries: a cached list, rating or catalog row belongs to the key that paid
+ * for it.
+ */
+function keyFingerprint(apiKey) {
+  const key = String(apiKey ?? "");
+  if (!key) return "nokey";
+  // eslint-disable-next-line global-require
+  return require("crypto").createHash("sha256").update(key).digest("hex").slice(0, 16);
+}
+
+/** Stable cache key: never contains the API key, always identifies the account. */
 function cacheKeyFor(request) {
   const params = sanitizeParams(request.params);
   const base = request.url || request.path;
   const body = request.body ? JSON.stringify(request.body) : "";
-  return `${request.method || "GET"} ${base}?${new URLSearchParams(params).toString()}${body ? ` :: ${body}` : ""}`;
+  const account = keyFingerprint(request.apiKey);
+  return `${account} ${request.method || "GET"} ${base}?${new URLSearchParams(params).toString()}${body ? ` :: ${body}` : ""}`;
 }
 
 /**
@@ -667,7 +685,11 @@ async function fetchJson(url, { method = "GET", body = null, timeoutMs = DEFAULT
 function errorMessage(data, text, status) {
   if (data && typeof data === "object") {
     const message = data.error || data.detail || data.message;
-    if (message) return cleanString(message, 200);
+    const detail = data.detail && data.detail !== message ? data.detail : null;
+    if (message) {
+      const clean = cleanString(message, 200);
+      return detail ? `${clean} — ${cleanString(detail, 200)}` : clean;
+    }
   }
   return `MDBList ${status}`;
 }
@@ -810,6 +832,7 @@ module.exports = {
     buildRequest,
     buildUrl,
     cacheKeyFor,
+    keyFingerprint,
     sanitizeParams,
     shapePublicList,
     unifyItems,

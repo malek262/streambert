@@ -1,18 +1,18 @@
 import { useTranslation } from "react-i18next";
-import { StarIcon } from "./Icons";
+import RatingSourceIcon, { ImdbIcon, TmdbIcon } from "./BrandIcons";
 
 // Only sources that actually carry a value are rendered; MDBList returns a row
 // per source even when it has nothing for a title.
 const SOURCES = [
-  { key: "imdb", label: "IMDb", max: 10, tone: "imdb" },
+  { key: "imdb", label: "IMDb", max: 10, suffix: "", tone: "imdb" },
   { key: "tomatoes", label: "Rotten Tomatoes", max: 100, suffix: "%", tone: "tomatoes" },
   { key: "audience", label: "RT Audience", max: 100, suffix: "%", tone: "audience" },
-  { key: "metacritic", label: "Metacritic", max: 100, tone: "metacritic" },
-  { key: "letterboxd", label: "Letterboxd", max: 10, tone: "letterboxd" },
-  { key: "trakt", label: "Trakt", max: 100, tone: "trakt" },
-  { key: "rogerebert", label: "RogerEbert", max: 4, tone: "rogerebert" },
-  { key: "myanimelist", label: "MyAnimeList", max: 10, tone: "mal" },
-  { key: "tmdb", label: "TMDB", max: 100, tone: "tmdb" },
+  { key: "metacritic", label: "Metacritic", max: 100, suffix: "", tone: "metacritic" },
+  { key: "letterboxd", label: "Letterboxd", max: 10, suffix: "", tone: "letterboxd" },
+  { key: "trakt", label: "Trakt", max: 100, suffix: "", tone: "trakt" },
+  { key: "rogerebert", label: "RogerEbert", max: 4, suffix: "", tone: "rogerebert" },
+  { key: "myanimelist", label: "MyAnimeList", max: 10, suffix: "", tone: "mal" },
+  { key: "tmdb", label: "TMDB", max: 100, suffix: "", tone: "tmdb" },
 ];
 
 const formatVotes = (votes) => {
@@ -48,7 +48,7 @@ export function PrimaryRating({ ratings, fallback = null, fallbackLabel = "TMDB"
     const votes = formatVotes(ratings?.imdb?.votes);
     return (
       <span className="detail-rating detail-rating--imdb" title={t("ratings.imdb")}>
-        <StarIcon />
+        <ImdbIcon height={18} />
         <span className="detail-rating__value">{imdb.toFixed(1)}</span>
         <span className="detail-rating__max">/10</span>
         {votes && <span className="detail-rating__votes">{votes}</span>}
@@ -58,7 +58,7 @@ export function PrimaryRating({ ratings, fallback = null, fallbackLabel = "TMDB"
   if (!fallback) return null;
   return (
     <span className="detail-rating" title={fallbackLabel}>
-      <StarIcon />
+      <TmdbIcon height={18} />
       <span className="detail-rating__value">{fallback}</span>
       <span className="detail-rating__max">/10</span>
     </span>
@@ -66,7 +66,7 @@ export function PrimaryRating({ ratings, fallback = null, fallbackLabel = "TMDB"
 }
 
 /**
- * Every other rating source for a title, as a compact strip: source name and
+ * Every other rating source for a title, as a compact strip: source mark and
  * value, no boxes. `exclude` drops the source already shown as the headline.
  */
 export default function RatingsPanel({ ratings, score, loading = false, exclude = null }) {
@@ -121,9 +121,10 @@ export default function RatingsPanel({ ratings, score, loading = false, exclude 
         <div
           className={`rating-chip rating-chip--${tile.tone}`}
           key={tile.key}
-          title={tile.votes ? t("ratings.votesShort", { count: tile.votes }) : tile.label}
+          title={tile.votes ? `${tile.label} · ${t("ratings.votesShort", { count: tile.votes })}` : tile.label}
+          aria-label={tile.label}
         >
-          <span className="rating-chip__source">{tile.label}</span>
+          <RatingSourceIcon source={tile.tone} height={15} />
           <span className="rating-chip__value">{tile.display}</span>
         </div>
       ))}

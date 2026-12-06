@@ -59,13 +59,8 @@ export function itemScore(item) {
   );
 }
 
-export function isFutureDate(date) {
-  if (!date) return false;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const value = new Date(date);
-  return Number.isFinite(value.getTime()) && value > today;
-}
+export { isFutureDate } from "./dates.mjs";
+import { isFutureDate } from "./dates.mjs";
 
 const startOf = (value) => {
   const raw = String(value ?? "").trim();

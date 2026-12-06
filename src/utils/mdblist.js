@@ -5,12 +5,21 @@
 // the same titles.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getTmdbLanguage, tmdbFetch } from "./api";
+import { getTmdbLanguage } from "./api";
 import { secureStorage, storage, STORAGE_KEYS } from "./storage";
 import { listReferenceLabel, parseListReference } from "./mdblistRef.mjs";
-import { entryMatches, pickSearchResult } from "./titleMatch.mjs";
+import { entryMatches } from "./titleMatch.mjs";
+import { itemYear } from "./localFilters.mjs";
+import { isFutureDate } from "./dates.mjs";
+import {
+  fetchMediaMeta,
+  findByImdbId,
+  searchMedia,
+} from "./mediaMeta";
 import {
   entryMediaType,
+  entryTmdbId,
+  entryToItem,
   itemsFromEntries,
   normalizeEntryRatings,
 } from "./mdblistEntry.mjs";
@@ -84,8 +93,9 @@ export async function getMdblistQuota() {
 }
 
 export async function clearMdblistCache() {
-  if (!window.electron?.mdblistClearCache) return { ok: false };
+  _ratingsCache = null;
   storage.remove(RATINGS_CACHE_KEY);
+  if (!window.electron?.mdblistClearCache) return { ok: false };
   return window.electron.mdblistClearCache();
 }
 
@@ -102,6 +112,7 @@ export async function verifyMdblistKey(key) {
     plan: data.plan || null,
     limit: data.rate_limit ?? data.api_requests ?? null,
     remaining: data.rate_limit_remaining ?? null,
+    catalogQueries: data.limits?.catalog_queries ?? null,
     quota: result.quota || null,
   };
 }
@@ -220,7 +231,7 @@ export async function fetchListEntries(list, options = {}) {
     if (
       !page.ok &&
       append === undefined &&
-      [400, 403, 422].includes(Number(page.status))
+      [400, 422].includes(Number(page.status))
     ) {
       page = await fetchListItems(list, {
         limit,
@@ -295,6 +306,9 @@ function scheduleRatingsFlush() {
 }
 
 export function itemKey(type, id) {
+  // Accepts (type, id) or a whole item, so a caller can never silently build
+  // the key "movie_undefined" for every row.
+  if (type && typeof type === "object") return itemKey(type.media_type, type.id);
   return `${type === "tv" || type === "show" ? "tv" : "movie"}_${id}`;
 }
 
@@ -560,50 +574,54 @@ export function useMediaRatings(type, id, { enabled = true } = {}) {
 // ── Hydration: MDBList entries → TMDB-shaped items ───────────────────────────
 
 const HYDRATE_CONCURRENCY = 6;
+const IMDb_ID = /^tt\d{6,10}$/;
 
-async function searchFallback(type, title, year, apiKey, signal) {
-  if (!title) return null;
-  try {
-    const query = new URLSearchParams({ query: String(title) });
-    if (year) {
-      query.set(type === "tv" ? "first_air_date_year" : "year", String(year));
-    }
-    const data = await tmdbFetch(`/search/${type}?${query.toString()}`, apiKey, {
-      signal,
-    });
-    const match = pickSearchResult(data?.results, title, year);
-    if (!match) return null;
-    return tmdbFetch(`/${type}/${match.id}`, apiKey, { signal });
-  } catch (error) {
-    if (error?.name === "AbortError") throw error;
-    return null;
+/**
+ * Full metadata for an entry, in the order that costs the least:
+ * TMDB id → IMDb id → title + year. Every step is cached on disk and every
+ * candidate is verified against the entry, so a wrong id can never resolve to
+ * an unrelated title.
+ */
+async function resolveEntryDetails(entry, type, apiKey, signal) {
+  const tmdbId = entryTmdbId(entry);
+  if (tmdbId) {
+    const meta = await fetchMediaMeta(type, tmdbId, apiKey, { signal });
+    if (meta && entryMatches(entry, meta)) return meta;
   }
+
+  const imdbId = String(entry?.ids?.imdb ?? entry?.imdb_id ?? "");
+  if (IMDb_ID.test(imdbId)) {
+    const found = await findByImdbId(imdbId, apiKey, { signal });
+    if (found && entryMatches(entry, found)) return found;
+  }
+
+  const searched = await searchMedia(
+    type,
+    entry?.title,
+    entry?.release_year,
+    apiKey,
+    { signal },
+  );
+  return searched && entryMatches(entry, searched) ? searched : null;
 }
 
 async function hydrateOne(entry, apiKey, signal) {
-  const id = Number(entry?.ids?.tmdb ?? entry?.id);
-  const type = entry?.mediatype === "show" ? "tv" : "movie";
-  if (!Number.isInteger(id) || id <= 0) return null;
+  const type = entryMediaType(entry) === "show" ? "tv" : "movie";
+  const ratings = normalizeRatings(entry?.ratings) || null;
+  const details = await resolveEntryDetails(entry, type, apiKey, signal);
 
-  let details = null;
-  try {
-    details = await tmdbFetch(`/${type}/${id}`, apiKey, { signal });
-  } catch (error) {
-    if (error?.name === "AbortError") throw error;
-    details = null;
-  }
-
-  if (!details || !entryMatches(entry, details)) {
-    // The id did not resolve to the expected entry: look it up by title + year.
-    details = await searchFallback(type, entry?.title, entry?.release_year, apiKey, signal);
-    if (!details) return null;
+  if (!details) {
+    // TMDB has nothing usable for this entry: keep what the payload knows
+    // instead of dropping the title from the page.
+    const fallback = entryToItem(entry);
+    return fallback ? { ...fallback, media_type: type, _ratings: ratings } : null;
   }
 
   return {
     ...details,
     media_type: type,
     _mdblist: entry,
-    _ratings: normalizeRatings(entry?.ratings) || null,
+    _ratings: ratings,
     _tmdb: true,
   };
 }
@@ -652,83 +670,10 @@ export async function hydrateItems(entries, apiKey, options = {}) {
 // ── TMDB enrichment ─────────────────────────────────────────────────────────
 // List entries already carry everything a card needs. TMDB is only asked for
 // what the payload cannot give: artwork for the keyless public JSON, and
-// titles / overviews in the user's metadata language. Results are cached on
-// disk for a week, so a list that was opened once costs nothing afterwards.
-
-const META_CACHE_KEY = "streambert_tmdbMetaCache";
-const META_TTL = 7 * 24 * 60 * 60 * 1000;
-const META_MAX_ENTRIES = 3000;
-const META_FIELDS = [
-  "title",
-  "name",
-  "original_title",
-  "original_name",
-  "overview",
-  "poster_path",
-  "backdrop_path",
-  "genre_ids",
-  "genres",
-  "vote_average",
-  "vote_count",
-  "popularity",
-  "runtime",
-  "release_date",
-  "first_air_date",
-  "imdb_id",
-  "original_language",
-  "origin_country",
-  "status",
-  "number_of_seasons",
-  "number_of_episodes",
-];
-
-let _metaCache = null;
-let _metaTimer = null;
-
-function readMetaCache() {
-  if (_metaCache) return _metaCache;
-  try {
-    const raw = storage.get(META_CACHE_KEY);
-    _metaCache = raw && typeof raw === "object" ? raw : {};
-  } catch {
-    _metaCache = {};
-  }
-  return _metaCache;
-}
-
-function flushMetaCache() {
-  try {
-    const entries = Object.entries(readMetaCache());
-    if (entries.length > META_MAX_ENTRIES) {
-      entries.sort((a, b) => (b[1].ts || 0) - (a[1].ts || 0));
-      _metaCache = Object.fromEntries(entries.slice(0, META_MAX_ENTRIES));
-    }
-    storage.set(META_CACHE_KEY, _metaCache);
-  } catch {
-    /* best effort */
-  }
-}
-
-function scheduleMetaFlush() {
-  if (_metaTimer) return;
-  _metaTimer = setTimeout(() => {
-    _metaTimer = null;
-    flushMetaCache();
-  }, 800);
-}
-
-function readMeta(key) {
-  const entry = readMetaCache()[key];
-  if (!entry) return null;
-  if (Date.now() - (entry.ts || 0) > META_TTL) return null;
-  return entry.data || null;
-}
-
-function writeMeta(key, data) {
-  const cache = readMetaCache();
-  cache[key] = { ts: Date.now(), data };
-  scheduleMetaFlush();
-}
+// titles / overviews in the user's metadata language. Lookups go through the
+// shared metadata cache (a month on disk), so a list that was opened once
+// costs nothing afterwards, and a title the id lookup misses is still resolved
+// through its IMDb id or its title and year.
 
 const isEnglish = (language) => /^en\b/i.test(String(language || ""));
 
@@ -763,6 +708,33 @@ function mergeMeta(item, meta, language) {
   return merged;
 }
 
+/** Metadata for a payload-built item: by id, then IMDb id, then title + year. */
+async function resolveItemMeta(item, type, apiKey, signal) {
+  const byId = await fetchMediaMeta(type, item.id, apiKey, { signal });
+  if (byId) return byId;
+
+  const imdbId = String(
+    item?.imdb_id ?? item?._mdblist?.ids?.imdb ?? item?._mdblist?.imdb_id ?? "",
+  );
+  const probe = {
+    title: item.title || item.name || "",
+    release_year: itemYear(item),
+  };
+  if (IMDb_ID.test(imdbId)) {
+    const found = await findByImdbId(imdbId, apiKey, { signal });
+    if (found && entryMatches(probe, found)) return found;
+  }
+
+  const searched = await searchMedia(
+    type,
+    probe.title,
+    probe.release_year,
+    apiKey,
+    { signal },
+  );
+  return searched && entryMatches(probe, searched) ? searched : null;
+}
+
 /**
  * Fill in what a list payload cannot provide.
  * @param {Array} items          items built by `itemsFromEntries`
@@ -790,21 +762,12 @@ export async function enrichItems(items, apiKey, options = {}) {
       next += 1;
       const item = out[index];
       const type = item.media_type === "tv" ? "tv" : "movie";
-      const cacheKey = `${type}_${item.id}_${language}`;
-      let meta = readMeta(cacheKey);
-      if (!meta) {
-        try {
-          const details = await tmdbFetch(`/${type}/${item.id}`, apiKey, { signal });
-          meta = Object.fromEntries(
-            META_FIELDS.filter((field) => details?.[field] !== undefined).map(
-              (field) => [field, details[field]],
-            ),
-          );
-          if (Object.keys(meta).length) writeMeta(cacheKey, meta);
-        } catch (error) {
-          if (error?.name === "AbortError") return;
-          meta = null;
-        }
+      let meta = null;
+      try {
+        meta = await resolveItemMeta(item, type, apiKey, signal);
+      } catch (error) {
+        if (error?.name === "AbortError") return;
+        meta = null;
       }
       if (!meta) continue;
       const merged = mergeMeta(item, meta, language);
@@ -823,12 +786,7 @@ export async function enrichItems(items, apiKey, options = {}) {
 
 /** True when a TMDB item has not been released yet. */
 export function isUnreleased(item) {
-  const raw = item?.release_date || item?.first_air_date;
-  if (!raw) return false;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const date = new Date(raw);
-  return Number.isFinite(date.getTime()) && date > today;
+  return isFutureDate(item?.release_date || item?.first_air_date);
 }
 
 // ── Row sources ──────────────────────────────────────────────────────────────

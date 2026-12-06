@@ -106,15 +106,21 @@ test("clamps pagination, batch size and enum values", () => {
   assert.equal(catalog.params.sort_order, "asc");
 });
 
-test("never puts the API key in the URL of a cached entry", () => {
+test("never puts the API key in a cached entry, and keeps accounts apart", () => {
   const request = _internal.buildRequest("listItems", { listId: 7, limit: 20 });
   request.apiKey = "secret-key";
   assert.match(_internal.buildUrl(request), /apikey=secret-key/);
   assert.ok(!_internal.cacheKeyFor(request).includes("secret-key"));
-  assert.equal(
+  // A cached list, rating or catalog row belongs to the key that fetched it.
+  assert.notEqual(
     _internal.cacheKeyFor(request),
     _internal.cacheKeyFor({ ...request, apiKey: "another-key" }),
   );
+  assert.equal(
+    _internal.cacheKeyFor(request),
+    _internal.cacheKeyFor({ ...request, apiKey: "secret-key" }),
+  );
+  assert.match(_internal.cacheKeyFor({ ...request, apiKey: "" }), /^nokey /);
 });
 
 test("shapes the keyless public list JSON like the API response", () => {
