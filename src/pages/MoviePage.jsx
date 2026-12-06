@@ -1089,7 +1089,9 @@ export default function MoviePage({
                   <>
                     <button
                       className="btn btn-ghost"
-                      onClick={() => onMarkWatched?.(progressKey)}
+                      onClick={() =>
+                        onMarkWatched?.(progressKey, { ...d, media_type: "movie" })
+                      }
                     >
                       {t("movie.markWatched")}
                     </button>

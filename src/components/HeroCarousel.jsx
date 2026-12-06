@@ -179,6 +179,15 @@ export default function HeroCarousel({ items = [], onSelect }) {
         )}
       </div>
 
+      {/* The poster anchors the right side: the backdrop stays full-bleed and
+          dims towards that edge, so the poster reads as a foreground object
+          instead of covering the scene. */}
+      {current.poster_path && (
+        <div className="hero-poster" key={`poster-${current.id ?? active}`}>
+          <img src={imgUrl(current.poster_path, "w500")} alt="" draggable={false} />
+        </div>
+      )}
+
       {count > 1 && (
         <>
           <button

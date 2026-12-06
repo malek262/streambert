@@ -45,6 +45,7 @@ export const STORAGE_KEYS = {
   HIANIME_DUB_MODE: "hianimeDubMode",
   WATCH_PROGRESS: "progress",
   WATCHED: "watched",
+  WATCHED_ITEMS: "watchedItems",
   HISTORY: "history",
   CONTINUE_DISMISSED: "continueDismissed",
   SAVED: "saved",

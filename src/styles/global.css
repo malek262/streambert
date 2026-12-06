@@ -353,9 +353,36 @@ body,
             to right,
             var(--bg) 0%,
             color-mix(in srgb, var(--bg) 90%, transparent) 25%,
-            transparent 65%
+            transparent 62%
+        ),
+        /* The right edge dims so the poster sits on a darker field. */
+        linear-gradient(
+            to left,
+            color-mix(in srgb, var(--bg) 80%, transparent) 0%,
+            transparent 42%
         ),
         linear-gradient(to top, var(--bg) 0%, transparent 45%);
+}
+
+.hero-poster {
+    position: absolute;
+    right: calc(56px + var(--space-4));
+    bottom: 72px;
+    z-index: 3;
+    width: clamp(150px, 14vw, 220px);
+    aspect-ratio: 2 / 3;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--surface3);
+    box-shadow: var(--elev-3);
+    animation: heroContentIn var(--dur-large) ease both;
+}
+
+.hero-poster img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
 }
 
 .hero-content {
@@ -527,6 +554,12 @@ body,
     }
     to {
         transform: scaleX(1);
+    }
+}
+
+@media (max-width: 1100px) {
+    .hero-poster {
+        display: none;
     }
 }
 

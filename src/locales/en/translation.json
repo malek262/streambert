@@ -33,7 +33,8 @@
     "tabs": {
       "history": "History",
       "continue": "Continue Watching",
-      "watchlist": "Watchlist"
+      "watchlist": "Watchlist",
+      "watched": "Watched"
     },
     "filters": {
       "all": "All",
@@ -56,12 +57,18 @@
       "watchlist": {
         "title": "Your watchlist is empty",
         "text": "Save a title from its page to keep it here."
+      },
+      "watched": {
+        "title": "Nothing marked as watched",
+        "text": "Mark a title as watched from its card menu or its page and it collects here."
       }
     },
     "browse": "Browse trending",
     "clearFilters": "Clear filters",
     "lastEpisode": "S{{season}} · E{{episode}}",
-    "openLatest": "Open latest episode"
+    "openLatest": "Open latest episode",
+    "markUnwatched": "Mark as unwatched",
+    "untitled": "Untitled"
   },
   "blocked": {
     "title": "Ads & Trackers Blocked",

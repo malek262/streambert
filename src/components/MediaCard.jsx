@@ -207,7 +207,7 @@ const MediaCard = memo(function MediaCard({
               <button
                 className="context-menu-item"
                 onClick={() => {
-                  onMarkWatched?.(watchedKey);
+                  onMarkWatched?.(watchedKey, item);
                   setMenu(null);
                 }}
               >

@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { fetchDiscover, tmdbFetch } from "./api";
 import { dedupeMediaItems } from "./discovery.mjs";
 import { localDate } from "./dates.mjs";
+import { progressKeyOf } from "./historyGroup.mjs";
 import {
   enrichItems,
   entryMediaType,
@@ -34,22 +35,48 @@ async function fetchReleased(fetchPage, needed, signal) {
   return collected;
 }
 
-function recentSources(history, count = 5) {
+const SEED_COUNT = 8;
+const MIN_ENGAGEMENT = 15; // percent watched before a title counts as a signal
+
+const mediaKeyOfRow = (item) => `${item.media_type || "movie"}_${item.id}`;
+
+/**
+ * Seeds for the recommendation shelf: the most recent distinct titles.
+ *
+ * A title that was only opened is a weak signal, so titles the user actually
+ * watched into (or finished) are preferred; the unfiltered list is used only
+ * when nothing has been watched far enough yet, so the shelf is never empty for
+ * a new user.
+ */
+function recentSources(history, { count = SEED_COUNT, progress = {}, watched = {} } = {}) {
   const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
-  const seen = new Set();
-  return [...(history || [])]
+  const rows = [...(history || [])]
     .filter((item) => item?.id && (!item.watchedAt || item.watchedAt > cutoff))
-    .sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0))
-    .filter((item) => {
-      const key = `${item.media_type || "movie"}_${item.id}`;
-      if (seen.has(key)) return false;
+    .sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0));
+
+  const pick = (list) => {
+    const out = [];
+    const seen = new Set();
+    for (const item of list) {
+      const key = mediaKeyOfRow(item);
+      if (seen.has(key)) continue;
       seen.add(key);
-      return true;
-    })
-    .slice(0, count);
+      out.push(item);
+      if (out.length >= count) break;
+    }
+    return out;
+  };
+
+  const engaged = rows.filter((item) => {
+    const key = progressKeyOf(item);
+    return (progress[key] || 0) >= MIN_ENGAGEMENT || !!watched[key];
+  });
+
+  const strong = pick(engaged);
+  return strong.length ? strong : pick(rows);
 }
 
-async function loadRow(row, { needed, apiKey, history, signal }) {
+async function loadRow(row, { needed, apiKey, history, progress, watched, signal }) {
   switch (row.kind) {
     case "discover": {
       const type = row.mediaType === "tv" ? "tv" : "movie";
@@ -148,7 +175,7 @@ async function loadRow(row, { needed, apiKey, history, signal }) {
     }
 
     case "recommended": {
-      const sources = recentSources(history);
+      const sources = recentSources(history, { progress, watched });
       if (!sources.length) return [];
       const watchedKeys = new Set(
         (history || []).map((entry) => `${entry.media_type || "movie"}_${entry.id}`),
@@ -201,12 +228,20 @@ async function loadRow(row, { needed, apiKey, history, signal }) {
  * @param {object} options   { needed, apiKey, offline, history, enabled }
  * @returns {{items: Array, loading: boolean, error: Error|null}}
  */
-export function useHomeRow(row, { needed, apiKey, offline, history, enabled = true }) {
+export function useHomeRow(
+  row,
+  { needed, apiKey, offline, history, progress = {}, watched = {}, enabled = true },
+) {
   const [state, setState] = useState({ items: [], loading: true, error: null });
   const runRef = useRef(0);
-  // Only the recommendation shelf reads the watch history; every other shelf
-  // must not refetch when a new title is watched.
-  const historySignal = row?.id === "recommended" ? (history || []).length : 0;
+  // Only the recommendation shelf reads the watch history, and it refetches
+  // when its seeds change — not merely when the history grows.
+  const historySignal =
+    row?.id === "recommended"
+      ? recentSources(history, { progress, watched })
+          .map(mediaKeyOfRow)
+          .join(",")
+      : "";
   const signature = `${row?.id}|${needed}|${apiKey ? "key" : "nokey"}|${
     offline ? "off" : "on"
   }|${historySignal}`;
@@ -219,7 +254,14 @@ export function useHomeRow(row, { needed, apiKey, offline, history, enabled = tr
     const run = ++runRef.current;
     const controller = new AbortController();
     setState((previous) => ({ ...previous, loading: true, error: null }));
-    loadRow(row, { needed, apiKey, history, signal: controller.signal })
+    loadRow(row, {
+      needed,
+      apiKey,
+      history,
+      progress,
+      watched,
+      signal: controller.signal,
+    })
       .then((items) => {
         if (run === runRef.current) setState({ items, loading: false, error: null });
       })

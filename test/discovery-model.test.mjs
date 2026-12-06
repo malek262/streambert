@@ -117,7 +117,9 @@ test("maps the model onto TMDB discover parameters", () => {
 });
 
 test("released-only caps the release date at today", () => {
-  const today = new Date().toISOString().slice(0, 10);
+  // The app compares against the user's local day, so the test must too.
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const query = new URLSearchParams(
     buildDiscoverQuery("tv", toTmdbFilters(createModel(), "tv", 1)),
   );

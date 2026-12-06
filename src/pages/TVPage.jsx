@@ -1365,10 +1365,15 @@ export default function TVPage({
           const ep = episodes.find((e) => e.episode_number === i);
           if (ep && isUnreleased(ep.air_date)) continue;
         }
-        onMarkWatched?.(`tv_${item.id}_s${seasonNum}e${i}`);
+        onMarkWatched?.(`tv_${item.id}_s${seasonNum}e${i}`, {
+          ...details,
+          media_type: "tv",
+          season: seasonNum,
+          episode: i,
+        });
       }
     },
-    [seasons, selectedSeason, currentSeasonEpisodes, item.id, onMarkWatched],
+    [seasons, selectedSeason, currentSeasonEpisodes, item.id, onMarkWatched, details],
   );
 
   const markSeasonUnwatched = useCallback(
@@ -2059,7 +2064,15 @@ export default function TVPage({
                   <button
                     className="btn btn-ghost"
                     style={{ marginLeft: "auto" }}
-                    onClick={() => onMarkWatched?.(currentProgressKey)}
+                    onClick={() =>
+                      onMarkWatched?.(currentProgressKey, {
+                        ...details,
+                        media_type: "tv",
+                        season: selectedSeason,
+                        episode: selectedEp?.episode_number,
+                        episodeName: selectedEp?.name,
+                      })
+                    }
                   >
                     ✓ {t("tv.player.markWatched")}
                   </button>
@@ -2895,7 +2908,15 @@ export default function TVPage({
           hasProgress={(progress?.[epMenu.pk] ?? 0) > 0}
           watchedLabel={t("tv.contextMenu.markWatched")}
           unwatchedLabel={t("tv.contextMenu.markUnwatched")}
-          onMarkWatched={() => onMarkWatched?.(epMenu.pk)}
+          onMarkWatched={() =>
+            onMarkWatched?.(epMenu.pk, {
+              ...details,
+              media_type: "tv",
+              season: epMenu.season ?? selectedSeason,
+              episode: epMenu.episode,
+              episodeName: epMenu.episodeName,
+            })
+          }
           onMarkUnwatched={() => onMarkUnwatched?.(epMenu.pk)}
           onMarkNotStarted={() => {
             onMarkUnwatched?.(epMenu.pk);
@@ -2995,7 +3016,14 @@ const EpisodeCard = memo(function EpisodeCard({
         e.preventDefault();
         e.stopPropagation();
         if (!restricted && !epUnreleased)
-          onContextMenu({ x: e.clientX, y: e.clientY, pk });
+          onContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            pk,
+            season: selectedSeason,
+            episode: ep.episode_number,
+            episodeName: ep.name,
+          });
       }}
       style={epUnreleased ? { cursor: "default" } : undefined}
     >

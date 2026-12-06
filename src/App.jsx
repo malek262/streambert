@@ -82,6 +82,11 @@ export default function App() {
   const [progress, setProgress] = useState(() => storage.get("progress") || {});
   const [history, setHistory] = useState(() => storage.get("history") || []);
   const [watched, setWatched] = useState(() => storage.get("watched") || {});
+  // Metadata for whatever was marked watched, so the library can list it
+  // without asking TMDB about every id.
+  const [watchedItems, setWatchedItems] = useState(
+    () => storage.get(STORAGE_KEYS.WATCHED_ITEMS) || {},
+  );
   // Titles the user removed from Continue Watching. Cleared again as soon as
   // new progress arrives for them, so the row is a view of the data, not a
   // second copy of it.
@@ -946,19 +951,80 @@ export default function App() {
     }
   }, []); // no deps needed
 
-  const markWatched = useCallback((key) => {
+  const markWatched = useCallback((key, item = null) => {
     setWatched((prev) => {
+      if (prev[key]) return prev;
       const next = { ...prev, [key]: true };
       storage.set("watched", next);
+      return next;
+    });
+    if (!item || item.id == null) return;
+    setWatchedItems((prev) => {
+      const next = {
+        ...prev,
+        [key]: {
+          id: item.id,
+          media_type: item.media_type === "tv" ? "tv" : "movie",
+          title: item.title || item.name || "",
+          poster_path: item.poster_path || null,
+          backdrop_path: item.backdrop_path || null,
+          season: item.season != null ? Number(item.season) : null,
+          episode: item.episode != null ? Number(item.episode) : null,
+          episodeName: item.episodeName || null,
+          year:
+            String(item.release_date || item.first_air_date || "").slice(0, 4) || null,
+          vote_average: Number.isFinite(Number(item.vote_average))
+            ? Number(item.vote_average)
+            : null,
+          watchedAt: Date.now(),
+        },
+      };
+      storage.set(STORAGE_KEYS.WATCHED_ITEMS, next);
       return next;
     });
   }, []);
 
   const markUnwatched = useCallback((key) => {
     setWatched((prev) => {
+      if (!prev[key]) return prev;
       const next = { ...prev };
       delete next[key];
       storage.set("watched", next);
+      return next;
+    });
+    setWatchedItems((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      storage.set(STORAGE_KEYS.WATCHED_ITEMS, next);
+      return next;
+    });
+  }, []);
+
+  /** Clear every watched flag of a title (all seasons and episodes). */
+  const unmarkWatchedGroup = useCallback((group) => {
+    const base = `${group.media_type}_${group.id}`;
+    const owns = (key) => key === base || key.startsWith(`${base}_s`);
+    setWatched((prev) => {
+      const next = {};
+      let changed = false;
+      for (const [key, value] of Object.entries(prev)) {
+        if (owns(key)) changed = true;
+        else next[key] = value;
+      }
+      if (!changed) return prev;
+      storage.set("watched", next);
+      return next;
+    });
+    setWatchedItems((prev) => {
+      const next = {};
+      let changed = false;
+      for (const [key, value] of Object.entries(prev)) {
+        if (owns(key)) changed = true;
+        else next[key] = value;
+      }
+      if (!changed) return prev;
+      storage.set(STORAGE_KEYS.WATCHED_ITEMS, next);
       return next;
     });
   }, []);
@@ -1227,6 +1293,8 @@ export default function App() {
                 onMarkUnwatched={markUnwatched}
                 onRemoveHistoryGroup={removeHistoryGroup}
                 onDismissContinue={dismissContinue}
+                watchedItems={watchedItems}
+                onUnmarkWatchedGroup={unmarkWatchedGroup}
                 onBrowse={() => navigate("home")}
               />
             )}

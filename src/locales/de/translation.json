@@ -33,7 +33,8 @@
     "tabs": {
       "history": "",
       "continue": "",
-      "watchlist": ""
+      "watchlist": "",
+      "watched": ""
     },
     "filters": {
       "all": "",
@@ -56,12 +57,18 @@
       "watchlist": {
         "title": "",
         "text": ""
+      },
+      "watched": {
+        "title": "",
+        "text": ""
       }
     },
     "browse": "",
     "clearFilters": "",
     "lastEpisode": "",
-    "openLatest": ""
+    "openLatest": "",
+    "markUnwatched": "",
+    "untitled": ""
   },
   "blocked": {
     "title": "",

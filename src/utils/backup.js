@@ -12,6 +12,7 @@ export const BACKUP_KEYS = [
   "history",
   "progress",
   "watched",
+  "watchedItems",
   // UI / layout preferences
   "homeRowOrder",
   "homeRowVisible",

@@ -8,6 +8,7 @@ import { useMdblistRatings } from "../utils/mdblist";
 import { isRestricted } from "../utils/ageRating";
 import { storage, STORAGE_KEYS } from "../utils/storage";
 import useHistoryGenres from "../utils/useHistoryGenres";
+import useWatchedItems from "../utils/useWatchedItems";
 import { formatRelative } from "../utils/relativeTime.mjs";
 import {
   filterGroups,
@@ -16,7 +17,7 @@ import {
   progressKeyOf,
 } from "../utils/historyGroup.mjs";
 
-const TABS = ["history", "continue", "watchlist"];
+const TABS = ["watched", "history", "continue", "watchlist"];
 const HISTORY_FILTERS = ["all", "series", "movies", "documentaries"];
 
 export default function LibraryPage({
@@ -31,6 +32,8 @@ export default function LibraryPage({
   onMarkUnwatched,
   onRemoveHistoryGroup,
   onDismissContinue,
+  watchedItems,
+  onUnmarkWatchedGroup,
   onBrowse,
 }) {
   const { t, i18n } = useTranslation();
@@ -72,11 +75,19 @@ export default function LibraryPage({
   );
   const { ratings: historyRatings } = useMdblistRatings(historyItems);
 
+  // ── Watched: everything that carries a watched flag ───────────────────────
+  const watchedGroups = useWatchedItems(watched, watchedItems, history, apiKey);
+  const watchedRatingItems = useMemo(
+    () => watchedGroups.map((group) => ({ id: group.id, media_type: group.media_type })),
+    [watchedGroups],
+  );
+  const { ratings: watchedRatings } = useMdblistRatings(watchedRatingItems);
+
   // ── Ratings for every card on the page ────────────────────────────────────
   const gridItems = useMemo(() => [...inProgress, ...saved], [inProgress, saved]);
   const ratedItems = useMemo(
-    () => [...gridItems, ...historyItems],
-    [gridItems, historyItems],
+    () => [...gridItems, ...historyItems, ...watchedRatingItems],
+    [gridItems, historyItems, watchedRatingItems],
   );
   const { ratingsMap, ageLimitSetting } = useRatings(ratedItems, apiKey);
   const { ratings: gridRatings } = useMdblistRatings(gridItems);
@@ -164,6 +175,72 @@ export default function LibraryPage({
     );
   };
 
+  const renderWatchedCard = (group) => {
+    const isSeries = group.media_type === "tv";
+    const meta = [
+      group.year,
+      isSeries ? t("common.series") : t("common.movie"),
+      isSeries
+        ? t("library.episodesWatched", { count: group.episodeCount })
+        : null,
+      isSeries && group.lastSeason != null && group.lastEpisode != null
+        ? t("library.lastEpisode", {
+            season: group.lastSeason,
+            episode: group.lastEpisode,
+          })
+        : null,
+      group.watchedAt ? relative(group.watchedAt) : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
+    const rating = getRatingForItem(
+      { id: group.id, media_type: group.media_type },
+      ratingsMap,
+    );
+
+    return (
+      <MediaCard
+        key={group.key}
+        item={{
+          id: group.id,
+          media_type: group.media_type,
+          title: group.title || t("library.untitled"),
+          poster_path: group.poster_path,
+          backdrop_path: group.backdrop_path,
+          release_date: !isSeries && group.year ? `${group.year}-01-01` : undefined,
+          first_air_date: isSeries && group.year ? `${group.year}-01-01` : undefined,
+          vote_average: group.vote_average,
+          season: group.lastSeason,
+          episode: group.lastEpisode,
+          episodeName: group.lastEpisodeName,
+        }}
+        meta={meta}
+        watched={watched}
+        ageRating={rating.cert}
+        restricted={isRestricted(rating.minAge, ageLimitSetting)}
+        imdbRating={watchedRatings[group.key]?.imdb?.value ?? null}
+        onClick={() =>
+          onSelect({
+            id: group.id,
+            media_type: group.media_type,
+            title: group.title,
+            poster_path: group.poster_path,
+            season: group.lastSeason,
+            episode: group.lastEpisode,
+            episodeName: group.lastEpisodeName,
+          })
+        }
+        menuItems={[
+          {
+            label: t("library.markUnwatched"),
+            onClick: () => onUnmarkWatchedGroup(group),
+          },
+        ]}
+      />
+    );
+  };
+
   const renderWatchlistCard = (item) => {
     const type = item.media_type === "tv" ? "tv" : "movie";
     const key = `${type}_${item.id}`;
@@ -210,11 +287,13 @@ export default function LibraryPage({
               >
                 {t(`library.tabs.${id}`)}
                 <span className="library-tab__count">
-                  {id === "history"
-                    ? groups.all.length
-                    : id === "continue"
-                      ? inProgress.length
-                      : saved.length}
+                  {id === "watched"
+                    ? watchedGroups.length
+                    : id === "history"
+                      ? groups.all.length
+                      : id === "continue"
+                        ? inProgress.length
+                        : saved.length}
                 </span>
               </button>
             ))}
@@ -246,6 +325,20 @@ export default function LibraryPage({
           </div>
         )}
       </div>
+
+      {tab === "watched" && (
+        <div className="library-section">
+          {watchedGroups.length === 0 ? (
+            emptyState(
+              "library.empty.watched.title",
+              "library.empty.watched.text",
+              browseButton,
+            )
+          ) : (
+            <div className="library-grid">{watchedGroups.map(renderWatchedCard)}</div>
+          )}
+        </div>
+      )}
 
       {tab === "history" && (
         <div className="library-section">

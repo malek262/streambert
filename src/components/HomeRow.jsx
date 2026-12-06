@@ -36,6 +36,8 @@ export default function HomeRow({
     apiKey,
     offline,
     history,
+    progress,
+    watched,
     enabled: !isContinue,
   });
 
