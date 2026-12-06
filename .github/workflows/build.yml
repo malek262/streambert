@@ -68,12 +68,35 @@ jobs:
         run: npm test
       - name: Build Linux packages
         run: npm run dist:linux
-      - name: Upload Linux artifacts
+      # One artifact per package format, so each one downloads on its own
+      # instead of pulling every Linux build inside a single archive.
+      # compression-level 0 stores the already-compressed packages as they are:
+      # no second compression pass, so the download is as fast as possible.
+      - name: Upload Linux AppImage
         uses: actions/upload-artifact@v4
         with:
-          name: linux-artifacts
-          path: |
-            dist/*.AppImage
-            dist/*.deb
-            dist/*.rpm
-            dist/*.pacman
+          name: linux-appimage
+          path: dist/*.AppImage
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload Linux DEB
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb
+          path: dist/*.deb
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload Linux RPM
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-rpm
+          path: dist/*.rpm
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload Linux Pacman
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-pacman
+          path: dist/*.pacman
+          if-no-files-found: error
+          compression-level: 0
