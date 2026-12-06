@@ -4,6 +4,7 @@ import MediaCard from "./MediaCard";
 import ContinueCard from "./ContinueCard";
 import Rail from "./Rail";
 import Shelf from "./Shelf";
+import ShelfHeader from "./ShelfHeader";
 import TrendingCarousel from "./TrendingCarousel";
 import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { useMdblistRatings } from "../utils/mdblist";
