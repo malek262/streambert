@@ -847,9 +847,11 @@ export default function App() {
           id: item.id,
           title: item.title || item.name,
           poster_path: item.poster_path,
+          backdrop_path: item.backdrop_path || null,
           media_type: mt,
           vote_average: item.vote_average,
           year: (item.release_date || item.first_air_date || "").slice(0, 4),
+          addedAt: Date.now(),
         };
         showToast(i18n.t("app.toast.addedToWatchlist"));
         setSavedOrder((prev) => {
@@ -957,20 +959,6 @@ export default function App() {
       const next = { ...prev };
       delete next[key];
       storage.set("watched", next);
-      return next;
-    });
-  }, []);
-
-  const removeHistory = useCallback((item) => {
-    setHistory((prev) => {
-      const next = prev.filter((h) => {
-        if (h.id !== item.id || h.media_type !== item.media_type) return true;
-        if (item.media_type === "tv") {
-          return !(h.season === item.season && h.episode === item.episode);
-        }
-        return false;
-      });
-      storage.set("history", next);
       return next;
     });
   }, []);
@@ -1237,9 +1225,9 @@ export default function App() {
                 watched={watched}
                 onMarkWatched={markWatched}
                 onMarkUnwatched={markUnwatched}
-                onRemoveHistory={removeHistory}
                 onRemoveHistoryGroup={removeHistoryGroup}
                 onDismissContinue={dismissContinue}
+                onBrowse={() => navigate("home")}
               />
             )}
             {page === "settings" && (

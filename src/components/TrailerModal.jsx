@@ -60,7 +60,7 @@ const EMBED_ERRORS = new Set([2, 5, 100, 101, 150, 153]);
 export default function TrailerModal({ trailerKey, title, onClose }) {
   const { t } = useTranslation();
   const webviewRef = useRef(null);
-  const startedRef = useRef(false);
+  const navigatedRef = useRef(false);
   const [started, setStarted] = useState(false);
   const [failed, setFailed] = useState(false);
   const [stuck, setStuck] = useState(false);
@@ -81,44 +81,72 @@ export default function TrailerModal({ trailerKey, title, onClose }) {
     const wv = webviewRef.current;
     if (!wv || failed) return undefined;
 
-    let ready = false;
-    startedRef.current = false;
+    let visible = false;
+    navigatedRef.current = false;
 
-    // The bridge belongs to the embed document, so it is installed on every
-    // `dom-ready`; the navigation itself happens exactly once.
-    const kick = () => {
+    // Showing the guest is what matters; the player messages only drive error
+    // detection, so a silent player can never leave a playing trailer hidden.
+    const show = () => {
+      if (visible) return;
+      visible = true;
+      setStarted(true);
+    };
+
+    const inject = () => {
       try {
         wv.executeJavaScript(BRIDGE_JS).catch(() => {});
       } catch {
         /* guest not attached yet */
       }
-      if (startedRef.current) return;
-      startedRef.current = true;
+    };
+
+    // One navigation only: `dom-ready` fires for every document the guest
+    // loads, including the one this call causes.
+    const navigate = () => {
+      if (navigatedRef.current) return;
       try {
         const loading = wv.loadURL(embedUrl(trailerKey, true), {
           httpReferrer: EMBED_REFERRER,
         });
+        navigatedRef.current = true;
         if (loading && typeof loading.catch === "function") {
           loading.catch(() => setFailed(true));
         }
       } catch {
         // Not attached yet: `dom-ready` starts it.
-        startedRef.current = false;
       }
     };
 
-    const onDomReady = () => kick();
+    const onDomReady = () => {
+      if (!navigatedRef.current) {
+        navigate();
+        return;
+      }
+      // The embed document is parsed. The bridge lives in this document, and
+      // the guest can be shown over the poster from here on — waiting for a
+      // player message would leave a playing trailer invisible.
+      inject();
+      show();
+    };
 
-    const onConsole = (event) => {
-      const message = String(event?.message || "");
+    const onFinishLoad = () => {
+      if (navigatedRef.current) show();
+    };
+
+    // Electron has shipped both shapes for this event: an object carrying
+    // `message`, and positional `(event, level, message, …)` arguments.
+    const onConsole = (...args) => {
+      const first = args[0];
+      const message = String(
+        (first && typeof first === "object" && first.message) || args[2] || "",
+      );
       if (message.startsWith("__trailer:error:")) {
         const code = Number(message.slice("__trailer:error:".length));
         if (EMBED_ERRORS.has(code)) setFailed(true);
         return;
       }
       if (message.startsWith("__trailer:ready") || message.startsWith("__trailer:state:")) {
-        ready = true;
-        setStarted(true);
+        show();
       }
     };
 
@@ -142,18 +170,20 @@ export default function TrailerModal({ trailerKey, title, onClose }) {
     // A player that never reports in is not necessarily broken, so this only
     // offers the escape hatch instead of hiding the embed.
     const watchdog = setTimeout(() => {
-      if (!ready) setStuck(true);
+      if (!visible) setStuck(true);
     }, 9000);
 
     wv.addEventListener("dom-ready", onDomReady);
+    wv.addEventListener("did-finish-load", onFinishLoad);
     wv.addEventListener("console-message", onConsole);
     wv.addEventListener("did-fail-load", onFailLoad);
     wv.addEventListener("will-navigate", onWillNavigate);
     // The guest can finish about:blank before this effect runs.
-    kick();
+    navigate();
     return () => {
       clearTimeout(watchdog);
       wv.removeEventListener("dom-ready", onDomReady);
+      wv.removeEventListener("did-finish-load", onFinishLoad);
       wv.removeEventListener("console-message", onConsole);
       wv.removeEventListener("did-fail-load", onFailLoad);
       wv.removeEventListener("will-navigate", onWillNavigate);

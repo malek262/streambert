@@ -42,7 +42,6 @@ import {
   DownloadIcon,
   WatchedIcon,
   TrailerIcon,
-  RatingShieldIcon,
   RatingLockIcon,
   SourceIcon,
   ShieldBlockIcon,
@@ -72,6 +71,7 @@ import {
   getRatingCountry,
 } from "../utils/ageRating";
 import CastSection from "../components/CastSection";
+import Rail from "../components/Rail";
 import SimilarSection from "../components/SimilarSection";
 import DetailBackdrop from "../components/DetailBackdrop";
 import { useCredits } from "../utils/useCredits";
@@ -1003,15 +1003,7 @@ export default function MoviePage({
             )}
           </div>
           <div className="detail-info">
-            <div className="detail-type">{t("common.movie")}</div>
             <div className="detail-title">{title}</div>
-            <div className="genres">
-              {displayGenres.map((g) => (
-                <span key={g.id} className="genre-tag">
-                  {g.name}
-                </span>
-              ))}
-            </div>
             <div className="detail-meta">
               <PrimaryRating ratings={mdblistRatings} fallback={displayScore} />
               {year && <span>{year}</span>}
@@ -1019,33 +1011,16 @@ export default function MoviePage({
               {d.original_language && (
                 <span>{d.original_language?.toUpperCase()}</span>
               )}
+              {rating.cert && (
+                <span
+                  className={`detail-cert${restricted ? " detail-cert--restricted" : ""}`}
+                  title={restricted ? t("movie.inappropriateAge") : undefined}
+                >
+                  {restricted && <RatingLockIcon size={11} />}
+                  {rating.cert}
+                </span>
+              )}
             </div>
-            <RatingsPanel
-              ratings={mdblistRatings}
-              score={mdblistScore}
-              loading={mdblistRatingsLoading}
-              exclude={
-                primaryRatingSource(mdblistRatings) || (displayScore ? "tmdb" : null)
-              }
-            />
-            {rating.cert && (
-              <div
-                className={`age-rating-pill${restricted ? " age-rating-pill--restricted" : ""}`}
-              >
-                {restricted ? (
-                  <RatingLockIcon size={13} />
-                ) : (
-                  <RatingShieldIcon size={13} />
-                )}
-                <span className="age-rating-pill-cert">{rating.cert}</span>
-                {restricted && (
-                  <span className="age-rating-pill-label">
-                    {t("movie.inappropriateAge")}
-                  </span>
-                )}
-              </div>
-            )}
-            <p className="detail-overview">{displayOverview}</p>
             {!isWatched && displayPct > 0 && (
               <div className="progress-bar-row" style={{ marginBottom: 12 }}>
                 <div className="progress-bar-outer">
@@ -1135,6 +1110,22 @@ export default function MoviePage({
               <button className="btn btn-ghost" onClick={onBack}>
                 <BackIcon /> {t("movie.back")}
               </button>
+            </div>
+            <p className="detail-overview">{displayOverview}</p>
+            <RatingsPanel
+              ratings={mdblistRatings}
+              score={mdblistScore}
+              loading={mdblistRatingsLoading}
+              exclude={
+                primaryRatingSource(mdblistRatings) || (displayScore ? "tmdb" : null)
+              }
+            />
+            <div className="genres">
+              {displayGenres.map((g) => (
+                <span key={g.id} className="genre-tag">
+                  {g.name}
+                </span>
+              ))}
             </div>
           </div>
         </div>
@@ -1544,7 +1535,7 @@ export default function MoviePage({
       {collection && onSelect && (
         <div className="section">
           <div className="section-title">{collection.name}</div>
-          <div className="scroll-row">
+          <Rail label={collection.name}>
             {collection.parts.map((part) => {
               const pk = `movie_${part.id}`;
               const isCurrent = part.id === item.id;
@@ -1562,7 +1553,7 @@ export default function MoviePage({
                 />
               );
             })}
-          </div>
+          </Rail>
         </div>
       )}
 

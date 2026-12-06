@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import MediaCard from "./MediaCard";
+import ContinueCard from "./ContinueCard";
+import Rail from "./Rail";
 import Shelf from "./Shelf";
 import TrendingCarousel from "./TrendingCarousel";
 import { useRatings, getRatingForItem } from "../utils/useRatings";
@@ -118,6 +120,27 @@ export default function HomeRow({
   };
 
   if (!isContinue && !loading && items.length === 0) return null;
+
+  // Continue Watching is a strip of wide cards: what you were watching, how far
+  // you got, and one control to take it off the row.
+  if (isContinue) {
+    return (
+      <div className="section">
+        <ShelfHeader title={title} />
+        <Rail label={title}>
+          {items.slice(0, 20).map((item) => (
+            <ContinueCard
+              key={item._pk || `${item.media_type}_${item.id}`}
+              item={item}
+              progress={progress[item._pk] || 0}
+              onClick={() => onSelect(item)}
+              onRemove={onDismissContinue}
+            />
+          ))}
+        </Rail>
+      </div>
+    );
+  }
 
   if (viewMode === "carousel" && items.length >= 5) {
     return (

@@ -128,7 +128,6 @@ export default function HeroCarousel({ items = [], onSelect }) {
       <div className="hero-gradient" />
 
       <div className="hero-content" key={current.id ?? active}>
-        <div className="hero-type">{t("home.heroType")}</div>
         <div className="hero-title">{current.title || current.name}</div>
         <div className="hero-meta">
           {hasImdb ? (
@@ -156,6 +155,28 @@ export default function HeroCarousel({ items = [], onSelect }) {
             {t("home.moreInfo")}
           </button>
         </div>
+        {count > 1 && (
+          <div className="hero-segments" role="tablist" aria-label={t("home.heroType")}>
+            {slides.map((slide, index) => (
+              <button
+                key={slide.id ?? index}
+                type="button"
+                role="tab"
+                aria-selected={index === active}
+                aria-label={slide.title || slide.name}
+                className={`hero-segment${index === active ? " hero-segment--active" : ""}`}
+                onClick={() => setActive(index)}
+              >
+                {index === active && (
+                  <span
+                    className="hero-segment__fill"
+                    style={{ animationDuration: `${AUTOPLAY_MS}ms` }}
+                  />
+                )}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {count > 1 && (
@@ -174,38 +195,6 @@ export default function HeroCarousel({ items = [], onSelect }) {
           >
             <ChevronRightIcon size={22} />
           </button>
-
-          <div className="hero-rail" role="tablist">
-            {slides.map((slide, index) => (
-              <button
-                key={slide.id ?? index}
-                role="tab"
-                aria-selected={index === active}
-                aria-label={slide.title || slide.name}
-                className={`hero-thumb${index === active ? " hero-thumb--active" : ""}`}
-                onClick={() => setActive(index)}
-              >
-                {slide.poster_path ? (
-                  <img
-                    src={imgUrl(slide.poster_path, "w185")}
-                    alt=""
-                    loading="lazy"
-                    draggable={false}
-                  />
-                ) : (
-                  <span className="hero-thumb__fallback">
-                    {(slide.title || slide.name || "?").slice(0, 1)}
-                  </span>
-                )}
-                {index === active && (
-                  <span
-                    className="hero-thumb__progress"
-                    style={{ animationDuration: `${AUTOPLAY_MS}ms` }}
-                  />
-                )}
-              </button>
-            ))}
-          </div>
         </>
       )}
     </section>

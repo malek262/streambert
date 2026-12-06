@@ -52,7 +52,6 @@ import {
   DownloadIcon,
   WatchedIcon,
   TrailerIcon,
-  RatingShieldIcon,
   RatingLockIcon,
   SourceIcon,
   ShieldBlockIcon,
@@ -1957,15 +1956,7 @@ export default function TVPage({
                 )}
               </div>
               <div className="detail-info">
-                <div className="detail-type">{t("common.series")}</div>
                 <div className="detail-title">{title}</div>
-                <div className="genres">
-                  {displayGenres.map((g) => (
-                    <span key={g.id} className="genre-tag">
-                      {g.name}
-                    </span>
-                  ))}
-                </div>
                 <div className="detail-meta">
                   <PrimaryRating ratings={mdblistRatings} fallback={displayScore} />
                   {year && <span>{year}</span>}
@@ -1980,34 +1971,16 @@ export default function TVPage({
                     </span>
                   )}
                   <span>{status}</span>
+                  {rating.cert && (
+                    <span
+                      className={`detail-cert${restricted ? " detail-cert--restricted" : ""}`}
+                      title={restricted ? t("tv.ageRestrictedSetting") : undefined}
+                    >
+                      {restricted && <RatingLockIcon size={11} />}
+                      {rating.cert}
+                    </span>
+                  )}
                 </div>
-                <RatingsPanel
-                  ratings={mdblistRatings}
-                  score={mdblistScore}
-                  loading={mdblistRatingsLoading}
-                  exclude={
-                    primaryRatingSource(mdblistRatings) ||
-                    (displayScore ? "tmdb" : null)
-                  }
-                />
-                {rating.cert && (
-                  <div
-                    className={`age-rating-pill${restricted ? " age-rating-pill--restricted" : ""}`}
-                  >
-                    {restricted ? (
-                      <RatingLockIcon size={13} />
-                    ) : (
-                      <RatingShieldIcon size={13} />
-                    )}
-                    <span className="age-rating-pill-cert">{rating.cert}</span>
-                    {restricted && (
-                      <span className="age-rating-pill-label">
-                        {t("tv.ageRestrictedSetting")}
-                      </span>
-                    )}
-                  </div>
-                )}
-                <p className="detail-overview">{displayOverview}</p>
                 <div className="detail-actions">
                   {trailerKey &&
                     (restricted ? (
@@ -2033,6 +2006,23 @@ export default function TVPage({
                   <button className="btn btn-ghost" onClick={onBack}>
                     <BackIcon /> {t("tv.back")}
                   </button>
+                </div>
+                <p className="detail-overview">{displayOverview}</p>
+                <RatingsPanel
+                  ratings={mdblistRatings}
+                  score={mdblistScore}
+                  loading={mdblistRatingsLoading}
+                  exclude={
+                    primaryRatingSource(mdblistRatings) ||
+                    (displayScore ? "tmdb" : null)
+                  }
+                />
+                <div className="genres">
+                  {displayGenres.map((g) => (
+                    <span key={g.id} className="genre-tag">
+                      {g.name}
+                    </span>
+                  ))}
                 </div>
               </div>
             </div>

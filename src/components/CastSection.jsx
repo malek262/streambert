@@ -1,9 +1,10 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { imgUrl } from "../utils/api";
-import { ChevronLeftIcon, ChevronRightIcon } from "./Icons";
+import Rail from "./Rail";
+import { ChevronRightIcon } from "./Icons";
 
-const ROW_SIZE = 14;
+const ROW_SIZE = 16;
 
 const normalizeCastPerson = (person) => {
   if (Array.isArray(person.roles)) {
@@ -75,13 +76,13 @@ function CrewGroup({ title, people }) {
 }
 
 /**
- * Cast, inline on the detail page: one row of round portraits, with a "more"
- * control that unfolds the rest and the crew. No modal, no extra click.
+ * Cast, inline on the detail page: a rail of round portraits, with a header
+ * toggle that unfolds everyone plus the crew. No modal, no extra click, and no
+ * pseudo-item in the rail.
  */
 export default function CastSection({ cast = [], crew = [], creators = [] }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
-  const railRef = useRef(null);
 
   const people = useMemo(() => dedupeById(cast.map(normalizeCastPerson)), [cast]);
   const directors = useMemo(
@@ -109,18 +110,12 @@ export default function CastSection({ cast = [], crew = [], creators = [] }) {
     );
   }, []);
 
-  const scroll = useCallback((direction) => {
-    const rail = railRef.current;
-    if (!rail) return;
-    rail.scrollBy({ left: direction * rail.clientWidth * 0.8, behavior: "smooth" });
-  }, []);
-
   if (!people.length && !directors.length && !writers.length && !creators.length) {
     return null;
   }
 
+  // Expanded, the whole cast is shown in the rail; collapsed, the first page.
   const row = expanded ? people : people.slice(0, ROW_SIZE);
-  const hidden = people.length - row.length;
 
   return (
     <section className="section cast-inline">
@@ -140,35 +135,20 @@ export default function CastSection({ cast = [], crew = [], creators = [] }) {
         )}
       </div>
 
-      {people.length > 0 && (
-        <div className="cast-rail-wrap">
-          <button
-            className="cast-rail-btn cast-rail-btn--left"
-            onClick={() => scroll(-1)}
-            aria-label={t("common.previous")}
-          >
-            <ChevronLeftIcon size={18} />
-          </button>
-          <div className="cast-rail" ref={railRef}>
+      {people.length > 0 &&
+        (expanded ? (
+          <div className="cast-grid">
             {row.map((person) => (
               <PersonAvatar key={person.id} person={person} onOpen={openPerson} />
             ))}
-            {hidden > 0 && (
-              <button className="cast-avatar cast-avatar--more" onClick={() => setExpanded(true)}>
-                <span className="cast-avatar__photo">+{hidden}</span>
-                <span className="cast-avatar__name">{t("cast.more")}</span>
-              </button>
-            )}
           </div>
-          <button
-            className="cast-rail-btn cast-rail-btn--right"
-            onClick={() => scroll(1)}
-            aria-label={t("common.next")}
-          >
-            <ChevronRightIcon size={18} />
-          </button>
-        </div>
-      )}
+        ) : (
+          <Rail className="cast-rail" label={t("cast.cast")}>
+            {row.map((person) => (
+              <PersonAvatar key={person.id} person={person} onOpen={openPerson} />
+            ))}
+          </Rail>
+        ))}
 
       {expanded && (
         <div className="cast-crew">

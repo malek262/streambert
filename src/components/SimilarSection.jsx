@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import MediaCard from "./MediaCard";
+import Rail from "./Rail";
 import { useSimilar } from "../utils/useSimilar";
 import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { useMdblistRatings } from "../utils/mdblist";
@@ -26,13 +27,15 @@ export default function SimilarSection({
     <section className="section">
       <div className="section-title">{t("detail.moreLikeThis")}</div>
       {loading && !items.length ? (
-        <div className="scroll-row">
-          {Array.from({ length: 6 }, (_, index) => (
-            <div className="shelf-skeleton" key={index} />
-          ))}
+        <div className="rail">
+          <div className="rail-track">
+            {Array.from({ length: 6 }, (_, index) => (
+              <div className="shelf-skeleton" key={index} />
+            ))}
+          </div>
         </div>
       ) : (
-        <div className="scroll-row">
+        <Rail label={t("detail.moreLikeThis")}>
           {items.map((item) => {
             const key = `${item.media_type === "tv" ? "tv" : "movie"}_${item.id}`;
             const rating = getRatingForItem(item, ratingsMap);
@@ -50,7 +53,7 @@ export default function SimilarSection({
               />
             );
           })}
-        </div>
+        </Rail>
       )}
     </section>
   );

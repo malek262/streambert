@@ -44,13 +44,6 @@
     "searchPlaceholder": "Search your history…",
     "noMatches": "Nothing in your history matches that.",
     "episodesWatched": "{{count}} episodes watched",
-    "lastWatched": "Last watched {{date}}",
-    "season": "Season {{number}}",
-    "specials": "Specials",
-    "seasonWatched": "{{watched}} / {{total}} watched",
-    "episode": "Episode {{number}}",
-    "expand": "Show episodes",
-    "collapse": "Hide episodes",
     "empty": {
       "history": {
         "title": "Nothing watched yet",
@@ -64,7 +57,11 @@
         "title": "Your watchlist is empty",
         "text": "Save a title from its page to keep it here."
       }
-    }
+    },
+    "browse": "Browse trending",
+    "clearFilters": "Clear filters",
+    "lastEpisode": "S{{season}} · E{{episode}}",
+    "openLatest": "Open latest episode"
   },
   "blocked": {
     "title": "Ads & Trackers Blocked",
@@ -1061,15 +1058,13 @@
   "mediaCard": {
     "noImage": "No Image",
     "unreleased": "🔒 Unreleased",
-    "badgeSoon": "SOON",
-    "badgeAnime": "ANIME",
-    "badgeTV": "TV",
-    "badgeHD": "HD",
     "markWatched": "✓ Mark as Watched",
     "markUnwatched": "↩ Mark as Unwatched",
     "imdbRating": "IMDb {{rating}}",
     "tmdbRating": "TMDB {{rating}}",
-    "removeFromContinue": "Remove from Continue Watching"
+    "removeFromContinue": "Remove from Continue Watching",
+    "anime": "Anime",
+    "moreActions": "More actions"
   },
   "trending": {
     "ageRestricted": "Age-restricted",
@@ -1294,5 +1289,8 @@
   },
   "detail": {
     "moreLikeThis": "More like this"
+  },
+  "continue": {
+    "watchedPercent": "{{percent}}% watched"
   }
 }

@@ -43,13 +43,6 @@
     "searchPlaceholder": "",
     "noMatches": "",
     "episodesWatched": "",
-    "lastWatched": "",
-    "season": "",
-    "specials": "",
-    "seasonWatched": "",
-    "episode": "",
-    "expand": "",
-    "collapse": "",
     "empty": {
       "history": {
         "title": "",
@@ -63,7 +56,11 @@
         "title": "",
         "text": ""
       }
-    }
+    },
+    "browse": "",
+    "clearFilters": "",
+    "lastEpisode": "",
+    "openLatest": ""
   },
   "blocked": {
     "title": "",
@@ -796,13 +793,11 @@
   "mediaCard": {
     "noImage": "",
     "unreleased": "",
-    "badgeSoon": "",
-    "badgeAnime": "",
-    "badgeTV": "",
-    "badgeHD": "",
     "markWatched": "",
     "markUnwatched": "",
-    "removeFromContinue": ""
+    "removeFromContinue": "",
+    "anime": "",
+    "moreActions": ""
   },
   "trending": {
     "ageRestricted": "",
@@ -1028,5 +1023,8 @@
       "catalogFallbackLimit": "",
       "catalogLimit": ""
     }
+  },
+  "continue": {
+    "watchedPercent": ""
   }
 }
