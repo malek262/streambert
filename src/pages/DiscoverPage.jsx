@@ -1090,6 +1090,7 @@ export default function DiscoverPage({
                   imdbRating={imdb}
                   onToggleSave={onToggleSave}
                   isSaved={isSaved ? isSaved(item) : false}
+                  watchedTitles={rowFilterSets?.watchedKeys || null}
                   menuItems={
                     onHideTitle
                       ? [

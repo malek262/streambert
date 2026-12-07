@@ -1171,8 +1171,9 @@ export default function App() {
     [history],
   );
 
-  // Season → episode counts for the series in the library, so a finished
-  // episode can advance to the next one instead of dropping the show.
+  // Season → episode counts for the series that can actually advance: only the
+  // shows whose latest episode is finished need a lookup, so a large library
+  // does not trigger a request per series.
   const continueCandidates = useMemo(() => {
     const seen = new Set();
     const out = [];
@@ -1181,10 +1182,14 @@ export default function App() {
       const showKey = `tv_${row.id}`;
       if (seen.has(showKey)) continue;
       seen.add(showKey);
+      const pct = progress[row._pk];
+      const finished = !!watched[row._pk] || (pct != null && pct >= 98);
+      if (!finished) continue;
       out.push({ id: row.id, media_type: "tv" });
+      if (out.length >= 40) break;
     }
     return out;
-  }, [historyWithKeys]);
+  }, [historyWithKeys, progress, watched]);
   const seasonCounts = useSeasonCounts(continueCandidates, apiKey);
 
   /**

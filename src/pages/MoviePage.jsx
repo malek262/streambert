@@ -319,6 +319,7 @@ export default function MoviePage({
     playing,
     progressKey,
     isAsync: sourceIsAsync(playerSource),
+    playerSource,
     webviewRef,
     pipWebContentsIdRef,
   });

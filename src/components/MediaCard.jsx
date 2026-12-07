@@ -41,6 +41,7 @@ const MediaCard = memo(function MediaCard({
   reason = null,
   onToggleSave,
   isSaved = false,
+  watchedTitles = null,
 }) {
   const { t } = useTranslation();
   const title = item.title || item.name;
@@ -69,7 +70,11 @@ const MediaCard = memo(function MediaCard({
   const isStarted =
     isTV &&
     !isWatched &&
-    Object.keys(watched || {}).some((key) => key.startsWith(`tv_${item.id}_s`));
+    (watchedTitles
+      ? watchedTitles.has(`tv_${item.id}`)
+      : Object.keys(watched || {}).some((key) =>
+          key.startsWith(`tv_${item.id}_s`),
+        ));
   const canMarkWatched = !isTV || (item.season != null && item.episode != null);
 
   const [menu, setMenu] = useState(null);

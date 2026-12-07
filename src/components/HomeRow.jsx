@@ -160,6 +160,7 @@ export default function HomeRow({
         reason={item._reason?.title || null}
         onToggleSave={onToggleSave}
         isSaved={isSaved ? isSaved(item) : false}
+        watchedTitles={rowFilterSets?.watchedKeys || null}
       />
     );
   };

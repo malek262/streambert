@@ -127,7 +127,8 @@ function sanitizePreferences(webPreferences = {}) {
     if (key in webPreferences) delete webPreferences[key];
   }
   webPreferences.contextIsolation = true;
-  webPreferences.sandbox = webPreferences.sandbox ?? true;
+  // `sandbox` is deliberately left alone: the <webview> tag decides it per
+  // source, and one provider refuses to start inside a sandboxed frame.
   webPreferences.webviewTag = false;
   webPreferences.spellcheck = false;
   return webPreferences;

@@ -1402,6 +1402,7 @@ export default function TVPage({
     playing,
     progressKey: currentProgressKey,
     isAsync,
+    playerSource,
     webviewRef,
     pipWebContentsIdRef,
   });
@@ -1854,6 +1855,15 @@ export default function TVPage({
     },
     [d, selectedSeason, onHistory],
   );
+
+  // "Watch Now" in the hero opens this page with `autoplay`: start the episode
+  // the page selected instead of waiting for a second click.
+  const autoplayRequested = useRef(!!item.autoplay);
+  useEffect(() => {
+    if (!autoplayRequested.current || !selectedEp || playing || restricted) return;
+    autoplayRequested.current = false;
+    playEpisode(selectedEp);
+  }, [selectedEp, playing, restricted, playEpisode]);
 
   const nextEp = useMemo(() => {
     if (!selectedEp || !currentSeasonEpisodes) return null;

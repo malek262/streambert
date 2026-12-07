@@ -40,6 +40,7 @@ export default function usePlayerSeek({
   playing,
   progressKey,
   isAsync,
+  playerSource,
   webviewRef,
   pipWebContentsIdRef,
 }) {
@@ -86,10 +87,13 @@ export default function usePlayerSeek({
 
   useEffect(() => {
     if (!playing || !progressKey || isAsync) return undefined;
-    if (resumedKeyRef.current === progressKey) return undefined;
+    // Switching source remounts the guest and restarts the video at 0, so the
+    // resume has to be applied again for the new source.
+    const attemptKey = `${progressKey}|${playerSource || ""}`;
+    if (resumedKeyRef.current === attemptKey) return undefined;
     const resumeAt = Number(storage.get("dlTime_" + progressKey)) || 0;
     if (resumeAt < RESUME_MIN_SECONDS) return undefined;
-    resumedKeyRef.current = progressKey;
+    resumedKeyRef.current = attemptKey;
 
     let cancelled = false;
     let attempts = 0;
@@ -115,7 +119,7 @@ export default function usePlayerSeek({
       if (timer) clearTimeout(timer);
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
-  }, [playing, progressKey, isAsync, seek]);
+  }, [playing, progressKey, isAsync, playerSource, seek]);
 
   return { seek, toast };
 }

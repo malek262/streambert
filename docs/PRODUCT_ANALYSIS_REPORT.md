@@ -20,7 +20,9 @@ Security posture is decent for an Electron app that embeds pirated streaming sit
 
 **Three field-reported defects, confirmed in code** (added after the first review): Continue Watching cards on Home have no width constraint and are sized by their text, so a single card can span most of the row (B20); watched titles are never filtered out of the Hero or of any row except Recommended, and the Hero always shows the same first 8 trending movies (A8); and "Watched" and "History" are two independent models, so a title marked watched — manually or automatically — appears in the Watched tab with a checkmark while History has no row for it (A9).
 
-**Verdict:** a strong, unusually broad v1 with an excellent theming and source layer. Fix the resume/next-up/storage trio and the security quartet, then invest in a real ranking layer and the discovery surfaces (Top 10, "Because you watched", hover preview, person pages) that competitors use to make browsing feel personal.
+**Verdict (original):** a strong, unusually broad v1 with an excellent theming and source layer. Fix the resume/next-up/storage trio and the security quartet, then invest in a real ranking layer and the discovery surfaces (Top 10, "Because you watched", hover preview, person pages) that competitors use to make browsing feel personal.
+
+**Status:** the P0 set and most of P1 are implemented on `feat/player-sources`; §11 lists every finding with its state, the evidence that it changed, and what is deliberately left for P2.
 
 ---
 
@@ -359,3 +361,88 @@ Tests: 20 files, all pure logic (parsers, matchers, grouping, sorting, discovery
 ## Appendix E — Verification notes
 
 Confirmed by reading code: all findings in sections 9.1 and 9.2 except where marked. A8, A9 and B20 were reported from the running app by the owner and then confirmed in code; the cited lines are the exact causes. Not verified (would need runtime checks): renderer memory behaviour under the 256 MB cap, actual request counts on a cold cache, light-theme scrim correctness, MDBList cache eviction order, and the exact behaviour of `localFilters.mjs` in list mode.
+
+---
+
+## 11. Implementation Status (2026-12-07)
+
+Everything below was implemented on `feat/player-sources` and is covered by
+`npm test` (180 tests), `npm run lint` (0 errors) and the CI workflow
+(`quality`, `linux`, `macos`, `windows`).
+
+### 11.1 Must-have (P0)
+
+| # | Status | What changed |
+|---|---|---|
+| A1 | **Done** | `src/utils/usePlayerSeek.js` seeks the provider's own `<video>` through the new `seek-video-progress` IPC (`src/ipc/player.js`), which walks every frame like the progress query does. Resume fires once per key for non-async sources, shows a "Resumed at mm:ss" toast and stays silent when the provider already resumed. The same seek powers ±90 s skip buttons on every source. |
+| A2 | **Done** | `src/utils/nextUp.mjs` computes the next episode from TMDB season counts (`src/utils/useSeasonCounts.js`, 7-day cache). `App.jsx` keeps a series in Continue Watching when its latest episode is finished and a next episode exists; `ContinueCard` shows "Next up · S1 · E2" and opens that episode. |
+| A3 | **Done** | `storage.set` now returns a boolean, evicts the rebuildable caches on `QuotaExceededError` and retries, and reports anything that still fails through a `streambert:storage-error` event that App renders as a banner. User data is mirrored to an atomic `user-state.json` in `userData` (`src/ipc/userState.js`) and restored by `hydrateUserState()` when localStorage lost it. |
+| A4 | **Done** | History is no longer a 100-row array: the watch-event store is pruned by age (2 years) and size (4000 events) while always keeping the newest event of every title (`pruneEvents`). |
+| A5 | **Done** | Update downloads require HTTPS, land in a private `mkdtemp` directory instead of a predictable `/tmp` name, are verified against a `<asset>.sha256` manifest when the release publishes one, and the AppImage replacement script is written with `O_EXCL` + 0700 inside that directory. |
+| A6 | **Done** | `HomeRow` renders an error state with a retry button; a failed trending fetch shows a banner and falls back to the stale cache; failures are written to the local diagnostics log. |
+| A7 | **Done** | `src/ipc/webviewGuard.js` validates `src` (http/https only, no private hosts), strips `nodeIntegration`, `webSecurity`, `preload` and friends, restricts the partition, and denies every permission except `fullscreen`. `open-pip-window` validates its URL the same way. |
+| A8 | **Done** | `src/utils/watchedFilter.mjs` filters watched/started titles from the Hero, every Home row, Discover and Search at render time (no refetch), with a Hide-watched setting (`watched` / `started` / `off`) and a per-title "Hide from Home" action. |
+| A9 | **Done** | `src/utils/watchEvents.mjs` is the single store: `played`, `marked` and `auto` events, from which history, watched flags and watched records are derived. Every mark path now writes an event with its item, auto-mark passes the episode/movie object, and the History tab says so when history is disabled. |
+
+### 11.2 Defects (B1–B20)
+
+| # | Status | What changed |
+|---|---|---|
+| B1 | **Done** | Hero mixes movies and series, rotates through a 20-title pool once a day, and "Watch Now" opens the title with `autoplay` while "More Info" only opens it. |
+| B2 | **Done** | Top Rated "View all" opens a mixed movies+series category. |
+| B3 | **Done** | `src/utils/recommendation.mjs`: taste profile (genres, decades, languages with engagement weighting and time decay), scoring, MMR diversification, exclusion of seen titles and a "Because you watched X" reason on each card. |
+| B4 | **Done** | `pruneResumeTimes()` drops `dlTime_*` keys that no longer belong to an event or a progress entry. |
+| B5 | **Done** | Auto-mark uses a 95 % runtime threshold (seconds threshold kept as fallback) and marking watched clears the stale progress percentage. |
+| B6 | **Done** | `useRatings` no longer falls back to a localStorage API key that does not exist. |
+| B7 | **Done** | `needed` is debounced and only grows, so resizing no longer aborts and refetches every row. |
+| B8 | **Partial** | Rows below the fold are not mounted until they approach the viewport, so their age-rating lookups no longer fire on a cold start. Ratings are still fetched per visible card (TMDB has no batch endpoint). |
+| B9 | **Done** | The card menu is clamped to the viewport, has `role="menu"` / `role="menuitem"`, focuses its first entry, supports arrow keys and closes on Escape. |
+| B10 | **Done** | Search returns people (with a person page), pages through results, shows an error state and filters watched titles. |
+| B11 | **Done (model) / Partial (UI)** | The discover model and TMDB mapping gained keywords, people, companies, certification, release type and TV status/type, and sorts are validated per media type. The builder exposes keywords; the other new filters are model-level only. |
+| B12 | **Done** | Watchlist "Top rated" sorts by the IMDb rating the cards show, with TMDB as fallback. |
+| B13 | **Partial** | The documentary genre backfill cap went from 60 to 200 titles per session; it is still not persisted into the event store. |
+| B14 | **Done** | Hero autoplay honours `prefers-reduced-motion` and the app's reduce-animations toggle. |
+| B15 | **Partial** | Genres, languages and countries are fetched from TMDB and cached (built-ins as offline fallback). Networks and providers stay curated. |
+| B16 | **Not done** | Global state still lives in `App.jsx`; this is the P2 store refactor. |
+| B17 | **Not done** | `TVPage.jsx` is still one large file (P2 decomposition). |
+| B18 | **Done** | `open-path`, `show-in-folder`, `file-exists` and `scan-directory` are confined to the folders the app manages; the scheduled-backup path must be absolute and outside system directories; the pop-out URL is validated. |
+| B19 | **Done** | CSP meta tag on the app renderer; `approve` and `scripts` were removed from `dependencies`. `hls.js` stays pinned at 1.5.17 on purpose. |
+| B20 | **Done** | `.rail-track > .cw-card` has a fixed 300 px width, and `.cw-card__info` clamps and ellipsizes its text. |
+
+### 11.3 Improvements (P1)
+
+| Item | Status |
+|---|---|
+| Recommendation v2 with explainability | **Done** (see B3) |
+| Row vocabulary | **Partial**: Top 10 ranked row added; "New & Popular" and "Leaving soon" not built |
+| Hover preview and card quick actions | **Partial**: watchlist toggle, hide-from-home and mark-watched are on the card; no hover video preview |
+| Person pages and keyword discovery | **Done** (`src/pages/PersonPage.jsx`, keyword filter in the builder) |
+| Library depth | **Partial**: search works on every tab, history can be cleared with confirmation, export/import already existed; no bulk actions or per-tab sorting |
+| Performance | **Partial**: lazy rows, `content-visibility` on long grids, debounced capacity; no list virtualization |
+| Playback controls | **Partial**: ±90 s skip on every source; no speed/quality/track pickers for the app-owned players |
+| Engineering hygiene | **Partial**: ESLint + Prettier, lint and test gates in CI, Windows build job, unused deps removed; no file decomposition or typecheck |
+| Observability without telemetry | **Done**: rotating local log in `userData/logs`, "Export diagnostics" in Settings |
+| Docs and assets | **Partial**: README structure and commands refreshed; `screenshots/` still shows the pre-redesign UI |
+
+### 11.4 Deliberately not implemented (P2)
+
+Optional account sync, profiles and parental PIN, in-player speed/quality/track
+controls, an upcoming-episode calendar, a download queue with pause/resume, and
+the `App.jsx` / `TVPage.jsx` / `SettingsPage.jsx` decomposition. They need
+product decisions (sync provider, profile model) or a refactor budget that
+would put the P0 fixes at risk.
+
+### 11.5 New code that needs review attention
+
+- `src/utils/watchEvents.mjs`, `watchStore.js` — the single store and its
+  migration; the Library "Remove from history" action now also clears the
+  watched flags of that title, because they are the same record.
+- `src/utils/watchedFilter.mjs` — row filtering; `started` mode hides anything
+  already played, which is what the recommendation row always did.
+- `src/utils/nextUp.mjs`, `useSeasonCounts.js` — Next Up uses TMDB season
+  counts, so anime with AniList virtual seasons can be off by a season.
+- `src/ipc/webviewGuard.js` — unknown player hosts are still allowed when they
+  are public https origins (providers change domains often); the block that
+  matters is the scheme and private-address one.
+- `src/ipc/userState.js` — a second copy of the user data in `userData`;
+  localStorage always wins on restore.

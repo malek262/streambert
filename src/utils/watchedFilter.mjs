@@ -43,9 +43,10 @@ export function buildHistoryTitleKeys(history = []) {
 export function seenState(item, sets = {}) {
   const key = titleKeyOf(item);
   if (!key) return "none";
-  if (sets.hiddenKeys?.has(key)) return "hidden";
-  if (sets.watchedKeys?.has(key)) return "watched";
-  if (sets.historyKeys?.has(key)) return "started";
+  const { hiddenKeys, watchedKeys, historyKeys } = sets || {};
+  if (hiddenKeys?.has(key)) return "hidden";
+  if (watchedKeys?.has(key)) return "watched";
+  if (historyKeys?.has(key)) return "started";
   return "none";
 }
 
@@ -68,6 +69,6 @@ export function shouldHideFromRows(item, sets = {}, mode = "watched") {
 /** Filter a row of items, keeping the order. */
 export function filterRowItems(items, sets = {}, mode = "watched") {
   if (!Array.isArray(items)) return [];
-  if (mode === "off" && !sets.hiddenKeys?.size) return items;
+  if (mode === "off" && !sets?.hiddenKeys?.size) return items;
   return items.filter((item) => !shouldHideFromRows(item, sets, mode));
 }
