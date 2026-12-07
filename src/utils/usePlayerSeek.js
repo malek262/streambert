@@ -60,7 +60,7 @@ export default function usePlayerSeek({
       if (playerSource && sourceSupportsSeekCommands(playerSource) && wv) {
         try {
           const target = relative ? `__CURRENT__ + ${Number(seconds) || 0}` : `${Number(seconds) || 0}`;
-          const result = await wv.executeJavaScript(`
+          await wv.executeJavaScript(`
             (() => {
               const v = document.querySelector('video');
               const current = v ? Number(v.currentTime) || 0 : 0;
@@ -69,14 +69,17 @@ export default function usePlayerSeek({
                 { source: "bingeapi_player_command", command: "seek", value },
                 "*",
               );
-              return { ok: true, currentTime: value, viaCommand: true };
+              return value;
             })()
           `);
-          if (result?.ok) return result;
         } catch {
-          // fall through to the frame walk
+          // the frame walk below is the fallback
         }
+        // The command is best effort: a player that ignores it (or that only
+        // accepts messages from its parent) must still end up at the target, so
+        // the frame walk runs as well. Both seek to the same position.
       }
+
       if (id != null && window.electron?.seekVideoProgress) {
         try {
           return await window.electron.seekVideoProgress({

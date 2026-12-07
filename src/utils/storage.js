@@ -21,6 +21,10 @@ export const CACHE_KEYS = [
   "mdblistRatingsCache",
   "trendingCache",
   "sourceFailoverCache",
+  "homeRowCache",
+  "seasonCountsCache",
+  "discoverTaxonomyCache",
+  "sourceServerCache",
 ];
 
 // User data that must survive a quota failure: mirrored to a JSON file in the

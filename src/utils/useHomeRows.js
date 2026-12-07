@@ -47,10 +47,29 @@ function readRowCache(rowId) {
   return entry.items;
 }
 
+// Only what a card renders: the full TMDB payloads of every row would eat a
+// large share of the 5 MB quota.
+const slimItem = (item) => ({
+  id: item.id,
+  media_type: item.media_type,
+  title: item.title,
+  name: item.name,
+  poster_path: item.poster_path,
+  backdrop_path: item.backdrop_path,
+  vote_average: item.vote_average,
+  popularity: item.popularity,
+  release_date: item.release_date,
+  first_air_date: item.first_air_date,
+  overview: item.overview,
+  genre_ids: item.genre_ids,
+  original_language: item.original_language,
+  _reason: item._reason || null,
+});
+
 function writeRowCache(rowId, items) {
   if (!rowId || !Array.isArray(items) || !items.length) return;
   const store = readRowCacheStore();
-  store[rowId] = { items: items.slice(0, 40), ts: Date.now() };
+  store[rowId] = { items: items.slice(0, 20).map(slimItem), ts: Date.now() };
   const keys = Object.keys(store);
   if (keys.length > ROW_CACHE_MAX) {
     keys
