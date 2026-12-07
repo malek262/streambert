@@ -360,7 +360,12 @@
       "couldNotDelete": "",
       "resetApp": "",
       "irreversible": "",
-      "resetDesc": ""
+      "resetDesc": "",
+      "diagnosticsTitle": "Diagnose",
+      "diagnosticsDesc": "Exportiere ein lokales Protokoll der letzten Fehler und der Speichernutzung. Nichts wird hochgeladen.",
+      "diagnosticsBtn": "Diagnose exportieren",
+      "diagnosticsExported": "Diagnose exportiert",
+      "diagnosticsFailed": "Diagnose konnte nicht exportiert werden"
     },
     "appearance": {
       "title": "",

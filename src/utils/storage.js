@@ -1,4 +1,5 @@
 // localStorage-based persistence (works in both Vite dev and prod)
+import { logger } from "./logger";
 //
 // Every write is checked. A failed write used to disappear into an empty
 // `catch {}`, so a full 5 MB quota silently dropped history, progress and
@@ -64,9 +65,7 @@ function reportStorageError(key, error) {
     message: String(error?.message || error || "unknown error"),
     usage: storage.usage(),
   };
-  if (typeof console !== "undefined") {
-    console.error("[storage] write failed", detail);
-  }
+  logger.error("storage write failed", detail);
   if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent("streambert:storage-error", { detail }),

@@ -5,6 +5,24 @@ on:
     branches: [main, "feat/**"]
 
 jobs:
+  # Lint and unit tests run on every push: they are the gate the report asked
+  # for, and they are cheap compared with a full package build.
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install deps
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+
   build:
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: macos-latest
@@ -29,6 +47,8 @@ jobs:
 
       - name: Install deps
         run: npm ci
+      - name: Unit tests
+        run: npm test
       - name: Build macOS (universal)
         run: npm run dist:mac
 
@@ -39,6 +59,38 @@ jobs:
           path: |
             dist/*.dmg
             dist/*.zip
+
+  windows:
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Cache Electron dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\electron\Cache
+            ~\AppData\Local\electron-builder\Cache
+            node_modules
+          key: windows-electron-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: Build Windows installer
+        run: npm run dist:win
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/*.exe
+          if-no-files-found: error
+          compression-level: 0
 
   linux:
     runs-on: ubuntu-latest

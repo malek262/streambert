@@ -1,3 +1,4 @@
+/* global gc */
 import {
   useState,
   useEffect,
@@ -62,6 +63,7 @@ import {
 import { nextUpForRow } from "./utils/nextUp.mjs";
 import useSeasonCounts from "./utils/useSeasonCounts";
 import { hydrateUserState, pruneResumeTimes } from "./utils/storage";
+import { logger } from "./utils/logger";
 
 // Lazy-loaded pages: each chunk is only downloaded when the user first visits
 const HomePage = lazy(() => import("./pages/HomePage"));
@@ -641,7 +643,8 @@ export default function App() {
           lang: currentLang,
         });
       })
-      .catch(() => {
+      .catch((error) => {
+        logger.warn("trending fetch failed", { message: String(error?.message || error) });
         // Last-known-good: show the stale cache and say so, instead of a blank
         // home page with no explanation.
         if (cacheUsable) {

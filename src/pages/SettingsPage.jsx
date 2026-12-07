@@ -41,6 +41,7 @@ import MdblistSection from "../components/settings/MdblistSection";
 import AddRowModal from "../components/settings/AddRowModal";
 import { collectBackupData, restoreBackupData } from "../utils/backup";
 import { clearWatchEvents } from "../utils/watchStore";
+import { collectDiagnostics, logger } from "../utils/logger";
 import { formatBytes } from "../utils/storage";
 
 // ── Custom Select ─────────────────────────────────────────────────────────────
@@ -3841,6 +3842,28 @@ export default function SettingsPage({
 
   // ── Clean handlers ─────────────────────────────────────────────────────────
 
+  const handleExportDiagnostics = async () => {
+    try {
+      logger.flush();
+      const data = await collectDiagnostics();
+      const blob = new Blob([JSON.stringify(data, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `streambert-diagnostics-${Date.now()}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      return { msg: t("settings.storage.diagnosticsExported") };
+    } catch (error) {
+      logger.error("diagnostics export failed", { message: String(error?.message || error) });
+      return { msg: t("settings.storage.diagnosticsFailed") };
+    }
+  };
+
   const handleClearCache = async () => {
     await clearAppCaches();
     resetRendererCaches();
@@ -4622,6 +4645,18 @@ export default function SettingsPage({
                 buttonLabel={t("settings.storage.clearCacheBtn")}
                 onAction={handleClearCache}
                 sizeLabel={formatBytes(sizes.cache)}
+              />
+            </div>
+
+            <div style={{ height: 1, background: "var(--border)" }} />
+
+            {/* Diagnostics */}
+            <div style={{ padding: "22px 24px" }}>
+              <CleanRow
+                title={t("settings.storage.diagnosticsTitle")}
+                description={t("settings.storage.diagnosticsDesc")}
+                buttonLabel={t("settings.storage.diagnosticsBtn")}
+                onAction={handleExportDiagnostics}
               />
             </div>
 

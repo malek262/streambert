@@ -61,8 +61,10 @@ const streamMeta = new Map(); // url -> { referer, origin, userAgent }
 const STREAM_META_MAX = 50;
 // Header values end up in player command lines / config: strip control chars
 // (no header or option injection via CR/LF) and cap the length.
+// eslint-disable-next-line no-control-regex -- control characters are the point
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
 const cleanHeader = (v, max = 4096) =>
-  typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, max) : "";
+  typeof v === "string" ? v.replace(CONTROL_CHARS, "").slice(0, max) : "";
 
 function hasStreamMeta(url) {
   return streamMeta.has(url);

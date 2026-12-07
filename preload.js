@@ -151,6 +151,10 @@ contextBridge.exposeInMainWorld("electron", {
   loadUserState: () => ipcRenderer.invoke("load-user-state"),
   saveUserState: (data) => ipcRenderer.invoke("save-user-state", data),
   clearUserState: () => ipcRenderer.invoke("clear-user-state"),
+  // Local diagnostics log (never leaves the machine)
+  writeLog: (entries) => ipcRenderer.invoke("write-log", entries),
+  readLog: (limit) => ipcRenderer.invoke("read-log", limit),
+  clearLog: () => ipcRenderer.invoke("clear-log"),
   clearWatchData: () => ipcRenderer.invoke("clear-watch-data"),
   deleteAllDownloads: () => ipcRenderer.invoke("delete-all-downloads"),
   resetApp: () => ipcRenderer.invoke("reset-app"),

@@ -117,7 +117,7 @@ video{width:100%;height:100%;object-fit:contain;display:block}
 <script nonce="${nonce}">
   const video = document.getElementById('v');
   const token = ${jsonForScript(_token)};
-  const proxyFor = (u) => '/proxy?t=' + token + '&url=' + encodeURIComponent(u).replace(/\./g, '%2E');
+  const proxyFor = (u) => '/proxy?t=' + token + '&url=' + encodeURIComponent(u).replace(/[.]/g, '%2E');
   const src = proxyFor(${jsonForScript(config.url || "")});
   const isHls = ${jsonForScript(isHls)};
   const startTime = ${start};

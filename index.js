@@ -52,6 +52,7 @@ const playerIpc = require("./src/ipc/player");
 const discordRpc = require("./src/ipc/discordRpc");
 const userStateIpc = require("./src/ipc/userState");
 const webviewGuard = require("./src/ipc/webviewGuard");
+const diagnosticsIpc = require("./src/ipc/diagnostics");
 
 // -- Ad/tracker block list -----------------------------------------------------
 const BLOCKED_HOSTS = [
@@ -693,6 +694,7 @@ function createWindow() {
 // -- Register all IPC modules --------------------------------------------------
 storageIpc.register();
 userStateIpc.register();
+diagnosticsIpc.register();
 downloadsIpc.register(getMainWindow);
 subtitlesIpc.register({
   getDownloads: downloadsIpc.getDownloads,

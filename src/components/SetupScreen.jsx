@@ -185,7 +185,7 @@ export default function SetupScreen({ onSave, onSkip }) {
             </>
           ) : (
             <>
-              <PlayIcon /> Let's go
+              <PlayIcon /> Let&apos;s go
             </>
           )}
         </button>

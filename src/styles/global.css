@@ -5850,3 +5850,8 @@ html[data-win-titlebar][data-maximized] .main {
     content-visibility: auto;
     contain-intrinsic-size: auto 900px;
 }
+
+.card-save-btn svg {
+    width: 14px;
+    height: 14px;
+}

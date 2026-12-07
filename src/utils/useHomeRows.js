@@ -9,6 +9,7 @@ import { dedupeMediaItems } from "./discovery.mjs";
 import { localDate } from "./dates.mjs";
 import { progressKeyOf } from "./historyGroup.mjs";
 import { filterRowItems } from "./watchedFilter.mjs";
+import { logger } from "./logger";
 import {
   buildTasteProfile,
   rankRecommendations,
@@ -354,6 +355,12 @@ export function useHomeRow(
         // The newest run always settles, so a shelf can never stay in its
         // loading state after an abort.
         if (run !== runRef.current) return;
+        if (error?.name !== "AbortError") {
+          logger.warn("home row failed", {
+            row: row?.id,
+            message: String(error?.message || error),
+          });
+        }
         setState({
           items: [],
           loading: false,

@@ -47,20 +47,19 @@ const CarouselSlot = memo(function CarouselSlot({
   restricted,
   isAnime,
 }) {
-  if (!item) return null;
   const isCenter = offset === 0;
   const abs = Math.abs(offset);
-  const title = item.title || item.name;
-  const year = (item.release_date || item.first_air_date || "").slice(0, 4);
-  const poster = imgUrl(item.poster_path, "w342");
+  const title = item?.title || item?.name;
+  const year = (item?.release_date || item?.first_air_date || "").slice(0, 4);
+  const poster = imgUrl(item?.poster_path, "w342");
 
   const scale = isCenter ? 1 : abs === 1 ? 0.75 : 0.54;
   const opacity = isCenter ? 1 : abs === 1 ? 0.65 : 0.35;
   const tx = offset * 230;
 
   // Stable date comparison — avoids new Date() on every render by caching today
-  const rawDate = item.release_date || item.first_air_date;
-  const isUnreleased = useMemo(() => isUnreleasedItem(item), [rawDate]);
+  const rawDate = item?.release_date || item?.first_air_date;
+  const isUnreleased = useMemo(() => (item ? isUnreleasedItem(item) : false), [item, rawDate]);
 
   const releaseLabel = useMemo(
     () =>
@@ -73,6 +72,10 @@ const CarouselSlot = memo(function CarouselSlot({
         : null,
     [rawDate],
   );
+
+  // The guard has to stay below the hooks: an early return above them makes
+  // the hook order depend on whether a slot is filled.
+  if (!item) return null;
 
   return (
     <div

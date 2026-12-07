@@ -230,7 +230,7 @@ const MediaCard = memo(function MediaCard({
                 onToggleSave(item);
               }}
             >
-              {isSaved ? <BookmarkFillIcon size={14} /> : <BookmarkIcon size={14} />}
+              {isSaved ? <BookmarkFillIcon /> : <BookmarkIcon />}
             </button>
           )}
 

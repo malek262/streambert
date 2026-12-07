@@ -657,8 +657,10 @@ function register(getMainWindow) {
           if (code === 0 && downloads[idx].filePath) {
             try {
               const ext = path.extname(downloads[idx].filePath) || ".mp4";
+              // eslint-disable-next-line no-control-regex -- stripping control characters is the point
+              const UNSAFE_FILENAME_CHARS = /[<>:"/\\|?*\x00-\x1f]/g;
               const safeName = name
-                .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
+                .replace(UNSAFE_FILENAME_CHARS, "")
                 .replace(/\s+/g, " ")
                 .trim();
               if (safeName) {
