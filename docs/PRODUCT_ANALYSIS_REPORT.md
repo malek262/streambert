@@ -432,7 +432,18 @@ the `App.jsx` / `TVPage.jsx` / `SettingsPage.jsx` decomposition. They need
 product decisions (sync provider, profile model) or a refactor budget that
 would put the P0 fixes at risk.
 
-### 11.5 New code that needs review attention
+### 11.5 What the new CI job uncovered
+
+Adding a Windows job (and running tests before every package build) exposed two
+platform bugs that the Linux-only pipeline had hidden:
+
+- `npm test` used `node --test test/*.test.mjs`, a shell glob that never expands
+  on Windows: the suite had never run there. `test/run.mjs` now resolves the
+  files itself.
+- The packaging guard compared `path.relative()` (backslashes on Windows) with
+  the POSIX entries of `build.files` and failed. It is now separator-agnostic.
+
+### 11.6 New code that needs review attention
 
 - `src/utils/watchEvents.mjs`, `watchStore.js` — the single store and its
   migration; the Library "Remove from history" action now also clears the
