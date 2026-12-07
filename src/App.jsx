@@ -1399,6 +1399,8 @@ export default function App() {
                 onOpenCategory={handleOpenCategory}
                 rowFilterSets={rowFilterSets}
                 hideWatchedMode={hideWatchedMode}
+                onToggleSave={toggleSave}
+                isSaved={isSaved}
               />
             )}
             {page === "discover" && selected && (
@@ -1416,6 +1418,8 @@ export default function App() {
                 rowFilterSets={rowFilterSets}
                 hideWatchedMode={hideWatchedMode}
                 onHideTitle={hideTitle}
+                onToggleSave={toggleSave}
+                isSaved={isSaved}
               />
             )}
             {page === "movie" && selected && (

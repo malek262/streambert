@@ -818,7 +818,8 @@
       "koreanTopCinema": "Koreanisches Kino: Top bewertet",
       "koreanDrama": "K-Dramen: Beliebt",
       "koreanRomance": "K-Dramen: Romance",
-      "koreanCrime": "K-Dramen: Krimi & Mystery"
+      "koreanCrime": "K-Dramen: Krimi & Mystery",
+      "top10": "Top 10 heute"
     },
     "offline": {
       "title": "",
@@ -928,7 +929,9 @@
       "mdblistKeyMissing": "",
       "catalogFallback": "",
       "catalogFallbackLimit": "",
-      "catalogLimit": ""
+      "catalogLimit": "",
+      "keyword": "Schlagwort",
+      "keywordPlaceholder": "Schlagwörter suchen (z. B. Zeitschleife)"
     }
   },
   "mediaCard": {

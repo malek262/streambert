@@ -4,10 +4,12 @@ import {
   buildDiscoverQuery,
   dedupeMediaItems,
   discoverPath,
+  DISCOVER_SORTS,
   getDiscoverSorts,
   getDiscoverPresets,
   hasNextPage,
   normalizeDiscoverFilters,
+  TV_DISCOVER_SORTS,
 } from "../src/utils/discovery.mjs";
 
 test("builds movie discovery query with movie date fields", () => {
@@ -125,4 +127,64 @@ test("caps pagination at TMDB's supported maximum", () => {
   assert.equal(hasNextPage(1, 3), true);
   assert.equal(hasNextPage(3, 3), false);
   assert.equal(hasNextPage(500, 999), false);
+});
+
+test("keywords, people, companies and certification reach the query", () => {
+  const query = buildDiscoverQuery("movie", {
+    withKeywords: "9715, 1234",
+    withoutKeywords: "99",
+    withPeople: "6384",
+    withCompanies: "420",
+    certification: "r",
+    certificationCountry: "de",
+    releaseType: "4",
+    page: 2,
+  });
+  const params = new URLSearchParams(query);
+  assert.equal(params.get("with_keywords"), "9715,1234");
+  assert.equal(params.get("without_keywords"), "99");
+  assert.equal(params.get("with_people"), "6384");
+  assert.equal(params.get("with_companies"), "420");
+  assert.equal(params.get("certification"), "R");
+  assert.equal(params.get("certification_country"), "DE");
+  assert.equal(params.get("with_release_type"), "4");
+  assert.equal(params.get("page"), "2");
+});
+
+test("TV status and type are TV-only", () => {
+  const tv = new URLSearchParams(
+    buildDiscoverQuery("tv", { tvStatus: "0", tvType: "2", releaseType: "4" }),
+  );
+  assert.equal(tv.get("with_status"), "0");
+  assert.equal(tv.get("with_type"), "2");
+  assert.equal(tv.get("with_release_type"), null);
+
+  const movie = new URLSearchParams(
+    buildDiscoverQuery("movie", { tvStatus: "0", tvType: "2" }),
+  );
+  assert.equal(movie.get("with_status"), null);
+  assert.equal(movie.get("with_type"), null);
+});
+
+test("a sort that does not belong to the media type falls back", () => {
+  const movie = new URLSearchParams(
+    buildDiscoverQuery("movie", { sortBy: "first_air_date.desc" }),
+  );
+  assert.equal(movie.get("sort_by"), "popularity.desc");
+
+  const tv = new URLSearchParams(
+    buildDiscoverQuery("tv", { sortBy: "revenue.desc" }),
+  );
+  assert.equal(tv.get("sort_by"), "popularity.desc");
+
+  const ok = new URLSearchParams(
+    buildDiscoverQuery("tv", { sortBy: "first_air_date.desc" }),
+  );
+  assert.equal(ok.get("sort_by"), "first_air_date.desc");
+});
+
+test("DISCOVER_SORTS covers both media types", () => {
+  assert.ok(DISCOVER_SORTS.includes("revenue.desc"));
+  assert.ok(DISCOVER_SORTS.includes("first_air_date.desc"));
+  assert.deepEqual(getDiscoverSorts("tv"), TV_DISCOVER_SORTS);
 });

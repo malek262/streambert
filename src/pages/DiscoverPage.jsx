@@ -41,6 +41,7 @@ import {
 import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { isRestricted } from "../utils/ageRating";
 import { filterRowItems } from "../utils/watchedFilter.mjs";
+import useDiscoverTaxonomy from "../utils/useDiscoverTaxonomy";
 
 const LIST_PAGE_SIZE = 60;
 // The catalog endpoint serves up to 100 rows per request.
@@ -119,6 +120,8 @@ export default function DiscoverPage({
   rowFilterSets = null,
   hideWatchedMode = "watched",
   onHideTitle,
+  onToggleSave,
+  isSaved,
 }) {
   const { t } = useTranslation();
   const isList = category?.kind === "mdblist";
@@ -223,13 +226,17 @@ export default function DiscoverPage({
     [isList, listEntries],
   );
 
+  // Genre / language / country vocabularies come from TMDB and fall back to the
+  // built-in lists while offline.
+  const taxonomy = useDiscoverTaxonomy(mediaType === "tv" ? "tv" : "movie", apiKey);
+
   const genres = useMemo(() => {
     // Search results are TMDB-shaped whichever backend answered.
-    if (mode === "search") return mediaType === "tv" ? TV_GENRES : MOVIE_GENRES;
+    if (mode === "search") return taxonomy.genres;
     if (isList) return listGenres;
     if (applied.backend === "mdblist") return mdblistGenres;
-    return mediaType === "tv" ? TV_GENRES : MOVIE_GENRES;
-  }, [applied.backend, isList, listGenres, mdblistGenres, mediaType, mode]);
+    return taxonomy.genres;
+  }, [applied.backend, isList, listGenres, mdblistGenres, taxonomy.genres, mode]);
 
   const presets = useMemo(
     () => getPresets(applied.backend, mediaType === "tv" ? "tv" : "movie"),
@@ -958,6 +965,8 @@ export default function DiscoverPage({
           onReset={reset}
           canReset={Boolean(category?.filters)}
           genres={genres}
+          languageOptions={taxonomy.languages}
+          countryOptions={taxonomy.countries}
           apiKey={apiKey}
           hasMdblistKey={hasKey}
           backend={draft.backend}
@@ -1079,6 +1088,8 @@ export default function DiscoverPage({
                   ageRating={rating.cert}
                   restricted={isRestricted(rating.minAge, ageLimitSetting)}
                   imdbRating={imdb}
+                  onToggleSave={onToggleSave}
+                  isSaved={isSaved ? isSaved(item) : false}
                   menuItems={
                     onHideTitle
                       ? [

@@ -67,6 +67,8 @@ export default function HomePage({
   onDismissContinue,
   onOpenContinue,
   onHideTitle,
+  onToggleSave,
+  isSaved,
   history,
   apiKey,
   onOpenCategory,
@@ -180,6 +182,8 @@ export default function HomePage({
               onDismissContinue={onDismissContinue}
               onOpenContinue={onOpenContinue}
               onHideTitle={onHideTitle}
+              onToggleSave={onToggleSave}
+              isSaved={isSaved}
               onSelect={onSelect}
               onOpenCategory={onOpenCategory}
               viewMode={viewMode}

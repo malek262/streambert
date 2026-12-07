@@ -646,3 +646,114 @@ export function ReleaseStatusPopover({ model, onChange, onRemove, onDone }) {
     </PopoverShell>
   );
 }
+
+/**
+ * Keyword filter: TMDB keywords are the most precise way to describe a mood
+ * ("time loop", "heist") and were missing from the builder.
+ */
+export function KeywordPopover({ model, onChange, onRemove, onDone, apiKey }) {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState([]);
+  const [names, setNames] = useState({});
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const needle = query.trim();
+    if (!needle || !apiKey) {
+      setResults([]);
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const data = await tmdbFetch(
+          `/search/keyword?query=${encodeURIComponent(needle)}`,
+          apiKey,
+        );
+        if (cancelled) return;
+        const rows = (data?.results || []).slice(0, 20);
+        setResults(rows);
+        setNames((prev) => ({
+          ...prev,
+          ...Object.fromEntries(rows.map((row) => [String(row.id), row.name])),
+        }));
+      } catch {
+        if (!cancelled) setResults([]);
+      }
+      if (!cancelled) setLoading(false);
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query, apiKey]);
+
+  const include = model.keywordsInclude || [];
+  const exclude = model.keywordsExclude || [];
+
+  const toggle = (id, bucket) => {
+    const key = String(id);
+    const next = { ...model };
+    const list = next[bucket] || [];
+    next[bucket] = list.includes(key) ? list.filter((entry) => entry !== key) : [...list, key];
+    // A keyword cannot be included and excluded at the same time.
+    const other = bucket === "keywordsInclude" ? "keywordsExclude" : "keywordsInclude";
+    next[other] = (next[other] || []).filter((entry) => entry !== key);
+    onChange(next);
+  };
+
+  return (
+    <PopoverShell
+      title={t("discover.builder.keyword")}
+      kind={t("discover.builder.content")}
+      onRemove={onRemove}
+      onDone={onDone}
+    >
+      <input
+        className="db-input"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder={t("discover.builder.keywordPlaceholder")}
+      />
+      {loading && <div className="db-hint">{t("discover.loadingMore")}</div>}
+      <div className="db-choice-list">
+        {results.map((row) => {
+          const key = String(row.id);
+          const isInclude = include.includes(key);
+          const isExclude = exclude.includes(key);
+          return (
+            <div className="db-choice" key={key}>
+              <span className="db-choice__label">{row.name}</span>
+              <span className="db-choice__actions">
+                <button
+                  type="button"
+                  className={`db-chip-toggle${isInclude ? " active" : ""}`}
+                  onClick={() => toggle(key, "keywordsInclude")}
+                >
+                  {t("discover.builder.is")}
+                </button>
+                <button
+                  type="button"
+                  className={`db-chip-toggle${isExclude ? " active" : ""}`}
+                  onClick={() => toggle(key, "keywordsExclude")}
+                >
+                  {t("discover.builder.isNot")}
+                </button>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {(include.length > 0 || exclude.length > 0) && (
+        <div className="db-hint">
+          {[
+            ...include.map((id) => `${t("discover.builder.is")} ${names[id] || id}`),
+            ...exclude.map((id) => `${t("discover.builder.isNot")} ${names[id] || id}`),
+          ].join(" · ")}
+        </div>
+      )}
+    </PopoverShell>
+  );
+}

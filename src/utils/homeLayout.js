@@ -13,6 +13,9 @@ import { storage } from "./storage";
 export const HOME_ROWS = [
   { id: "recommended", label: "Recommended for You" },
   { id: "continue", label: "Continue Watching" },
+  // Ranked row with numerals: the one shelf every competitor has and this app
+  // was missing.
+  { id: "top10", label: "Top 10 Today", labelKey: "home.rows.top10" },
   { id: "trendingMovies", label: "Trending Movies" },
   { id: "trendingTV", label: "Trending Series" },
   { id: "topRated", label: "Top Rated" },

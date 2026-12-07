@@ -6,6 +6,7 @@ import Rail from "./Rail";
 import Shelf from "./Shelf";
 import ShelfHeader from "./ShelfHeader";
 import TrendingCarousel from "./TrendingCarousel";
+import { imgUrl } from "../utils/api";
 import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { useMdblistRatings } from "../utils/mdblist";
 import { isRestricted } from "../utils/ageRating";
@@ -26,6 +27,8 @@ export default function HomeRow({
   onDismissContinue,
   onOpenContinue,
   onHideTitle,
+  onToggleSave,
+  isSaved,
   onSelect,
   onOpenCategory,
   viewMode,
@@ -155,6 +158,8 @@ export default function HomeRow({
             : []
         }
         reason={item._reason?.title || null}
+        onToggleSave={onToggleSave}
+        isSaved={isSaved ? isSaved(item) : false}
       />
     );
   };
@@ -196,6 +201,37 @@ export default function HomeRow({
               onClick={() => (onOpenContinue || onSelect)(item)}
               onRemove={onDismissContinue}
             />
+          ))}
+        </Rail>
+      </div>
+    );
+  }
+
+  // Top 10 is a ranked strip: big numerals, no meta line.
+  if (row.id === "top10") {
+    return (
+      <div className="section">
+        <ShelfHeader title={title} onViewAll={viewAll || undefined} />
+        <Rail label={title} className="rail--ranked">
+          {items.slice(0, 10).map((item, index) => (
+            <button
+              type="button"
+              className="rank-card"
+              key={`${item.media_type || "movie"}_${item.id}`}
+              onClick={() => onSelect(item)}
+              aria-label={item.title || item.name}
+            >
+              <span className="rank-card__num" aria-hidden="true">
+                {index + 1}
+              </span>
+              <span className="rank-card__poster">
+                {item.poster_path ? (
+                  <img src={imgUrl(item.poster_path, "w342")} alt="" loading="lazy" />
+                ) : (
+                  <span className="rank-card__placeholder">{item.title || item.name}</span>
+                )}
+              </span>
+            </button>
           ))}
         </Rail>
       </div>

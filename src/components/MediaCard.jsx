@@ -2,7 +2,14 @@ import { useState, useEffect, useRef, useCallback, memo } from "react";
 import { useTranslation } from "react-i18next";
 import { imgUrl, isAnimeContent } from "../utils/api";
 import { isUnreleasedItem } from "../utils/dates.mjs";
-import { FilmIcon, TVIcon, WatchedIcon, RatingLockIcon } from "./Icons";
+import {
+  FilmIcon,
+  TVIcon,
+  WatchedIcon,
+  RatingLockIcon,
+  BookmarkIcon,
+  BookmarkFillIcon,
+} from "./Icons";
 import { ImdbIcon, TmdbIcon } from "./BrandIcons";
 
 const MENU_WIDTH = 200;
@@ -32,6 +39,8 @@ const MediaCard = memo(function MediaCard({
   menuItems = [],
   meta,
   reason = null,
+  onToggleSave,
+  isSaved = false,
 }) {
   const { t } = useTranslation();
   const title = item.title || item.name;
@@ -205,6 +214,24 @@ const MediaCard = memo(function MediaCard({
               )}
               <span className="card-rating__value">{ratingValue.toFixed(1)}</span>
             </div>
+          )}
+
+          {onToggleSave && !isUnreleased && (
+            <button
+              type="button"
+              className={`card-save-btn${isSaved ? " card-save-btn--on" : ""}`}
+              aria-label={
+                isSaved ? t("movie.saved") : t("movie.save")
+              }
+              title={isSaved ? t("movie.saved") : t("movie.save")}
+              aria-pressed={isSaved}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleSave(item);
+              }}
+            >
+              {isSaved ? <BookmarkFillIcon size={14} /> : <BookmarkIcon size={14} />}
+            </button>
           )}
 
           {hasMenu && !isUnreleased && (

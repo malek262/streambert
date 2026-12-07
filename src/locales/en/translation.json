@@ -872,7 +872,8 @@
       "genreCrimeTv": "Crime & Mystery Series",
       "genreComedyTv": "Comedy Series",
       "genreSciFiTv": "Sci-Fi & Fantasy Series",
-      "genreAnimationTv": "Animated Series"
+      "genreAnimationTv": "Animated Series",
+      "top10": "Top 10 Today"
     },
     "offline": {
       "title": "No internet connection",
@@ -1087,7 +1088,9 @@
       "imdbRatingHint": "IMDb rating (0–10) of the titles in this list.",
       "mdblistKeyMissing": "No MDBList API key: showing TMDB results for these filters.",
       "catalogFallback": "The MDBList catalog is unavailable right now: showing TMDB results instead.",
-      "catalogFallbackLimit": "Your MDBList plan allows {{limit}} different catalog queries per 7 days: showing TMDB results instead."
+      "catalogFallbackLimit": "Your MDBList plan allows {{limit}} different catalog queries per 7 days: showing TMDB results instead.",
+      "keyword": "Keyword",
+      "keywordPlaceholder": "Search keywords (e.g. time loop)"
     },
     "listTotal": "{{count}} titles in this list"
   },

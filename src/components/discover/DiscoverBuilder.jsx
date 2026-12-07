@@ -12,6 +12,7 @@ import {
   COUNTRY_CHOICES,
   FlagPopover,
   GenrePopover,
+  KeywordPopover,
   LANGUAGE_CHOICES,
   NETWORK_CHOICES,
   ProvidersPopover,
@@ -23,6 +24,7 @@ import {
 
 const FILTER_LABELS = {
   genre: "discover.builder.genre",
+  keyword: "discover.builder.keyword",
   releaseDate: "discover.builder.releaseDate",
   rating: "discover.builder.rating",
   score: "discover.builder.score",
@@ -65,6 +67,16 @@ function describe(filter, t, ctx) {
       if (values.to) return `${t("discover.builder.until")} ${values.to}`;
       return "";
     }
+    case "keyword": {
+      const parts = [];
+      if (values.include.length) {
+        parts.push(`${t("discover.builder.is")} ${values.include.join(", ")}`);
+      }
+      if (values.exclude.length) {
+        parts.push(`${t("discover.builder.isNot")} ${values.exclude.join(", ")}`);
+      }
+      return parts.join(" · ");
+    }
     case "rating":
     case "score":
       return range(values.min, values.max);
@@ -72,13 +84,15 @@ function describe(filter, t, ctx) {
       return `≥ ${Number(values.min).toLocaleString()}`;
     case "language":
       return (
-        LANGUAGE_CHOICES.find((entry) => entry.value === values.value)?.label ||
-        values.value
+        (ctx.languageOptions || LANGUAGE_CHOICES).find(
+          (entry) => entry.value === values.value,
+        )?.label || values.value
       );
     case "country":
       return (
-        COUNTRY_CHOICES.find((entry) => entry.value === values.value)?.label ||
-        values.value
+        (ctx.countryOptions || COUNTRY_CHOICES).find(
+          (entry) => entry.value === values.value,
+        )?.label || values.value
       );
     case "network":
       return (
@@ -122,6 +136,8 @@ export default function DiscoverBuilder({
   onReset,
   canReset,
   genres,
+  languageOptions = null,
+  countryOptions = null,
   apiKey,
   hasMdblistKey,
   backend,
@@ -162,8 +178,14 @@ export default function DiscoverBuilder({
   );
 
   const active = useMemo(
-    () => activeFilters(model, { genreNames, mediaType }),
-    [model, genreNames, mediaType],
+    () =>
+      activeFilters(model, {
+        genreNames,
+        mediaType,
+        languageOptions,
+        countryOptions,
+      }),
+    [model, genreNames, mediaType, languageOptions, countryOptions],
   );
 
   const activeByKey = useMemo(
@@ -258,6 +280,8 @@ export default function DiscoverBuilder({
     switch (key) {
       case "genre":
         return <GenrePopover {...common} genres={genres || []} />;
+      case "keyword":
+        return <KeywordPopover {...common} apiKey={apiKey} />;
       case "releaseDate":
         return <ReleaseDatePopover {...common} />;
       case "rating":
@@ -310,7 +334,7 @@ export default function DiscoverBuilder({
             {...common}
             title={t("discover.builder.language")}
             kind={t("discover.builder.content")}
-            options={LANGUAGE_CHOICES}
+            options={languageOptions?.length ? languageOptions : LANGUAGE_CHOICES}
             valueKey="language"
           />
         );
@@ -320,7 +344,7 @@ export default function DiscoverBuilder({
             {...common}
             title={t("discover.builder.country")}
             kind={t("discover.builder.content")}
-            options={COUNTRY_CHOICES}
+            options={countryOptions?.length ? countryOptions : COUNTRY_CHOICES}
             valueKey="country"
           />
         );
@@ -546,7 +570,11 @@ export default function DiscoverBuilder({
             {chips.map(({ key, filter }) => {
               const label = t(labels[key]);
               const summary = filter
-                ? describe(filter, t, { providerNames })
+                ? describe(filter, t, {
+                    providerNames,
+                    languageOptions,
+                    countryOptions,
+                  })
                 : "";
               const isOpen = openKey === key;
               return (

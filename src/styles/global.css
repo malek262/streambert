@@ -5719,3 +5719,134 @@ html[data-win-titlebar][data-maximized] .main {
     font-size: var(--fs-label);
     color: var(--text2);
 }
+
+/* ── Top 10 ranked row ───────────────────────────────────────────────────── */
+.rail-track > .rank-card {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: flex-end;
+    gap: 0;
+    width: 220px;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+    scroll-snap-align: start;
+}
+
+.rank-card__num {
+    font-family: var(--font-display);
+    font-size: 120px;
+    line-height: 0.8;
+    color: var(--surface3);
+    -webkit-text-stroke: 2px var(--border);
+    flex-shrink: 0;
+    width: 76px;
+    text-align: right;
+    transition: color var(--dur-base) var(--ease);
+}
+
+.rank-card:hover .rank-card__num,
+.rank-card:focus-visible .rank-card__num {
+    color: var(--red);
+}
+
+.rank-card__poster {
+    position: relative;
+    display: block;
+    width: 140px;
+    aspect-ratio: 2 / 3;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--surface3);
+    box-shadow: var(--shadow-md, 0 8px 20px rgba(0, 0, 0, 0.45));
+    transition: transform var(--dur-base) var(--ease);
+}
+
+.rank-card:hover .rank-card__poster,
+.rank-card:focus-visible .rank-card__poster {
+    transform: scale(1.04);
+}
+
+.rank-card__poster img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.rank-card__placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    padding: var(--space-3);
+    font-size: var(--fs-micro);
+    color: var(--text3);
+    text-align: center;
+}
+
+/* ── Keyword popover ─────────────────────────────────────────────────────── */
+.db-choice__actions {
+    display: flex;
+    gap: 6px;
+}
+
+.db-chip-toggle {
+    background: var(--surface3);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: var(--text2);
+    font-size: 11px;
+    padding: 2px 8px;
+    cursor: pointer;
+}
+
+.db-chip-toggle.active {
+    background: var(--red);
+    border-color: var(--red);
+    color: #fff;
+}
+
+/* ── Card quick actions ───────────────────────────────────────────────────── */
+.card-save-btn {
+    position: absolute;
+    top: 6px;
+    right: 34px;
+    z-index: 3;
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(0, 0, 0, 0.65);
+    color: #fff;
+    cursor: pointer;
+    opacity: 0;
+    transition:
+        opacity var(--dur-micro),
+        background var(--dur-micro);
+}
+
+.card:hover .card-save-btn,
+.card:focus-within .card-save-btn,
+.card-save-btn:focus-visible {
+    opacity: 1;
+}
+
+.card-save-btn--on {
+    color: var(--red);
+}
+
+.card-save-btn:hover {
+    background: rgba(0, 0, 0, 0.85);
+}
+
+/* Long grids skip layout and paint for the rows that are off-screen. */
+.library-grid,
+.discover-grid {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 900px;
+}

@@ -253,6 +253,19 @@ async function loadRow(
       return merged;
     }
 
+    case "top10": {
+      // The ranking is TMDB's own weekly trend: no scoring, just the order.
+      const items = await fetchReleased(
+        (page, abort) =>
+          tmdbFetch(`/trending/movie/week?page=${page}`, apiKey, { signal: abort }).then(
+            (data) => ({ ...data, results: withType(data?.results, "movie") }),
+          ),
+        20,
+        signal,
+      );
+      return items.slice(0, 10);
+    }
+
     case "recommended":
       return loadRecommended({
         needed,

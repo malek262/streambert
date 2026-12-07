@@ -33,6 +33,16 @@ export const DEFAULT_MODEL = {
   network: "",
   includeAdult: false,
   releasedOnly: true,
+  // Filters the model gained (TMDB only).
+  keywordsInclude: [],
+  keywordsExclude: [],
+  people: [],
+  companies: [],
+  certification: "",
+  certificationCountry: "US",
+  releaseType: "",
+  tvStatus: "",
+  tvType: "",
 };
 
 // ── Sorts ────────────────────────────────────────────────────────────────────
@@ -126,6 +136,7 @@ export function resolveSort(model, mediaType = "movie") {
 
 export const FILTER_KEYS = [
   "genre",
+  "keyword",
   "releaseDate",
   "rating",
   "score",
@@ -142,6 +153,7 @@ export const FILTER_KEYS = [
 const BACKEND_FILTERS = {
   tmdb: new Set([
     "genre",
+    "keyword",
     "releaseDate",
     "rating",
     "votes",
@@ -227,6 +239,22 @@ export function createModel(partial = {}) {
     network: String(source.network ?? "").trim(),
     includeAdult: source.includeAdult === true,
     releasedOnly: source.releasedOnly !== false,
+    keywordsInclude: toStringList(source.keywordsInclude),
+    keywordsExclude: toStringList(source.keywordsExclude),
+    people: toStringList(source.people),
+    companies: toStringList(source.companies),
+    certification: String(source.certification ?? "")
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, ""),
+    certificationCountry: /^[A-Z]{2}$/.test(
+      String(source.certificationCountry || "").toUpperCase(),
+    )
+      ? String(source.certificationCountry).toUpperCase()
+      : "US",
+    releaseType: String(source.releaseType ?? "").trim(),
+    tvStatus: String(source.tvStatus ?? "").trim(),
+    tvType: String(source.tvType ?? "").trim(),
   };
 }
 
@@ -314,6 +342,16 @@ export function activeFilters(model, ctx = {}) {
       values: { min: model.scoreMin, max: model.scoreMax },
     });
   }
+  if (model.keywordsInclude.length || model.keywordsExclude.length) {
+    out.push({
+      key: "keyword",
+      kind: "keyword",
+      values: {
+        include: model.keywordsInclude,
+        exclude: model.keywordsExclude,
+      },
+    });
+  }
   if (model.votesMin !== "") {
     out.push({ key: "votes", kind: "min", values: { min: model.votesMin } });
   }
@@ -360,6 +398,10 @@ export function clearFilter(model, key) {
       next.genresInclude = [];
       next.genresExclude = [];
       next.genreMatch = "any";
+      break;
+    case "keyword":
+      next.keywordsInclude = [];
+      next.keywordsExclude = [];
       break;
     case "releaseDate":
       next.releaseFrom = "";
@@ -417,8 +459,8 @@ const TMDB_SORT_FIELDS = {
 };
 
 /** TMDB-shaped filters (home rows, saved shelves) → the unified model. */
-export function fromTmdbFilters(filters = {}) {
-  const normalized = normalizeDiscoverFilters(filters);
+export function fromTmdbFilters(filters = {}, mediaType = "movie") {
+  const normalized = normalizeDiscoverFilters(filters, mediaType);
   const [field, order] = String(normalized.sortBy || "popularity.desc").split(".");
   return createModel({
     backend: "tmdb",
@@ -442,6 +484,15 @@ export function fromTmdbFilters(filters = {}) {
     network: normalized.networks,
     includeAdult: normalized.includeAdult,
     releasedOnly: true,
+    keywordsInclude: normalized.withKeywords.split(/[,|]/).filter(Boolean),
+    keywordsExclude: normalized.withoutKeywords.split(/[,|]/).filter(Boolean),
+    people: normalized.withPeople.split(/[,|]/).filter(Boolean),
+    companies: normalized.withCompanies.split(/[,|]/).filter(Boolean),
+    certification: normalized.certification,
+    certificationCountry: normalized.certificationCountry,
+    releaseType: normalized.releaseType,
+    tvStatus: normalized.tvStatus,
+    tvType: normalized.tvType,
   });
 }
 
@@ -459,7 +510,8 @@ export function hasCustomFilters(model) {
 export function toTmdbFilters(model, mediaType = "movie", page = 1) {
   const { sortBy } = resolveSort(model, mediaType);
   return {
-    ...normalizeDiscoverFilters({
+    ...normalizeDiscoverFilters(
+      {
       sortBy,
       withGenres: model.genresInclude.join(","),
       withoutGenres: model.genresExclude.join(","),
@@ -479,7 +531,18 @@ export function toTmdbFilters(model, mediaType = "movie", page = 1) {
       runtimeLte: model.runtimeMax,
       includeAdult: model.includeAdult,
       releasedOnly: model.releasedOnly,
-    }),
+      withKeywords: model.keywordsInclude.join(","),
+      withoutKeywords: model.keywordsExclude.join(","),
+      withPeople: model.people.join(","),
+      withCompanies: model.companies.join(","),
+      certification: model.certification,
+      certificationCountry: model.certificationCountry,
+      releaseType: model.releaseType,
+      tvStatus: model.tvStatus,
+      tvType: model.tvType,
+      },
+      mediaType,
+    ),
     // normalizeDiscoverFilters drops pagination, so it is re-attached here.
     page,
   };
