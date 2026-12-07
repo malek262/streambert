@@ -5,6 +5,9 @@ import { isUnreleasedItem } from "../utils/dates.mjs";
 import { FilmIcon, TVIcon, WatchedIcon, RatingLockIcon } from "./Icons";
 import { ImdbIcon, TmdbIcon } from "./BrandIcons";
 
+const MENU_WIDTH = 200;
+const MENU_ITEM_HEIGHT = 36;
+
 /**
  * Poster card.
  *
@@ -28,6 +31,7 @@ const MediaCard = memo(function MediaCard({
   removeLabel,
   menuItems = [],
   meta,
+  reason = null,
 }) {
   const { t } = useTranslation();
   const title = item.title || item.name;
@@ -51,6 +55,12 @@ const MediaCard = memo(function MediaCard({
       : `tv_${item.id}`
     : `movie_${item.id}`;
   const isWatched = !!watched?.[watchedKey];
+  // A series card cannot mark a single episode, but it can show that the user
+  // already started (or finished) the show.
+  const isStarted =
+    isTV &&
+    !isWatched &&
+    Object.keys(watched || {}).some((key) => key.startsWith(`tv_${item.id}_s`));
   const canMarkWatched = !isTV || (item.season != null && item.episode != null);
 
   const [menu, setMenu] = useState(null);
@@ -65,19 +75,52 @@ const MediaCard = memo(function MediaCard({
       const rect = event.currentTarget?.getBoundingClientRect?.();
       const x = rect ? rect.left : event.clientX;
       const y = rect ? rect.bottom + 4 : event.clientY;
-      setMenu({ x, y });
+      // Clamp inside the viewport: a card at the right or bottom edge used to
+      // open a menu that was partially off-screen.
+      const itemCount =
+        (canMarkWatched ? 1 : 0) + menuItems.length + (onRemove ? 1 : 0);
+      const height = itemCount * MENU_ITEM_HEIGHT + 12;
+      const maxX = window.innerWidth - MENU_WIDTH - 8;
+      const maxY = window.innerHeight - height - 8;
+      setMenu({
+        x: Math.max(8, Math.min(x, maxX)),
+        y: Math.max(8, Math.min(y, maxY)),
+      });
     },
-    [hasMenu],
+    [hasMenu, canMarkWatched, menuItems.length, onRemove],
   );
 
   useEffect(() => {
     if (!menu) return undefined;
     const close = () => setMenu(null);
+    const onKey = (event) => {
+      if (event.key === "Escape") {
+        setMenu(null);
+        return;
+      }
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      const items = menuRef.current?.querySelectorAll(".context-menu-item");
+      if (!items?.length) return;
+      event.preventDefault();
+      const current = [...items].indexOf(document.activeElement);
+      const next =
+        event.key === "ArrowDown"
+          ? (current + 1) % items.length
+          : (current - 1 + items.length) % items.length;
+      items[next]?.focus();
+    };
     window.addEventListener("click", close);
     window.addEventListener("contextmenu", close);
+    window.addEventListener("keydown", onKey);
+    // Focus the first entry so the menu is usable from the keyboard.
+    const raf = requestAnimationFrame(() => {
+      menuRef.current?.querySelector(".context-menu-item")?.focus();
+    });
     return () => {
       window.removeEventListener("click", close);
       window.removeEventListener("contextmenu", close);
+      window.removeEventListener("keydown", onKey);
+      cancelAnimationFrame(raf);
     };
   }, [menu]);
 
@@ -170,6 +213,8 @@ const MediaCard = memo(function MediaCard({
               className="card-menu-btn"
               aria-label={t("mediaCard.moreActions")}
               title={t("mediaCard.moreActions")}
+              aria-haspopup="menu"
+              aria-expanded={!!menu}
               onClick={openMenu}
             >
               ⋯
@@ -181,7 +226,15 @@ const MediaCard = memo(function MediaCard({
           <div className="card-title" title={title}>
             {title}
           </div>
-          <div className="card-year">{metaLine}</div>
+          <div className="card-year">
+            {metaLine}
+            {isStarted ? ` · ${t("mediaCard.started")}` : null}
+          </div>
+          {reason && (
+            <div className="card-reason" title={reason}>
+              {t("mediaCard.becauseYouWatched", { title: reason })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -189,6 +242,8 @@ const MediaCard = memo(function MediaCard({
         <div
           ref={menuRef}
           className="context-menu"
+          role="menu"
+          aria-label={t("mediaCard.moreActions")}
           style={{ top: menu.y, left: menu.x }}
           onClick={(event) => event.stopPropagation()}
         >
@@ -196,6 +251,7 @@ const MediaCard = memo(function MediaCard({
             (isWatched ? (
               <button
                 className="context-menu-item"
+                role="menuitem"
                 onClick={() => {
                   onMarkUnwatched?.(watchedKey);
                   setMenu(null);
@@ -206,6 +262,7 @@ const MediaCard = memo(function MediaCard({
             ) : (
               <button
                 className="context-menu-item"
+                role="menuitem"
                 onClick={() => {
                   onMarkWatched?.(watchedKey, item);
                   setMenu(null);
@@ -217,6 +274,7 @@ const MediaCard = memo(function MediaCard({
           {menuItems.map((entry) => (
             <button
               className="context-menu-item"
+              role="menuitem"
               key={entry.label}
               onClick={() => {
                 entry.onClick?.(item);
@@ -229,6 +287,7 @@ const MediaCard = memo(function MediaCard({
           {onRemove && (
             <button
               className="context-menu-item"
+              role="menuitem"
               onClick={() => {
                 onRemove(item);
                 setMenu(null);

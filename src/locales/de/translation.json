@@ -5,7 +5,10 @@
     "movie": "",
     "series": "",
     "previous": "",
-    "next": ""
+    "next": "",
+    "back": "Zurück",
+    "confirm": "Bestätigen",
+    "cancel": "Abbrechen"
   },
   "sidebar": {
     "back": "",
@@ -68,7 +71,11 @@
     "lastEpisode": "",
     "openLatest": "",
     "markUnwatched": "",
-    "untitled": ""
+    "untitled": "",
+    "clearHistory": "Verlauf löschen",
+    "clearHistoryConfirm": "Alle Titel aus dem Verlauf entfernen? Auch die „gesehen“-Markierungen werden entfernt.",
+    "historyDisabled": "Der Wiedergabeverlauf ist in den Einstellungen deaktiviert, daher wird hier nichts aufgezeichnet.",
+    "searchAll": "Bibliothek durchsuchen…"
   },
   "blocked": {
     "title": "",
@@ -436,6 +443,16 @@
       "home": "",
       "history": "",
       "downloads": ""
+    },
+    "home": {
+      "hideWatched": {
+        "watched": "Als gesehen markierte Titel",
+        "started": "Alles, was schon gespielt wurde",
+        "off": "Nichts"
+      },
+      "hideWatchedDesc": "Lege fest, was Startseite, Entdecken und Suche auslassen.",
+      "hiddenTitles": "Ausgeblendete Titel",
+      "unhideAll": "Alle wieder anzeigen"
     }
   },
   "closeConfirm": {
@@ -531,7 +548,9 @@
       "controllerConnected": "",
       "removedFromWatchlist": "",
       "addedToWatchlist": "",
-      "removedFromContinueWatching": ""
+      "removedFromContinueWatching": "",
+      "hiddenFromHome": "Von der Startseite ausgeblendet",
+      "historyCleared": "Wiedergabeverlauf gelöscht"
     },
     "apiStatus": {
       "invalidToken": "",
@@ -554,6 +573,10 @@
     "discord": {
       "movie": "",
       "series": ""
+    },
+    "storage": {
+      "quotaExceeded": "Speicher voll: „{{key}}“ konnte nicht gespeichert werden. Caches wurden geleert; erstelle am besten ein Backup.",
+      "writeFailed": "„{{key}}“ konnte nicht gespeichert werden."
     }
   },
   "utils": {
@@ -804,7 +827,13 @@
     },
     "heroType": "",
     "watchNow": "",
-    "moreInfo": ""
+    "moreInfo": "",
+    "rowError": "Diese Reihe konnte nicht geladen werden.",
+    "error": {
+      "title": "Trends konnten nicht geladen werden",
+      "text": "TMDB hat nicht geantwortet. Prüfe deine Verbindung und versuche es erneut.",
+      "stale": "Zuletzt gespeicherte Titel werden angezeigt."
+    }
   },
   "discover": {
     "title": "Entdecken",
@@ -909,7 +938,10 @@
     "markUnwatched": "",
     "removeFromContinue": "",
     "anime": "",
-    "moreActions": ""
+    "moreActions": "",
+    "hideFromHome": "Von der Startseite ausblenden",
+    "started": "Begonnen",
+    "becauseYouWatched": "Weil du {{title}} gesehen hast"
   },
   "trending": {
     "ageRestricted": "",
@@ -954,7 +986,11 @@
     "recent": "",
     "clearAll": "",
     "remove": "",
-    "hint": ""
+    "hint": "Filme, Serien und Personen suchen  ·  <kbd>ESC</kbd> zum Schließen",
+    "people": "Personen",
+    "person": "Person",
+    "error": "Suche fehlgeschlagen. Versuche es erneut.",
+    "loadMore": "Mehr laden"
   },
   "shortcuts": {
     "title": "",
@@ -1129,6 +1165,24 @@
     "moreLikeThis": ""
   },
   "continue": {
-    "watchedPercent": ""
+    "watchedPercent": "",
+    "nextUp": "Als Nächstes",
+    "nextLabel": "Weiter: S{{season}} · E{{episode}}"
+  },
+  "person": {
+    "title": "Person",
+    "knownFor": "Bekannt für",
+    "credits": "Mitwirkung",
+    "born": "Geboren",
+    "died": "Gestorben",
+    "placeOfBirth": "Geburtsort",
+    "biography": "Biografie",
+    "noBiography": "Keine Biografie verfügbar.",
+    "error": "Diese Person konnte nicht geladen werden."
+  },
+  "player": {
+    "resumedAt": "Fortgesetzt bei {{time}}",
+    "skipForward": "90 Sekunden vor",
+    "skipBack": "90 Sekunden zurück"
   }
 }

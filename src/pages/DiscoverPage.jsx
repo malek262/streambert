@@ -40,6 +40,7 @@ import {
 } from "../utils/mdblist";
 import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { isRestricted } from "../utils/ageRating";
+import { filterRowItems } from "../utils/watchedFilter.mjs";
 
 const LIST_PAGE_SIZE = 60;
 // The catalog endpoint serves up to 100 rows per request.
@@ -115,9 +116,14 @@ export default function DiscoverPage({
   onMarkUnwatched,
   offline,
   history = [],
+  rowFilterSets = null,
+  hideWatchedMode = "watched",
+  onHideTitle,
 }) {
   const { t } = useTranslation();
   const isList = category?.kind === "mdblist";
+  // "View all" on the mixed Top Rated shelf opens both types at once.
+  const mixed = category?.mediaType === "all" && !isList;
   const canSwitchType =
     !isList &&
     (category?.kind === "topRated" ||
@@ -388,6 +394,27 @@ export default function DiscoverPage({
 
   const fetchTmdbCategory = useCallback(
     async (model, type, startPage, signal) => {
+      if (type === "all") {
+        const [movies, shows] = await Promise.all([
+          fetchTmdbCategory(model, "movie", startPage, signal),
+          fetchTmdbCategory(model, "tv", startPage, signal),
+        ]);
+        const merged = [];
+        const max = Math.max(movies.items.length, shows.items.length);
+        for (let index = 0; index < max; index += 1) {
+          if (movies.items[index]) merged.push(movies.items[index]);
+          if (shows.items[index]) merged.push(shows.items[index]);
+        }
+        return {
+          items: merged,
+          hasMore: true,
+          pager: {
+            kind: "page",
+            value: Math.max(movies.pager.value, shows.pager.value),
+            next: Math.max(movies.pager.next, shows.pager.next),
+          },
+        };
+      }
       const path =
         category?.kind === "topRated"
           ? `/${type}/top_rated`
@@ -653,7 +680,12 @@ export default function DiscoverPage({
       };
 
       try {
-        const type = mediaType === "tv" ? "tv" : "movie";
+        const type =
+          mixed && mode === "browse" && !hasCustomFilters(effective)
+            ? "all"
+            : mediaType === "tv"
+              ? "tv"
+              : "movie";
         // A catalog pager carries an opaque cursor and a TMDB pager a page
         // number; after a fallback the two must never be mixed.
         const appendPage = append && pager.kind === "page" ? pager.next : 1;
@@ -736,6 +768,7 @@ export default function DiscoverPage({
       fetchTmdbDiscover,
       hasKey,
       mediaType,
+      mixed,
       mode,
       offline,
       pager.kind,
@@ -845,7 +878,13 @@ export default function DiscoverPage({
     load({ append: true, signal: controller.signal });
   };
 
-  const shownItems = isList ? renderedList : items;
+  const rawShown = isList ? renderedList : items;
+  // Watched / started titles are dropped from Discover as well, so a finished
+  // movie does not keep coming back as a fresh result.
+  const shownItems = useMemo(
+    () => filterRowItems(rawShown, rowFilterSets, hideWatchedMode),
+    [rawShown, rowFilterSets, hideWatchedMode],
+  );
   // Age ratings and the IMDb store follow whatever is actually on screen.
   const { ratingsMap, ageLimitSetting } = useRatings(shownItems, apiKey);
   const { ratings: mdblistRatings } = useMdblistRatings(shownItems);
@@ -1040,6 +1079,16 @@ export default function DiscoverPage({
                   ageRating={rating.cert}
                   restricted={isRestricted(rating.minAge, ageLimitSetting)}
                   imdbRating={imdb}
+                  menuItems={
+                    onHideTitle
+                      ? [
+                          {
+                            label: t("mediaCard.hideFromHome"),
+                            onClick: onHideTitle,
+                          },
+                        ]
+                      : []
+                  }
                 />
               );
             })}

@@ -3,9 +3,11 @@ import { tmdbFetch, imgUrl } from "../utils/api";
 import { SearchIcon, CloseIcon } from "./Icons";
 import { storage } from "../utils/storage";
 import { useTranslation, Trans } from "react-i18next";
+import { filterRowItems } from "../utils/watchedFilter.mjs";
 
 const HISTORY_KEY = "searchHistory";
 const MAX_HISTORY = 12;
+const PAGE_SIZE = 20;
 
 function loadHistory() {
   return storage.get(HISTORY_KEY) || [];
@@ -15,11 +17,23 @@ function saveHistory(history) {
   storage.set(HISTORY_KEY, history);
 }
 
-export default function SearchModal({ apiKey, onSelect, onClose, offline }) {
+export default function SearchModal({
+  apiKey,
+  onSelect,
+  onSelectPerson,
+  onClose,
+  offline,
+  rowFilterSets,
+  hideWatchedMode,
+}) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
+  const [people, setPeople] = useState([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
   const [history, setHistory] = useState(loadHistory);
   const inputRef = useRef();
 
@@ -31,31 +45,57 @@ export default function SearchModal({ apiKey, onSelect, onClose, offline }) {
   useEffect(() => {
     if (!query.trim()) {
       setResults([]);
+      setPeople([]);
+      setPage(1);
+      setTotalPages(1);
+      setError(null);
       return;
     }
     let mounted = true;
     const timer = setTimeout(async () => {
       setLoading(true);
+      setError(null);
       try {
         const data = await tmdbFetch(
-          `/search/multi?query=${encodeURIComponent(query)}&page=1`,
+          `/search/multi?query=${encodeURIComponent(query)}&page=${page}`,
           apiKey,
         );
-        if (mounted) {
-          setResults(
-            (data.results || [])
-              .filter((r) => r.media_type !== "person")
-              .slice(0, 12),
-          );
-        }
-      } catch {}
+        if (!mounted) return;
+        const all = data.results || [];
+        setResults((previous) => {
+          const merged = page === 1 ? all : [...previous, ...all];
+          const seen = new Set();
+          return merged.filter((item) => {
+            if (item.media_type === "person") return false;
+            const key = `${item.media_type}_${item.id}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          });
+        });
+        setPeople((previous) => {
+          const merged =
+            page === 1
+              ? all.filter((item) => item.media_type === "person")
+              : [...previous, ...all.filter((item) => item.media_type === "person")];
+          const seen = new Set();
+          return merged.filter((item) => {
+            if (seen.has(item.id)) return false;
+            seen.add(item.id);
+            return true;
+          });
+        });
+        setTotalPages(Math.min(data.total_pages || 1, 10));
+      } catch (err) {
+        if (mounted) setError(err);
+      }
       if (mounted) setLoading(false);
     }, 380);
     return () => {
       mounted = false;
       clearTimeout(timer);
     };
-  }, [query, apiKey]);
+  }, [query, apiKey, page]);
 
   const addToHistory = useCallback((term) => {
     const trimmed = term.trim();
@@ -84,22 +124,32 @@ export default function SearchModal({ apiKey, onSelect, onClose, offline }) {
     saveHistory([]);
   }, []);
 
-  const handleSelect = (r) => {
+  const rememberQuery = () => {
     const trimmed = query.trim();
-    if (trimmed) {
-      const next = [trimmed, ...history.filter((h) => h !== trimmed)].slice(
-        0,
-        MAX_HISTORY,
-      );
-      saveHistory(next);
-      setHistory(next);
-    }
+    if (!trimmed) return;
+    const next = [trimmed, ...history.filter((h) => h !== trimmed)].slice(
+      0,
+      MAX_HISTORY,
+    );
+    saveHistory(next);
+    setHistory(next);
+  };
+
+  const handleSelect = (r) => {
+    rememberQuery();
     onSelect(r);
+    onClose();
+  };
+
+  const handleSelectPerson = (person) => {
+    rememberQuery();
+    onSelectPerson?.(person);
     onClose();
   };
 
   const handleHistoryClick = useCallback((term) => {
     setQuery(term);
+    setPage(1);
     inputRef.current?.focus();
   }, []);
 
@@ -109,6 +159,9 @@ export default function SearchModal({ apiKey, onSelect, onClose, offline }) {
   };
 
   const showHistory = !query && history.length > 0;
+  // Watched titles are dropped from search results too, so a finished movie
+  // does not come back as a "new" result.
+  const visibleResults = filterRowItems(results, rowFilterSets, hideWatchedMode);
 
   return (
     <div
@@ -123,7 +176,10 @@ export default function SearchModal({ apiKey, onSelect, onClose, offline }) {
             className="search-input"
             placeholder={t("search.placeholder")}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPage(1);
+            }}
             onKeyDown={handleKey}
           />
           {query ? (
@@ -164,14 +220,22 @@ export default function SearchModal({ apiKey, onSelect, onClose, offline }) {
             </div>
           )}
 
-          {!loading && query && results.length === 0 && (
-            <div className="search-empty">{t("search.noResults", { query })}</div>
+          {!loading && error && (
+            <div className="search-empty">{t("search.error")}</div>
           )}
 
           {!loading &&
-            results.map((r) => (
+            !error &&
+            query &&
+            visibleResults.length === 0 &&
+            people.length === 0 && (
+              <div className="search-empty">{t("search.noResults", { query })}</div>
+            )}
+
+          {!loading &&
+            visibleResults.slice(0, page * PAGE_SIZE).map((r) => (
               <div
-                key={r.id}
+                key={`${r.media_type}_${r.id}`}
                 className="search-result"
                 onClick={() => handleSelect(r)}
               >
@@ -197,6 +261,46 @@ export default function SearchModal({ apiKey, onSelect, onClose, offline }) {
                 </span>
               </div>
             ))}
+
+          {!loading && people.length > 0 && (
+            <>
+              <div className="search-section-label">{t("search.people")}</div>
+              {people.slice(0, 8).map((person) => (
+                <div
+                  key={`person_${person.id}`}
+                  className="search-result"
+                  onClick={() => handleSelectPerson(person)}
+                >
+                  <img
+                    src={
+                      person.profile_path
+                        ? imgUrl(person.profile_path, "w92")
+                        : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='58'%3E%3Crect fill='%23222' width='40' height='58'/%3E%3C/svg%3E"
+                    }
+                    alt=""
+                  />
+                  <div className="search-result-info">
+                    <div className="search-result-title">{person.name}</div>
+                    <div className="search-result-meta">
+                      {person.known_for_department || ""}
+                    </div>
+                  </div>
+                  <span className="search-result-type type-person">
+                    {t("search.person")}
+                  </span>
+                </div>
+              ))}
+            </>
+          )}
+
+          {!loading && query && page < totalPages && (
+            <button
+              className="btn btn-ghost search-load-more"
+              onClick={() => setPage((current) => current + 1)}
+            >
+              {t("search.loadMore")}
+            </button>
+          )}
 
           {showHistory && (
             <div className="search-history">

@@ -7,6 +7,7 @@ const fs = require("fs");
 const https = require("https");
 const http = require("http");
 const os = require("os");
+const crypto = require("crypto");
 
 let _updateAbortController = null;
 
@@ -88,6 +89,80 @@ const isHttpUrl = (u) => {
     return false;
   }
 };
+
+
+// ── Update integrity ─────────────────────────────────────────────────────────
+// Assets were downloaded from an allowlisted origin and then executed without
+// any verification. A SHA-256 manifest published next to the asset (the
+// GitHub/Codeberg convention is `<asset>.sha256`) is now required when it
+// exists and compared before anything is installed. Downloads also go to a
+// private, unpredictable directory instead of a predictable /tmp name.
+function fetchChecksum(url, redirectHosts, depth = 0) {
+  return new Promise((resolve) => {
+    if (depth > 3) return resolve(null);
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return resolve(null);
+    }
+    if (!redirectHosts.includes(parsed.hostname)) return resolve(null);
+    const lib = parsed.protocol === "https:" ? https : null;
+    if (!lib) return resolve(null);
+    const req = lib.get(
+      url,
+      { headers: { "User-Agent": "Streambert-AutoUpdater" } },
+      (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume();
+          const next = res.headers.location.startsWith("http")
+            ? res.headers.location
+            : new URL(res.headers.location, url).toString();
+          return resolve(fetchChecksum(next, redirectHosts, depth + 1));
+        }
+        if (res.statusCode !== 200) {
+          res.resume();
+          return resolve(null);
+        }
+        const chunks = [];
+        let size = 0;
+        res.on("data", (chunk) => {
+          size += chunk.length;
+          if (size > 64 * 1024) {
+            res.destroy();
+            resolve(null);
+          } else {
+            chunks.push(chunk);
+          }
+        });
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          const match = /\b([a-f0-9]{64})\b/i.exec(text);
+          resolve(match ? match[1].toLowerCase() : null);
+        });
+        res.on("error", () => resolve(null));
+      },
+    );
+    req.on("error", () => resolve(null));
+  });
+}
+
+function sha256File(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    const stream = fs.createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve(hash.digest("hex")));
+    stream.on("error", reject);
+  });
+}
+
+/** Private, unpredictable download directory (no predictable /tmp names). */
+function makeUpdateDir() {
+  const base = path.join(app.getPath("userData"), "updates");
+  fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+  return fs.mkdtempSync(path.join(base, "dl-"));
+}
 
 function register(getMainWindow, { writeSecretMigration }) {
   // ── Open file at specific timestamp in mpv / VLC ─────────────────────────
@@ -556,7 +631,10 @@ function register(getMainWindow, { writeSecretMigration }) {
               : format === "dmg"
                 ? ".dmg"
                 : ".AppImage";
-      const destPath = path.join(os.tmpdir(), `streambert-update${ext}`);
+      // A predictable path in a world-writable directory lets any local user
+      // pre-create or symlink the file the installer then executes.
+      const updateDir = makeUpdateDir();
+      const destPath = path.join(updateDir, `streambert-update${ext}`);
 
       await new Promise((resolve, reject) => {
         if (signal.aborted) return reject(new Error("Cancelled"));
@@ -578,7 +656,10 @@ function register(getMainWindow, { writeSecretMigration }) {
             );
           }
 
-          const lib = reqUrl.startsWith("https") ? https : http;
+          if (!reqUrl.startsWith("https")) {
+            return reject(new Error("Update downloads must use HTTPS"));
+          }
+          const lib = https;
           const req = lib.get(
             reqUrl,
             {
@@ -607,7 +688,7 @@ function register(getMainWindow, { writeSecretMigration }) {
 
               const total = parseInt(res.headers["content-length"] || "0", 10);
               let downloaded = 0;
-              const file = fs.createWriteStream(destPath);
+              const file = fs.createWriteStream(destPath, { mode: 0o600 });
 
               res.on("data", (chunk) => {
                 if (signal.aborted) {
@@ -648,6 +729,24 @@ function register(getMainWindow, { writeSecretMigration }) {
 
       if (signal.aborted) return { ok: false, error: "Cancelled" };
 
+      // ── Integrity ──────────────────────────────────────────────────────────
+      // `<asset>.sha256` is optional: when the release publishes it, a mismatch
+      // aborts the install; when it does not, the download is still confined to
+      // a private directory and an allowlisted origin.
+      const expected = await fetchChecksum(`${url}.sha256`, ALLOWED_REDIRECT_HOSTS);
+      if (expected) {
+        const actual = await sha256File(destPath);
+        if (actual !== expected) {
+          try {
+            fs.unlinkSync(destPath);
+          } catch {}
+          return {
+            ok: false,
+            error: "Checksum mismatch: the downloaded update was discarded",
+          };
+        }
+      }
+
       // ── Helper: send "Installing…" to renderer ──────────────────────────────
       const sendInstalling = () => {
         const mw = getMainWindow();
@@ -664,7 +763,10 @@ function register(getMainWindow, { writeSecretMigration }) {
         fs.chmodSync(destPath, 0o755);
         const currentAppImage = process.env.APPIMAGE;
         if (currentAppImage) {
-          const scriptPath = path.join(os.tmpdir(), "streambert-update.sh");
+          // The replacement script used to live at a predictable path in
+          // /tmp, where any local user could pre-create or symlink it. It is
+          // written into the private update directory with O_EXCL and 0700.
+          const scriptPath = path.join(updateDir, "replace-appimage.sh");
           const pid = process.pid;
           const target = currentAppImage;
           const scriptContent =
@@ -675,7 +777,12 @@ function register(getMainWindow, { writeSecretMigration }) {
               `chmod +x "${target}"`,
               `"${target}" &`,
             ].join("\n") + "\n";
-          fs.writeFileSync(scriptPath, scriptContent, { mode: 0o755 });
+          const fd = fs.openSync(scriptPath, "wx", 0o700);
+          try {
+            fs.writeFileSync(fd, scriptContent);
+          } finally {
+            fs.closeSync(fd);
+          }
           spawn("sh", [scriptPath], {
             detached: true,
             stdio: "ignore",
@@ -916,6 +1023,61 @@ function register(getMainWindow, { writeSecretMigration }) {
       return null;
     }
   });
+
+  // ── Seek the embed player's <video> ───────────────────────────────────────
+  // Resume and skip have to reach the same element the progress query finds,
+  // which may live in a nested cross-origin iframe: only the main process can
+  // walk every frame. `relative` adds to the current position (skip ±90 s).
+  ipcMain.handle(
+    "seek-video-progress",
+    async (_, { webContentsId, seconds, relative = false } = {}) => {
+      try {
+        const { webContents } = require("electron");
+        const wc = webContents.fromId(webContentsId);
+        if (!wc || wc.isDestroyed()) return { ok: false };
+        const value = Number(seconds);
+        if (!Number.isFinite(value)) return { ok: false };
+
+        const frames = [];
+        const collect = (frame) => {
+          frames.push(frame);
+          for (const child of frame.frames || []) collect(child);
+        };
+        collect(wc.mainFrame);
+
+        const JS = `
+          (() => {
+            const v = document.querySelector('video');
+            if (!v) return { ok: false };
+            const duration = Number.isFinite(v.duration) ? v.duration : 0;
+            if (!duration) return { ok: false };
+            const current = Number(v.currentTime) || 0;
+            let target = ${relative ? "current" : "0"} + ${value};
+            target = Math.max(0, Math.min(duration - 1, target));
+            if (Math.abs(current - target) < 1) {
+              return { ok: true, currentTime: current, skipped: true };
+            }
+            try {
+              v.currentTime = target;
+            } catch (e) {
+              return { ok: false };
+            }
+            return { ok: true, currentTime: target };
+          })()
+        `;
+
+        for (const frame of frames) {
+          try {
+            const result = await frame.executeJavaScript(JS);
+            if (result?.ok) return result;
+          } catch {}
+        }
+        return { ok: false };
+      } catch {
+        return { ok: false };
+      }
+    },
+  );
 }
 
 // ── Central audio-device-change recovery (macOS HDMI/TV fix) ─────────────────

@@ -1,6 +1,111 @@
 // localStorage-based persistence (works in both Vite dev and prod)
+//
+// Every write is checked. A failed write used to disappear into an empty
+// `catch {}`, so a full 5 MB quota silently dropped history, progress and
+// settings. Now a quota error evicts the rebuildable caches and retries once,
+// and anything that still fails is reported to the UI through the
+// `streambert:storage-error` event.
 
 const PREFIX = "streambert_";
+
+// Rebuildable caches, in eviction order: the first entries are the cheapest to
+// lose, the last ones are the most expensive to rebuild.
+export const CACHE_KEYS = [
+  "aniskipCache",
+  "episodeGroupCache",
+  "anilistCache",
+  "mediaMetaCache",
+  "similarCache",
+  "ratingsCache",
+  "mdblistRatingsCache",
+  "trendingCache",
+  "sourceFailoverCache",
+];
+
+// User data that must survive a quota failure: mirrored to a JSON file in the
+// main process (see src/ipc/userState.js) and restored when localStorage lost
+// it. Caches and secrets are deliberately not mirrored.
+export const USER_STATE_KEYS = [
+  "watchEvents",
+  "saved",
+  "savedOrder",
+  "progress",
+  "continueDismissed",
+  "hiddenTitles",
+  "homeRowOrder",
+  "homeRowVisible",
+  "homeRowLabels",
+  "homeCustomRows",
+  "homeRemovedRows",
+  "homeViewMode",
+  "librarySort",
+  "searchHistory",
+  "startPage",
+];
+
+const USER_STATE_SET = new Set(USER_STATE_KEYS);
+
+const isQuotaError = (error) =>
+  error?.name === "QuotaExceededError" ||
+  error?.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+  error?.code === 22 ||
+  error?.code === 1014;
+
+let _lastErrorReport = 0;
+
+function reportStorageError(key, error) {
+  const now = Date.now();
+  // One report per 5 s: a burst of failing writes must not flood the UI.
+  if (now - _lastErrorReport < 5000) return;
+  _lastErrorReport = now;
+  const detail = {
+    key,
+    quota: isQuotaError(error),
+    message: String(error?.message || error || "unknown error"),
+    usage: storage.usage(),
+  };
+  if (typeof console !== "undefined") {
+    console.error("[storage] write failed", detail);
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("streambert:storage-error", { detail }),
+    );
+  }
+}
+
+function evictCaches(keep = 1) {
+  let freed = 0;
+  for (const key of CACHE_KEYS) {
+    if (freed >= keep) break;
+    const raw = localStorage.getItem(PREFIX + key);
+    if (!raw) continue;
+    freed += raw.length;
+    localStorage.removeItem(PREFIX + key);
+  }
+  return freed;
+}
+
+let _mirrorTimer = null;
+
+function scheduleMirror() {
+  if (typeof window === "undefined" || !window.electron?.saveUserState) return;
+  if (_mirrorTimer) clearTimeout(_mirrorTimer);
+  _mirrorTimer = setTimeout(() => {
+    _mirrorTimer = null;
+    const data = {};
+    for (const key of USER_STATE_KEYS) {
+      const raw = localStorage.getItem(PREFIX + key);
+      if (raw === null) continue;
+      try {
+        data[key] = JSON.parse(raw);
+      } catch {
+        // unparseable entries are skipped rather than mirrored
+      }
+    }
+    window.electron.saveUserState(data).catch(() => {});
+  }, 800);
+}
 
 export const storage = {
   get(key) {
@@ -18,14 +123,32 @@ export const storage = {
     }
   },
   set(key, value) {
+    const raw = JSON.stringify(value);
     try {
-      localStorage.setItem(PREFIX + key, JSON.stringify(value));
-    } catch {}
+      localStorage.setItem(PREFIX + key, raw);
+    } catch (error) {
+      if (isQuotaError(error)) {
+        // Caches are rebuildable, user data is not: free space, then retry.
+        evictCaches();
+        try {
+          localStorage.setItem(PREFIX + key, raw);
+        } catch (retryError) {
+          reportStorageError(key, retryError);
+          return false;
+        }
+      } else {
+        reportStorageError(key, error);
+        return false;
+      }
+    }
+    if (USER_STATE_SET.has(key)) scheduleMirror();
+    return true;
   },
   remove(key) {
     try {
       localStorage.removeItem(PREFIX + key);
     } catch {}
+    if (USER_STATE_SET.has(key)) scheduleMirror();
   },
   // Remove all streambert_ keys (used by reset)
   clearAll() {
@@ -35,7 +158,70 @@ export const storage = {
         .forEach((k) => localStorage.removeItem(k));
     } catch {}
   },
+  /** Approximate bytes used by the app, per key and in total. */
+  usage() {
+    const byKey = {};
+    let total = 0;
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (!key.startsWith(PREFIX)) continue;
+        const size = (localStorage.getItem(key) || "").length * 2;
+        byKey[key.slice(PREFIX.length)] = size;
+        total += size;
+      }
+    } catch {}
+    return { total, byKey };
+  },
 };
+
+/**
+ * Restore user data from the main-process mirror when localStorage lost it
+ * (quota eviction, a cleared profile, a failed write). Keys that exist locally
+ * always win, so this never overwrites newer state.
+ * @returns {Promise<string[]>} keys that were restored
+ */
+export async function hydrateUserState() {
+  if (typeof window === "undefined" || !window.electron?.loadUserState) return [];
+  let data = null;
+  try {
+    data = await window.electron.loadUserState();
+  } catch {
+    return [];
+  }
+  if (!data || typeof data !== "object") return [];
+  const restored = [];
+  for (const key of USER_STATE_KEYS) {
+    if (data[key] === undefined) continue;
+    try {
+      if (localStorage.getItem(PREFIX + key) !== null) continue;
+      localStorage.setItem(PREFIX + key, JSON.stringify(data[key]));
+      restored.push(key);
+    } catch {
+      // A quota error here must not block startup.
+    }
+  }
+  return restored;
+}
+
+/**
+ * Drop resume positions (`dlTime_*`) that no longer belong to anything.
+ * They used to accumulate forever: one key per episode ever played.
+ * @param {Set<string>} keepKeys progress keys that still exist
+ * @returns {number} number of keys removed
+ */
+export function pruneResumeTimes(keepKeys) {
+  let removed = 0;
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith("dlTime_")) continue;
+      const progressKey = key.slice("dlTime_".length);
+      if (keepKeys?.has(progressKey)) continue;
+      localStorage.removeItem(key);
+      removed += 1;
+    }
+  } catch {}
+  return removed;
+}
 
 // Centralised storage key registry
 export const STORAGE_KEYS = {
@@ -46,8 +232,16 @@ export const STORAGE_KEYS = {
   WATCH_PROGRESS: "progress",
   WATCHED: "watched",
   WATCHED_ITEMS: "watchedItems",
+  // Single watch-event store (history + watched are derived from it)
+  WATCH_EVENTS: "watchEvents",
   HISTORY: "history",
   CONTINUE_DISMISSED: "continueDismissed",
+  // Titles the user hid from Home / Discover rows
+  HIDDEN_TITLES: "hiddenTitles",
+  // "watched" (default) | "started" | "off"
+  HIDE_WATCHED: "hideWatched",
+  // TMDB season → episode counts, used by Next Up
+  SEASON_COUNTS_CACHE: "seasonCountsCache",
   SAVED: "saved",
   SAVED_ORDER: "savedOrder",
   LOCAL_FILES: "localFiles",

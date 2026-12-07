@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import MediaCard from "./MediaCard";
 import ContinueCard from "./ContinueCard";
@@ -24,21 +24,51 @@ export default function HomeRow({
   onMarkWatched,
   onMarkUnwatched,
   onDismissContinue,
+  onOpenContinue,
+  onHideTitle,
   onSelect,
   onOpenCategory,
   viewMode,
+  rowFilterSets,
+  hideWatchedMode,
 }) {
   const { t } = useTranslation();
   const isContinue = row.id === "continue";
 
-  const { items: fetched, loading } = useHomeRow(row, {
+  // Rows below the fold are not fetched until they are close to the viewport:
+  // a cold start used to fire every row (and ~180 age-rating lookups) at once.
+  const sentinelRef = useRef(null);
+  const [visible, setVisible] = useState(isContinue);
+  useEffect(() => {
+    if (isContinue || visible) return undefined;
+    const element = sentinelRef.current;
+    if (!element || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "600px 0px" },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [isContinue, visible]);
+
+  const { items: fetched, loading, error, reload } = useHomeRow(row, {
     needed,
     apiKey,
     offline,
     history,
     progress,
     watched,
-    enabled: !isContinue,
+    enabled: !isContinue && visible,
+    rowFilterSets,
+    hideWatchedMode,
   });
 
   const items = isContinue ? inProgress : fetched;
@@ -74,10 +104,11 @@ export default function HomeRow({
             title,
           });
       case "topRated":
+        // Top Rated mixes movies and series, so "View all" must open both.
         return () =>
           onOpenCategory?.({
             kind: "topRated",
-            mediaType: "movie",
+            mediaType: "all",
             title,
           });
       case "recommended":
@@ -118,9 +149,34 @@ export default function HomeRow({
         restricted={isRestricted(rating.minAge, ageLimitSetting)}
         imdbRating={mdblistRatings[key]?.imdb?.value ?? null}
         onRemove={isContinue ? onDismissContinue : undefined}
+        menuItems={
+          onHideTitle && !isContinue
+            ? [{ label: t("mediaCard.hideFromHome"), onClick: onHideTitle }]
+            : []
+        }
+        reason={item._reason?.title || null}
       />
     );
   };
+
+  if (!isContinue && !visible) {
+    // Reserve the row's height so the page does not jump when it loads.
+    return <div className="section row-sentinel" ref={sentinelRef} />;
+  }
+
+  if (!isContinue && error) {
+    return (
+      <div className="section">
+        <ShelfHeader title={title} />
+        <div className="row-error">
+          <span>{t("home.rowError")}</span>
+          <button className="btn btn-secondary" onClick={reload} type="button">
+            {t("home.offline.retry")}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!isContinue && !loading && items.length === 0) return null;
 
@@ -136,7 +192,8 @@ export default function HomeRow({
               key={item._pk || `${item.media_type}_${item.id}`}
               item={item}
               progress={progress[item._pk] || 0}
-              onClick={() => onSelect(item)}
+              next={item._next || null}
+              onClick={() => (onOpenContinue || onSelect)(item)}
               onRemove={onDismissContinue}
             />
           ))}

@@ -201,10 +201,26 @@ function register() {
 
   ipcMain.handle("perform-scheduled-backup", (_, { data, settings }) => {
     try {
-      const backupDir = settings.path;
-      if (!backupDir) return { ok: false, error: "No backup path set" };
-
+      const backupDir = settings?.path;
+      if (typeof backupDir !== "string" || !backupDir) {
+        return { ok: false, error: "No backup path set" };
+      }
+      // The path comes from the renderer: it must be absolute and must not
+      // point at a system directory.
+      if (!path.isAbsolute(backupDir)) {
+        return { ok: false, error: "Backup path must be absolute" };
+      }
       const resolvedDir = path.resolve(backupDir);
+      const FORBIDDEN = ["/", "/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/sbin", "/sys", "/usr", "/var"];
+      if (
+        FORBIDDEN.includes(resolvedDir) ||
+        FORBIDDEN.some((root) => resolvedDir.startsWith(root + path.sep))
+      ) {
+        return { ok: false, error: "Backup path is not allowed" };
+      }
+      if (!/^[\w .\-()/\\:]+$/.test(resolvedDir)) {
+        return { ok: false, error: "Backup path contains unsupported characters" };
+      }
 
       fs.mkdirSync(resolvedDir, { recursive: true });
 

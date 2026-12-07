@@ -92,6 +92,7 @@ import {
   GAMEPAD_CLEANUP_JS,
 } from "../utils/playerGamepadScript";
 import { useSourceId } from "../utils/useSourceId";
+import usePlayerSeek from "../utils/usePlayerSeek";
 import { usePlayerEvents } from "../utils/playerEvents";
 import { setPlayerGamepadActive } from "../utils/gamepadPlayerState";
 import HiAnimeLoader from "../components/HiAnimeLoader";
@@ -425,6 +426,9 @@ function getDaysUntilRelease(airDate) {
   if (days <= 0) return i18n.t("tv.episodes.releasingToday");
   return i18n.t("tv.episodes.daysLeft", { count: days });
 }
+
+// An episode counts as watched once this share of its runtime has played.
+const WATCHED_PERCENT = 95;
 
 export default function TVPage({
   item,
@@ -1393,6 +1397,15 @@ export default function TVPage({
     ? `tv_${item.id}_s${selectedSeason}e${selectedEp.episode_number}`
     : null;
 
+  // Resume where the user stopped, and skip ±90 s, on every embed provider.
+  const { seek: seekPlayer, toast: playerToast } = usePlayerSeek({
+    playing,
+    progressKey: currentProgressKey,
+    isAsync,
+    webviewRef,
+    pipWebContentsIdRef,
+  });
+
   // Check if currently-playing episode is already downloaded or downloading
   const currentEpDownload = selectedEp
     ? (downloadsByEpisodeKey.get(
@@ -1666,15 +1679,28 @@ export default function TVPage({
             // Also persist actual seconds so DownloadsPage can show resume position
             storage.set("dlTime_" + currentProgressKey, Math.floor(ct));
 
-            // Auto-mark watched when remaining time ≤ threshold
+            // Auto-mark watched: a percentage of the runtime, so a short episode
+            // is not marked while a third of it is still playing. The seconds
+            // threshold stays as a fallback for very long episodes.
             const remaining = result.duration - ct;
+            const watchedPct = (ct / result.duration) * 100;
             if (
               !autoMarkedRef.current &&
-              remaining <= watchedThreshold &&
-              remaining >= 0
+              (watchedPct >= WATCHED_PERCENT ||
+                (remaining <= watchedThreshold && remaining >= 0))
             ) {
               autoMarkedRef.current = true;
-              onMarkWatchedRef.current?.(currentProgressKey);
+              onMarkWatchedRef.current?.(
+                currentProgressKey,
+                {
+                  ...d,
+                  media_type: "tv",
+                  season: selectedSeason,
+                  episode: selectedEp?.episode_number,
+                  episodeName: selectedEp?.name || null,
+                },
+                { source: "auto" },
+              );
             }
 
             // Autoplay trigger
@@ -2401,6 +2427,25 @@ export default function TVPage({
                     </div>
                   </div>
                 )}
+                {playerToast && <div className="player-toast">{playerToast}</div>}
+                <div className="player-skip">
+                  <button
+                    type="button"
+                    onClick={() => seekPlayer(-90, { relative: true })}
+                    aria-label={t("player.skipBack")}
+                    title={t("player.skipBack")}
+                  >
+                    −90s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => seekPlayer(90, { relative: true })}
+                    aria-label={t("player.skipForward")}
+                    title={t("player.skipForward")}
+                  >
+                    +90s
+                  </button>
+                </div>
                 <webview
                   ref={webviewRef}
                   // A fresh guest per UA mode: loadURL's userAgent override sticks

@@ -3,24 +3,75 @@ import { useTranslation } from "react-i18next";
 import HomeRow from "../components/HomeRow";
 import HeroCarousel from "../components/HeroCarousel";
 import { isUnreleased } from "../utils/mdblist";
+import { shouldHideFromRows } from "../utils/watchedFilter.mjs";
 import { loadHomeLayout, loadHomeViewMode } from "../utils/homeLayout";
 import useShelfCapacity from "../utils/useShelfCapacity";
 
+const HERO_POOL = 20;
+const HERO_SLIDES = 8;
+
+/**
+ * Hero candidates: trending movies *and* series, minus unreleased titles and
+ * minus anything the user already watched. The hero used to be a fixed slice
+ * of the first 8 trending movies, so it showed the same titles on every launch
+ * and duplicated the "Trending Movies" row right below it.
+ */
+function buildHeroItems({ trending, trendingTV, rowFilterSets, hideWatchedMode }) {
+  const pool = [];
+  const seen = new Set();
+  const push = (item, mediaType) => {
+    if (!item?.backdrop_path) return;
+    if (isUnreleased(item)) return;
+    const key = `${mediaType}_${item.id}`;
+    if (seen.has(key)) return;
+    if (shouldHideFromRows({ ...item, media_type: mediaType }, rowFilterSets, hideWatchedMode)) {
+      return;
+    }
+    seen.add(key);
+    pool.push({ ...item, media_type: mediaType });
+  };
+
+  const movies = trending || [];
+  const shows = trendingTV || [];
+  const max = Math.max(movies.length, shows.length);
+  // Interleave so the hero is not movies-only.
+  for (let index = 0; index < max && pool.length < HERO_POOL; index += 1) {
+    push(movies[index], "movie");
+    push(shows[index], "tv");
+  }
+
+  if (pool.length <= HERO_SLIDES) return pool;
+
+  // Rotate inside the pool instead of always showing the same head: the offset
+  // is stable for a day, so the hero changes between launches but not between
+  // renders.
+  const dayIndex = Math.floor(Date.now() / (24 * 60 * 60 * 1000));
+  const offset = (dayIndex * 3) % pool.length;
+  const rotated = [...pool.slice(offset), ...pool.slice(0, offset)];
+  return rotated.slice(0, HERO_SLIDES);
+}
+
 export default function HomePage({
   trending,
+  trendingTV,
   loading,
   onSelect,
   progress,
   inProgress,
   offline,
   onRetry,
+  homeError,
   watched,
   onMarkWatched,
   onMarkUnwatched,
   onDismissContinue,
+  onOpenContinue,
+  onHideTitle,
   history,
   apiKey,
   onOpenCategory,
+  rowFilterSets,
+  hideWatchedMode,
 }) {
   const { t } = useTranslation();
   const capacity = useShelfCapacity();
@@ -40,10 +91,10 @@ export default function HomePage({
       window.removeEventListener("streambert:home-layout-changed", refreshLayout);
   }, []);
 
-  // The hero must never advertise an unreleased title.
   const heroItems = useMemo(
-    () => (trending || []).filter((item) => !isUnreleased(item)),
-    [trending],
+    () =>
+      buildHeroItems({ trending, trendingTV, rowFilterSets, hideWatchedMode }),
+    [trending, trendingTV, rowFilterSets, hideWatchedMode],
   );
 
   const needed = capacity.count + 2;
@@ -86,6 +137,21 @@ export default function HomePage({
         </div>
       )}
 
+      {/* ── Trending failed: say so instead of rendering a blank page ── */}
+      {!offline && !loading && homeError && (
+        <div className="home-error">
+          <div className="home-error__text">
+            <strong>{t("home.error.title")}</strong>
+            <span>
+              {homeError.stale ? t("home.error.stale") : t("home.error.text")}
+            </span>
+          </div>
+          <button className="btn btn-secondary" onClick={onRetry}>
+            {t("home.offline.retry")}
+          </button>
+        </div>
+      )}
+
       {/* ── Hero slider (always first) ── */}
       {!loading && heroItems.length > 0 && (
         <HeroCarousel items={heroItems} onSelect={onSelect} />
@@ -112,9 +178,13 @@ export default function HomePage({
               onMarkWatched={onMarkWatched}
               onMarkUnwatched={onMarkUnwatched}
               onDismissContinue={onDismissContinue}
+              onOpenContinue={onOpenContinue}
+              onHideTitle={onHideTitle}
               onSelect={onSelect}
               onOpenCategory={onOpenCategory}
               viewMode={viewMode}
+              rowFilterSets={rowFilterSets}
+              hideWatchedMode={hideWatchedMode}
             />
           );
         })}

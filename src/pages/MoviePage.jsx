@@ -82,6 +82,7 @@ import {
   GAMEPAD_CLEANUP_JS,
 } from "../utils/playerGamepadScript";
 import { useSourceId } from "../utils/useSourceId";
+import usePlayerSeek from "../utils/usePlayerSeek";
 import { usePlayerEvents } from "../utils/playerEvents";
 import { setPlayerGamepadActive } from "../utils/gamepadPlayerState";
 import HiAnimeLoader from "../components/HiAnimeLoader";
@@ -94,6 +95,9 @@ import {
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
 import { isFutureDate } from "../utils/dates.mjs";
+
+// A title counts as watched once this share of its runtime has played.
+const WATCHED_PERCENT = 95;
 
 export default function MoviePage({
   item,
@@ -309,6 +313,15 @@ export default function MoviePage({
   const [watchedThreshold] = useState(
     () => storage.get("watchedThreshold") ?? 20,
   );
+
+  // Resume where the user stopped, and skip ±90 s, on every embed provider.
+  const { seek: seekPlayer, toast: playerToast } = usePlayerSeek({
+    playing,
+    progressKey,
+    isAsync: sourceIsAsync(playerSource),
+    webviewRef,
+    pipWebContentsIdRef,
+  });
 
   // Ref to prevent double-marking
   const autoMarkedRef = useRef(false);
@@ -868,15 +881,19 @@ export default function MoviePage({
             // Also persist actual seconds so DownloadsPage can show resume position
             storage.set("dlTime_" + progressKey, Math.floor(ct));
 
-            // Auto-mark watched when remaining time ≤ threshold
+            // Auto-mark watched: a percentage of the runtime, so a short title is
+            // not marked while a third of it is still playing. The seconds
+            // threshold stays as a fallback for very long videos.
             const remaining = result.duration - ct;
+            const watchedPct = (ct / result.duration) * 100;
             if (
               !autoMarkedRef.current &&
-              remaining <= watchedThreshold &&
-              remaining >= 0
+              (watchedPct >= WATCHED_PERCENT || (remaining <= watchedThreshold && remaining >= 0))
             ) {
               autoMarkedRef.current = true;
-              onMarkWatchedRef.current?.(progressKey);
+              onMarkWatchedRef.current?.(progressKey, { ...d, media_type: "movie" }, {
+                source: "auto",
+              });
             }
           }
         } catch {}
@@ -894,6 +911,9 @@ export default function MoviePage({
     setPlaying(true);
     onHistory({ ...d, media_type: "movie" });
   }, [d, onHistory]);
+
+  // "Watch Now" in the hero opens this page with `autoplay`; the effect that
+  // acts on it lives below, next to the restrictions it has to respect.
 
   // Intercept fullscreen requests from embedded players (vidsrc / 2embed use
   // the native Fullscreen API which would otherwise fullscreen the entire app).
@@ -959,6 +979,15 @@ export default function MoviePage({
 
   // Unreleased detection
   const isUnreleased = useMemo(() => isFutureDate(d.release_date), [d.release_date]);
+
+  // "Watch Now" in the hero opens this page with `autoplay`, so playback starts
+  // without a second click.
+  const autoplayRequested = useRef(!!item.autoplay);
+  useEffect(() => {
+    if (!autoplayRequested.current || restricted || isUnreleased) return;
+    autoplayRequested.current = false;
+    handlePlay();
+  }, [restricted, isUnreleased, handlePlay]);
 
   // Check if this movie is already downloaded or currently downloading
   const movieDownload = (downloads || []).find(
@@ -1139,6 +1168,25 @@ export default function MoviePage({
             className={`player-wrap${playerFullscreen ? " player-wrap--fullscreen" : ""}`}
             ref={playerWrapRef}
           >
+            {playerToast && <div className="player-toast">{playerToast}</div>}
+            <div className="player-skip">
+              <button
+                type="button"
+                onClick={() => seekPlayer(-90, { relative: true })}
+                aria-label={t("player.skipBack")}
+                title={t("player.skipBack")}
+              >
+                −90s
+              </button>
+              <button
+                type="button"
+                onClick={() => seekPlayer(90, { relative: true })}
+                aria-label={t("player.skipForward")}
+                title={t("player.skipForward")}
+              >
+                +90s
+              </button>
+            </div>
             {/* Universal source-loading overlay, shown instantly on every source/item switch */}
             {webviewLoading && !resolveError && (
               <div

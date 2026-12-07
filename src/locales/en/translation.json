@@ -5,7 +5,10 @@
     "movie": "Movie",
     "series": "Series",
     "previous": "Previous",
-    "next": "Next"
+    "next": "Next",
+    "back": "Back",
+    "confirm": "Confirm",
+    "cancel": "Cancel"
   },
   "sidebar": {
     "back": "Back (Ctrl+Z)",
@@ -68,7 +71,11 @@
     "lastEpisode": "S{{season}} · E{{episode}}",
     "openLatest": "Open latest episode",
     "markUnwatched": "Mark as unwatched",
-    "untitled": "Untitled"
+    "untitled": "Untitled",
+    "clearHistory": "Clear history",
+    "clearHistoryConfirm": "Remove every title from your history? Watched marks are removed too.",
+    "historyDisabled": "Watch history is turned off in Settings, so nothing is recorded here.",
+    "searchAll": "Search your library…"
   },
   "blocked": {
     "title": "Ads & Trackers Blocked",
@@ -478,6 +485,16 @@
       "cacheCleared": "Cache cleared",
       "rowsTitle": "List rows",
       "rowsDescription": "Rows below are added to Home. Reorder or hide them in Home Page Layout."
+    },
+    "home": {
+      "hideWatched": {
+        "watched": "Titles marked watched",
+        "started": "Anything already played",
+        "off": "Nothing"
+      },
+      "hideWatchedDesc": "Choose what Home, Discover and Search leave out.",
+      "hiddenTitles": "Hidden titles",
+      "unhideAll": "Show all again"
     }
   },
   "closeConfirm": {
@@ -573,7 +590,9 @@
       "controllerConnected": "Controller connected",
       "removedFromWatchlist": "Removed from watchlist",
       "addedToWatchlist": "Added to watchlist",
-      "removedFromContinueWatching": "Removed from Continue Watching"
+      "removedFromContinueWatching": "Removed from Continue Watching",
+      "hiddenFromHome": "Hidden from Home",
+      "historyCleared": "Watch history cleared"
     },
     "apiStatus": {
       "invalidToken": "Your TMDB token is invalid, not set or has been revoked. Movies and shows won't load.",
@@ -596,6 +615,10 @@
     "discord": {
       "movie": "Movie",
       "series": "Series"
+    },
+    "storage": {
+      "quotaExceeded": "Storage is full: \"{{key}}\" could not be saved. Caches were cleared; consider exporting a backup.",
+      "writeFailed": "\"{{key}}\" could not be saved."
     }
   },
   "utils": {
@@ -858,7 +881,13 @@
     },
     "heroType": "Trending · Movie",
     "watchNow": "Watch Now",
-    "moreInfo": "More Info"
+    "moreInfo": "More Info",
+    "rowError": "This row could not be loaded.",
+    "error": {
+      "title": "Trending could not be loaded",
+      "text": "TMDB did not answer. Check your connection and try again.",
+      "stale": "Showing the last saved titles."
+    }
   },
   "discover": {
     "title": "Discover",
@@ -1071,7 +1100,10 @@
     "tmdbRating": "TMDB {{rating}}",
     "removeFromContinue": "Remove from Continue Watching",
     "anime": "Anime",
-    "moreActions": "More actions"
+    "moreActions": "More actions",
+    "hideFromHome": "Hide from Home",
+    "started": "Started",
+    "becauseYouWatched": "Because you watched {{title}}"
   },
   "trending": {
     "ageRestricted": "Age-restricted",
@@ -1116,7 +1148,11 @@
     "recent": "Recent searches",
     "clearAll": "Clear all",
     "remove": "Remove",
-    "hint": "Search for movies and series  ·  <kbd>ESC</kbd> to close"
+    "hint": "Search movies, series and people  ·  <kbd>ESC</kbd> to close",
+    "people": "People",
+    "person": "Person",
+    "error": "Search failed. Try again.",
+    "loadMore": "Load more"
   },
   "shortcuts": {
     "title": "KEYBOARD SHORTCUTS",
@@ -1298,6 +1334,24 @@
     "moreLikeThis": "More like this"
   },
   "continue": {
-    "watchedPercent": "{{percent}}% watched"
+    "watchedPercent": "{{percent}}% watched",
+    "nextUp": "Next up",
+    "nextLabel": "Next: S{{season}} · E{{episode}}"
+  },
+  "person": {
+    "title": "Person",
+    "knownFor": "Known for",
+    "credits": "Credits",
+    "born": "Born",
+    "died": "Died",
+    "placeOfBirth": "Place of birth",
+    "biography": "Biography",
+    "noBiography": "No biography available.",
+    "error": "This person could not be loaded."
+  },
+  "player": {
+    "resumedAt": "Resumed at {{time}}",
+    "skipForward": "Skip forward 90 seconds",
+    "skipBack": "Skip back 90 seconds"
   }
 }

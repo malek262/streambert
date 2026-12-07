@@ -20,6 +20,7 @@ import {
 } from "./utils/appearance";
 import { collectBackupData } from "./utils/backup";
 import { tmdbFetch, setApiErrorHandlers, imgUrl } from "./utils/api";
+import { getCachedRatings } from "./utils/mdblist";
 import { clearAppCaches } from "./utils/storage";
 import { resetRendererCaches } from "./utils/cacheReset";
 import {
@@ -40,6 +41,27 @@ import {
   mediaKeyFromProgressKey,
   mediaKeyOf,
 } from "./utils/historyGroup.mjs";
+import { parseWatchedKey } from "./utils/watchedGroup.mjs";
+import {
+  EVENT_SOURCE,
+  eventKey,
+  eventsToHistory,
+  eventsToWatched,
+  eventsToWatchedItems,
+  makeWatchEvent,
+  removeWatchEvent,
+  removeWatchEventsForTitle,
+  setWatchedFlag,
+  upsertWatchEvent,
+} from "./utils/watchEvents.mjs";
+import { loadEvents, persistEvents } from "./utils/watchStore";
+import {
+  buildHistoryTitleKeys,
+  buildWatchedTitleKeys,
+} from "./utils/watchedFilter.mjs";
+import { nextUpForRow } from "./utils/nextUp.mjs";
+import useSeasonCounts from "./utils/useSeasonCounts";
+import { hydrateUserState, pruneResumeTimes } from "./utils/storage";
 
 // Lazy-loaded pages: each chunk is only downloaded when the user first visits
 const HomePage = lazy(() => import("./pages/HomePage"));
@@ -49,6 +71,7 @@ const LibraryPage = lazy(() => import("./pages/LibraryPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const DownloadsPage = lazy(() => import("./pages/DownloadsPage"));
 const DiscoverPage = lazy(() => import("./pages/DiscoverPage"));
+const PersonPage = lazy(() => import("./pages/PersonPage"));
 import {
   checkForUpdatesWithFallback,
   DEFAULT_UPDATE_SOURCE,
@@ -80,19 +103,26 @@ export default function App() {
     () => storage.get("savedOrder") || null,
   );
   const [progress, setProgress] = useState(() => storage.get("progress") || {});
-  const [history, setHistory] = useState(() => storage.get("history") || []);
-  const [watched, setWatched] = useState(() => storage.get("watched") || {});
-  // Metadata for whatever was marked watched, so the library can list it
-  // without asking TMDB about every id.
-  const [watchedItems, setWatchedItems] = useState(
-    () => storage.get(STORAGE_KEYS.WATCHED_ITEMS) || {},
-  );
+  // One store for everything the user watched: history rows, watched flags and
+  // their metadata are all derived from these events (see utils/watchEvents).
+  const [events, setEvents] = useState(loadEvents);
+  const history = useMemo(() => eventsToHistory(events), [events]);
+  const watched = useMemo(() => eventsToWatched(events), [events]);
+  const watchedItems = useMemo(() => eventsToWatchedItems(events), [events]);
   // Titles the user removed from Continue Watching. Cleared again as soon as
   // new progress arrives for them, so the row is a view of the data, not a
   // second copy of it.
   const [dismissed, setDismissed] = useState(
     () => storage.get(STORAGE_KEYS.CONTINUE_DISMISSED) || {},
   );
+  // Titles the user hid from every Home / Discover row.
+  const [hiddenTitles, setHiddenTitles] = useState(
+    () => storage.get(STORAGE_KEYS.HIDDEN_TITLES) || {},
+  );
+  const [hideWatchedMode, setHideWatchedMode] = useState(
+    () => storage.get(STORAGE_KEYS.HIDE_WATCHED) || "watched",
+  );
+  const [storageError, setStorageError] = useState(null);
   const [toast, setToast] = useState(null);
   const [updateBanner, setUpdateBanner] = useState(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
@@ -103,6 +133,8 @@ export default function App() {
   const [trending, setTrending] = useState([]);
   const [trendingTV, setTrendingTV] = useState([]);
   const [loadingHome, setLoadingHome] = useState(false);
+  // null | { stale: boolean } – a failed fetch used to leave a blank home
+  const [trendingError, setTrendingError] = useState(null);
   const [offline, setOffline] = useState(() => !navigator.onLine);
 
   // ── Player accent + subtitle lang ─────────────────────────────────────────
@@ -158,6 +190,53 @@ export default function App() {
       }
       localStorage.setItem("streambert_lastVersion", version);
     });
+  }, []);
+
+  // ── Restore user data from the main-process mirror ───────────────────────
+  // localStorage can lose data (quota, a cleared profile). Anything the mirror
+  // still has is written back before the first render that uses it.
+  useEffect(() => {
+    let mounted = true;
+    hydrateUserState().then((restored) => {
+      if (!mounted || !restored.length) return;
+      setEvents(loadEvents());
+      setSaved(storage.get("saved") || {});
+      setSavedOrder(storage.get("savedOrder") || null);
+      setProgress(storage.get("progress") || {});
+      setDismissed(storage.get(STORAGE_KEYS.CONTINUE_DISMISSED) || {});
+      setHiddenTitles(storage.get(STORAGE_KEYS.HIDDEN_TITLES) || {});
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // ── Resume positions that no longer belong to anything ───────────────────
+  // `dlTime_*` used to grow forever: one key per episode ever played.
+  useEffect(() => {
+    const keep = new Set([
+      ...Object.keys(progress || {}),
+      ...events.map((event) => eventKey(event)),
+    ]);
+    pruneResumeTimes(keep);
+    // Only on mount and when the event list changes shape.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [events.length]);
+
+  // ── Surface storage failures ─────────────────────────────────────────────
+  useEffect(() => {
+    const handler = (event) => setStorageError(event.detail || { key: "unknown" });
+    window.addEventListener("streambert:storage-error", handler);
+    return () => window.removeEventListener("streambert:storage-error", handler);
+  }, []);
+
+  // ── "Hide watched" mode changed in Settings ──────────────────────────────
+  useEffect(() => {
+    const handler = () =>
+      setHideWatchedMode(storage.get(STORAGE_KEYS.HIDE_WATCHED) || "watched");
+    window.addEventListener("streambert:hide-watched-changed", handler);
+    return () =>
+      window.removeEventListener("streambert:hide-watched-changed", handler);
   }, []);
 
   // ── Startup update check ─────────────────────────────────────────────────
@@ -537,14 +616,11 @@ export default function App() {
     const cached = storage.get("trendingCache");
     const CACHE_TTL = 30 * 60 * 1000; // 30 minutes
     const currentLang = storage.get(STORAGE_KEYS.TMDB_LANG) || "en-US";
-    if (
-      cached &&
-      cached.ts &&
-      cached.lang === currentLang &&
-      Date.now() - cached.ts < CACHE_TTL
-    ) {
+    const cacheUsable = cached && cached.ts && cached.lang === currentLang;
+    if (cacheUsable && Date.now() - cached.ts < CACHE_TTL) {
       setTrending(cached.movies || []);
       setTrendingTV(cached.tv || []);
+      setTrendingError(null);
       return;
     }
     setLoadingHome(true);
@@ -557,6 +633,7 @@ export default function App() {
         const tv = t.results || [];
         setTrending(movies);
         setTrendingTV(tv);
+        setTrendingError(null);
         storage.set("trendingCache", {
           movies,
           tv,
@@ -564,7 +641,19 @@ export default function App() {
           lang: currentLang,
         });
       })
-      .catch(() => {})
+      .catch(() => {
+        // Last-known-good: show the stale cache and say so, instead of a blank
+        // home page with no explanation.
+        if (cacheUsable) {
+          setTrending(cached.movies || []);
+          setTrendingTV(cached.tv || []);
+          setTrendingError({ stale: true });
+        } else {
+          setTrending([]);
+          setTrendingTV([]);
+          setTrendingError({ stale: false });
+        }
+      })
       .finally(() => setLoadingHome(false));
   }, [apiKey]);
 
@@ -574,6 +663,7 @@ export default function App() {
 
   const retryHome = useCallback(() => {
     if (offline) return;
+    setTrendingError(null);
     fetchTrending();
   }, [offline, fetchTrending]);
 
@@ -812,6 +902,13 @@ export default function App() {
     [navigate],
   );
 
+  const handleSelectPerson = useCallback(
+    (person) => {
+      navigate("person", person);
+    },
+    [navigate],
+  );
+
   const saveApiKey = useCallback((key) => {
     secureStorage.set("apikey", key);
     setApiKey(key);
@@ -880,51 +977,31 @@ export default function App() {
     [saved, getMediaType],
   );
 
-  const addHistory = useCallback((item) => {
-    // Respect the "disable watch history" setting
-    const historyEnabled = storage.get(STORAGE_KEYS.HISTORY_ENABLED);
-    if (historyEnabled === 0 || historyEnabled === false) return;
-    const genres = Array.isArray(item.genres)
-      ? item.genres
-          .filter((genre) => genre?.id != null)
-          .map((genre) => ({ id: genre.id, name: genre.name || null }))
-      : [];
-    const entry = {
-      id: item.id,
-      title: item.title || item.name,
-      poster_path: item.poster_path,
-      backdrop_path: item.backdrop_path || null,
-      // Normalised, so history keys, groups and dismissals always agree.
-      media_type: getMediaType(item) === "tv" ? "tv" : "movie",
-      watchedAt: Date.now(),
-      // Store as numbers so the progress key always matches exactly
-      season: item.season != null ? Number(item.season) : null,
-      episode: item.episode != null ? Number(item.episode) : null,
-      episodeName: item.episodeName || null,
-      // Genres drive the library's grouping (documentaries get their own
-      // bucket) without a lookup per row.
-      genres,
-      vote_average: Number.isFinite(Number(item.vote_average))
-        ? Number(item.vote_average)
-        : null,
-      year: String(item.release_date || item.first_air_date || "").slice(0, 4) || null,
-    };
-    // Functional update - never reads stale history from closure
-    setHistory((prev) => {
-      // For TV: dedupe per episode (same show+season+episode).
-      // For movies: dedupe by id+media_type as before.
-      const filtered = prev.filter((h) => {
-        if (h.id !== entry.id || h.media_type !== entry.media_type) return true;
-        if (entry.media_type === "tv") {
-          return !(h.season === entry.season && h.episode === entry.episode);
-        }
-        return false;
-      });
-      const next = [entry, ...filtered].slice(0, 100);
-      storage.set("history", next);
-      return next;
+  // ── Watch events ─────────────────────────────────────────────────────────
+  const commitEvents = useCallback((updater) => {
+    setEvents((previous) => {
+      const next = updater(previous);
+      if (next === previous) return previous;
+      return persistEvents(next);
     });
-  }, []); // no deps needed
+  }, []);
+
+  const addHistory = useCallback(
+    (item) => {
+      // "Disable watch history" hides rows from the History tab; the event is
+      // still stored so watched flags and Continue Watching keep working.
+      const historyEnabled = storage.get(STORAGE_KEYS.HISTORY_ENABLED);
+      const enabled = !(historyEnabled === 0 || historyEnabled === false);
+      const event = makeWatchEvent(item, {
+        source: EVENT_SOURCE.PLAYED,
+        watched: false,
+        history: enabled,
+      });
+      if (!event) return;
+      commitEvents((previous) => upsertWatchEvent(previous, event));
+    },
+    [commitEvents],
+  );
 
   const saveProgress = useCallback((key, pct) => {
     // Functional update - without this, TVPage's setInterval keeps spreading
@@ -951,94 +1028,116 @@ export default function App() {
     }
   }, []); // no deps needed
 
-  const markWatched = useCallback((key, item = null) => {
-    setWatched((prev) => {
-      if (prev[key]) return prev;
-      const next = { ...prev, [key]: true };
-      storage.set("watched", next);
-      return next;
-    });
-    if (!item || item.id == null) return;
-    setWatchedItems((prev) => {
-      const next = {
-        ...prev,
-        [key]: {
-          id: item.id,
-          media_type: item.media_type === "tv" ? "tv" : "movie",
-          title: item.title || item.name || "",
-          poster_path: item.poster_path || null,
-          backdrop_path: item.backdrop_path || null,
-          season: item.season != null ? Number(item.season) : null,
-          episode: item.episode != null ? Number(item.episode) : null,
-          episodeName: item.episodeName || null,
-          year:
-            String(item.release_date || item.first_air_date || "").slice(0, 4) || null,
-          vote_average: Number.isFinite(Number(item.vote_average))
-            ? Number(item.vote_average)
-            : null,
-          watchedAt: Date.now(),
-        },
-      };
-      storage.set(STORAGE_KEYS.WATCHED_ITEMS, next);
-      return next;
-    });
-  }, []);
+  /**
+   * Mark one key watched.
+   * @param {string} key    progress key (`movie_12`, `tv_45_s1e2`)
+   * @param {object} [item] metadata of the title; when omitted the record is
+   *   rebuilt from the key and resolved by the Library against TMDB.
+   * @param {{source?: string}} [opts] `auto` for end-of-playback marks
+   */
+  const markWatched = useCallback(
+    (key, item = null, opts = {}) => {
+      const source = opts.source || EVENT_SOURCE.MARKED;
+      commitEvents((previous) => {
+        const existing = previous.find((event) => eventKey(event) === key);
+        if (existing) {
+          const updated = item
+            ? makeWatchEvent(
+                {
+                  ...item,
+                  season: existing.season ?? item.season,
+                  episode: existing.episode ?? item.episode,
+                },
+                { source, watched: true, at: Date.now(), history: existing.history },
+              )
+            : { ...existing, watched: true, source, at: Date.now() };
+          return upsertWatchEvent(previous, updated);
+        }
+        const parsed = parseWatchedKey(key);
+        const base = item
+          ? { ...item, media_type: item.media_type || parsed?.media_type }
+          : parsed
+            ? { ...parsed, id: parsed.id }
+            : null;
+        const created = base
+          ? makeWatchEvent(base, {
+              source,
+              watched: true,
+              // Without metadata the row cannot be shown in History, so it is
+              // kept as a watched-only record until the Library resolves it.
+              history: Boolean(item),
+            })
+          : null;
+        return created ? upsertWatchEvent(previous, created) : previous;
+      });
+      // A watched title has no resume position: drop the stale percentage so it
+      // cannot reappear when the flag is removed again.
+      setProgress((prev) => {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        storage.set("progress", next);
+        return next;
+      });
+    },
+    [commitEvents],
+  );
 
-  const markUnwatched = useCallback((key) => {
-    setWatched((prev) => {
-      if (!prev[key]) return prev;
-      const next = { ...prev };
-      delete next[key];
-      storage.set("watched", next);
-      return next;
-    });
-    setWatchedItems((prev) => {
-      if (!prev[key]) return prev;
-      const next = { ...prev };
-      delete next[key];
-      storage.set(STORAGE_KEYS.WATCHED_ITEMS, next);
-      return next;
-    });
-  }, []);
+  const markUnwatched = useCallback(
+    (key) => {
+      commitEvents((previous) => setWatchedFlag(previous, key, false));
+    },
+    [commitEvents],
+  );
 
   /** Clear every watched flag of a title (all seasons and episodes). */
-  const unmarkWatchedGroup = useCallback((group) => {
-    const base = `${group.media_type}_${group.id}`;
-    const owns = (key) => key === base || key.startsWith(`${base}_s`);
-    setWatched((prev) => {
-      const next = {};
-      let changed = false;
-      for (const [key, value] of Object.entries(prev)) {
-        if (owns(key)) changed = true;
-        else next[key] = value;
-      }
-      if (!changed) return prev;
-      storage.set("watched", next);
-      return next;
-    });
-    setWatchedItems((prev) => {
-      const next = {};
-      let changed = false;
-      for (const [key, value] of Object.entries(prev)) {
-        if (owns(key)) changed = true;
-        else next[key] = value;
-      }
-      if (!changed) return prev;
-      storage.set(STORAGE_KEYS.WATCHED_ITEMS, next);
-      return next;
-    });
+  const unmarkWatchedGroup = useCallback(
+    (group) => {
+      const mediaKey = `${group.media_type}_${group.id}`;
+      commitEvents((previous) =>
+        previous.map((event) =>
+          mediaKeyOf(event) === mediaKey ? { ...event, watched: false } : event,
+        ),
+      );
+    },
+    [commitEvents],
+  );
+
+  /** Remove a title from the library entirely (history rows and flags). */
+  const removeHistoryGroup = useCallback(
+    (group) => {
+      const mediaKey = `${group.media_type}_${group.id}`;
+      commitEvents((previous) => removeWatchEventsForTitle(previous, mediaKey));
+    },
+    [commitEvents],
+  );
+
+  /** Hide a title from every Home / Discover row. */
+  const hideTitle = useCallback(
+    (item) => {
+      const mediaKey = mediaKeyOf(item);
+      if (!mediaKey) return;
+      setHiddenTitles((prev) => {
+        if (prev[mediaKey]) return prev;
+        const next = { ...prev, [mediaKey]: Date.now() };
+        storage.set(STORAGE_KEYS.HIDDEN_TITLES, next);
+        return next;
+      });
+      showToast(i18n.t("app.toast.hiddenFromHome"));
+    },
+    [showToast],
+  );
+
+  const unhideAllTitles = useCallback(() => {
+    setHiddenTitles({});
+    storage.remove(STORAGE_KEYS.HIDDEN_TITLES);
   }, []);
 
-  /** Remove every history row of a title (all seasons and episodes). */
-  const removeHistoryGroup = useCallback((group) => {
-    setHistory((prev) => {
-      const next = prev.filter(
-        (h) => !(h.id === group.id && h.media_type === group.media_type),
-      );
-      storage.set("history", next);
-      return next;
-    });
-  }, []);
+  /** Library → "Clear history": drops every watch event. */
+  const clearHistory = useCallback(() => {
+    commitEvents(() => []);
+    showToast(i18n.t("app.toast.historyCleared"));
+  }, [commitEvents, showToast]);
 
   /** Hide a title from Continue Watching without touching its history. */
   const dismissContinue = useCallback((item) => {
@@ -1069,29 +1168,81 @@ export default function App() {
     [history],
   );
 
-  // Filter by progress/watched
+  // Season → episode counts for the series in the library, so a finished
+  // episode can advance to the next one instead of dropping the show.
+  const continueCandidates = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    for (const row of historyWithKeys) {
+      if (row.media_type !== "tv" || row.season == null || row.episode == null) continue;
+      const showKey = `tv_${row.id}`;
+      if (seen.has(showKey)) continue;
+      seen.add(showKey);
+      out.push({ id: row.id, media_type: "tv" });
+    }
+    return out;
+  }, [historyWithKeys]);
+  const seasonCounts = useSeasonCounts(continueCandidates, apiKey);
+
+  /**
+   * Continue Watching: titles with a resume position, plus series whose latest
+   * episode is finished but that still have a next episode ("Next Up").
+   */
   const inProgress = useMemo(
     () => {
-      const candidates = historyWithKeys
-        .filter((h) => !watched[h._pk])
-        .filter((h) => {
-          if (h.media_type === "tv" && (h.season == null || h.episode == null)) {
-            return false;
-          }
-          const pct = progress[h._pk];
-          return pct != null && pct > 2 && pct < 98;
-        })
-        .sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0));
+      const byShow = new Map();
+      for (const row of historyWithKeys) {
+        const showKey = `${row.media_type}_${row.id}`;
+        if (!byShow.has(showKey)) byShow.set(showKey, []);
+        byShow.get(showKey).push(row);
+      }
 
-      const seenShows = new Set();
-      return candidates.filter((h) => {
-        const showKey = `${h.media_type}_${h.id}`;
-        if (seenShows.has(showKey) || dismissed[showKey]) return false;
-        seenShows.add(showKey);
-        return true;
-      });
+      const out = [];
+      for (const [showKey, rows] of byShow) {
+        if (dismissed[showKey]) continue;
+        // history is newest first, so rows[0] is what the user touched last
+        const latest = rows[0];
+        const pct = progress[latest._pk];
+        const isWatched = !!watched[latest._pk];
+        const isEpisode = latest.media_type === "tv" && latest.season != null && latest.episode != null;
+
+        if (!isWatched && pct != null && pct > 2 && pct < 98) {
+          if (latest.media_type === "movie" || isEpisode) out.push({ ...latest, _next: null });
+          continue;
+        }
+
+        if (isEpisode && (isWatched || (pct != null && pct >= 98))) {
+          const next = nextUpForRow(latest, seasonCounts);
+          if (next) out.push({ ...latest, _next: next });
+        }
+      }
+
+      return out.sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0));
     },
-    [historyWithKeys, progress, watched, dismissed],
+    [historyWithKeys, progress, watched, dismissed, seasonCounts],
+  );
+
+  // Titles the user already watched, used to keep rows and the hero fresh.
+  const rowFilterSets = useMemo(
+    () => ({
+      watchedKeys: buildWatchedTitleKeys(watched),
+      historyKeys: buildHistoryTitleKeys(history),
+      hiddenKeys: new Set(Object.keys(hiddenTitles)),
+    }),
+    [watched, history, hiddenTitles],
+  );
+
+  /** Open a Continue Watching row: resume, or jump to the next episode. */
+  const openContinue = useCallback(
+    (item) => {
+      const target = item?._next;
+      if (!target) {
+        handleSelectResult(item);
+        return;
+      }
+      handleSelectResult({ ...item, season: target.season, episode: target.episode });
+    },
+    [handleSelectResult],
   );
 
   // Memoized, avoids re-mapping on every download-progress event
@@ -1104,10 +1255,19 @@ export default function App() {
       return [...list].sort((a, b) =>
         (a.title || "").localeCompare(b.title || ""),
       );
-    if (librarySort === "rating")
-      return [...list].sort(
-        (a, b) => (b.vote_average || 0) - (a.vote_average || 0),
-      );
+    if (librarySort === "rating") {
+      // Cards show the IMDb rating, so sorting by TMDB's vote_average made the
+      // order contradict what the user sees. IMDb (MDBList cache) wins, TMDB is
+      // only the fallback.
+      const ratingOf = (item) => {
+        const cached = getCachedRatings(item.media_type, item.id);
+        const imdb = Number(cached?.imdb?.value);
+        return Number.isFinite(imdb) && imdb > 0
+          ? imdb
+          : Number(item.vote_average) || 0;
+      };
+      return [...list].sort((a, b) => ratingOf(b) - ratingOf(a));
+    }
     if (librarySort === "year")
       return [...list].sort((a, b) =>
         (b.year || "").localeCompare(a.year || ""),
@@ -1184,6 +1344,25 @@ export default function App() {
               </button>
             </div>
           )}
+          {storageError && (
+            <div className="api-status-banner api-status-error">
+              <span>
+                ⚠{" "}
+                {t(
+                  storageError.quota
+                    ? "app.storage.quotaExceeded"
+                    : "app.storage.writeFailed",
+                  { key: storageError.key },
+                )}
+              </span>
+              <button
+                className="api-status-btn"
+                onClick={() => setStorageError(null)}
+              >
+                {t("app.dismiss")}
+              </button>
+            </div>
+          )}
           <Suspense
             fallback={
               <div
@@ -1208,13 +1387,18 @@ export default function App() {
                 inProgress={inProgress}
                 offline={offline}
                 onRetry={retryHome}
+                homeError={trendingError}
                 watched={watched}
                 onMarkWatched={markWatched}
                 onMarkUnwatched={markUnwatched}
                 onDismissContinue={dismissContinue}
+                onOpenContinue={openContinue}
+                onHideTitle={hideTitle}
                 history={history}
                 apiKey={apiKey}
                 onOpenCategory={handleOpenCategory}
+                rowFilterSets={rowFilterSets}
+                hideWatchedMode={hideWatchedMode}
               />
             )}
             {page === "discover" && selected && (
@@ -1229,6 +1413,9 @@ export default function App() {
                 onMarkWatched={markWatched}
                 onMarkUnwatched={markUnwatched}
                 offline={offline}
+                rowFilterSets={rowFilterSets}
+                hideWatchedMode={hideWatchedMode}
+                onHideTitle={hideTitle}
               />
             )}
             {page === "movie" && selected && (
@@ -1288,6 +1475,8 @@ export default function App() {
                 saved={savedList}
                 progress={progress}
                 onSelect={handleSelectResult}
+                onOpenContinue={openContinue}
+                onClearHistory={clearHistory}
                 watched={watched}
                 onMarkWatched={markWatched}
                 onMarkUnwatched={markUnwatched}
@@ -1298,8 +1487,19 @@ export default function App() {
                 onBrowse={() => navigate("home")}
               />
             )}
-            {page === "settings" && (
-              <SettingsPage
+            {page === "person" && selected && (
+              <PersonPage
+                key={`person:${selected.id}`}
+                person={selected}
+                apiKey={apiKey}
+                onSelect={handleSelectResult}
+                onBack={navigateBack}
+                watched={watched}
+                rowFilterSets={rowFilterSets}
+                hideWatchedMode={hideWatchedMode}
+              />
+            )}
+            {page === "settings" && (              <SettingsPage
                 apiKey={apiKey}
                 onChangeApiKey={changeApiKey}
                 initialSection={selected?.section}
@@ -1337,8 +1537,11 @@ export default function App() {
           <SearchModal
             apiKey={apiKey}
             onSelect={handleSelectResult}
+            onSelectPerson={handleSelectPerson}
             onClose={() => setShowSearch(false)}
             offline={offline}
+            rowFilterSets={rowFilterSets}
+            hideWatchedMode={hideWatchedMode}
           />
         )}
         {updateBanner && (

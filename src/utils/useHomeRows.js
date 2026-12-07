@@ -1,13 +1,18 @@
 // ── Home row data ────────────────────────────────────────────────────────────
-// One hook per row kind. Every row hides unreleased titles and keeps fetching
-// pages until the shelf can be filled, so a shelf never shows a half-empty
-// second row just because TMDB mixed upcoming titles into the list.
+// One loader per row kind. Every row hides unreleased titles, hides what the
+// user already watched, and keeps fetching pages until the shelf can be
+// filled, so a shelf never shows a half-empty second row.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchDiscover, tmdbFetch } from "./api";
 import { dedupeMediaItems } from "./discovery.mjs";
 import { localDate } from "./dates.mjs";
 import { progressKeyOf } from "./historyGroup.mjs";
+import { filterRowItems } from "./watchedFilter.mjs";
+import {
+  buildTasteProfile,
+  rankRecommendations,
+} from "./recommendation.mjs";
 import {
   enrichItems,
   entryMediaType,
@@ -48,7 +53,10 @@ const mediaKeyOfRow = (item) => `${item.media_type || "movie"}_${item.id}`;
  * when nothing has been watched far enough yet, so the shelf is never empty for
  * a new user.
  */
-function recentSources(history, { count = SEED_COUNT, progress = {}, watched = {} } = {}) {
+export function recentSources(
+  history,
+  { count = SEED_COUNT, progress = {}, watched = {} } = {},
+) {
   const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
   const rows = [...(history || [])]
     .filter((item) => item?.id && (!item.watchedAt || item.watchedAt > cutoff))
@@ -76,7 +84,78 @@ function recentSources(history, { count = SEED_COUNT, progress = {}, watched = {
   return strong.length ? strong : pick(rows);
 }
 
-async function loadRow(row, { needed, apiKey, history, progress, watched, signal }) {
+/** Engagement weight of a seed, used to rank its candidates. */
+function seedWeightOf(source, { progress = {}, watched = {} }) {
+  const key = progressKeyOf(source);
+  if (watched[key]) return 1;
+  return Math.min(1, 0.35 + (0.65 * (progress[key] || 0)) / 100);
+}
+
+async function loadRecommended({ needed, apiKey, history, progress, watched, signal, excludeKeys }) {
+  const sources = recentSources(history, { progress, watched });
+  if (!sources.length) return [];
+
+  const groups = await Promise.all(
+    sources.map(async (source) => {
+      const type = source.media_type === "tv" ? "tv" : "movie";
+      try {
+        const recommendations = await tmdbFetch(
+          `/${type}/${source.id}/recommendations`,
+          apiKey,
+          { signal },
+        );
+        let items = withType(recommendations?.results, type);
+        // `similar` fills the gap when TMDB has no recommendation list.
+        if (items.length < 6) {
+          const similar = await tmdbFetch(`/${type}/${source.id}/similar`, apiKey, {
+            signal,
+          });
+          items = dedupeMediaItems([...items, ...withType(similar?.results, type)]);
+        }
+        return { seed: { ...source, weight: seedWeightOf(source, { progress, watched }) }, items };
+      } catch (error) {
+        if (error?.name === "AbortError") throw error;
+        return { seed: source, items: [] };
+      }
+    }),
+  );
+
+  const profile = buildTasteProfile(history, { progress });
+  const ranked = rankRecommendations({
+    groups,
+    profile,
+    excludeKeys,
+    limit: Math.max(needed + 6, 24),
+  });
+
+  return ranked
+    .filter((entry) => !isUnreleased(entry.item))
+    .map((entry) => ({
+      ...entry.item,
+      _reason: entry.reason,
+      _score: entry.score,
+    }));
+}
+
+async function loadRow(
+  row,
+  {
+    needed,
+    apiKey,
+    history,
+    progress,
+    watched,
+    signal,
+    rowFilterSets,
+    hideWatchedMode,
+  },
+) {
+  const excludeKeys = new Set([
+    ...(rowFilterSets?.watchedKeys || []),
+    ...(rowFilterSets?.historyKeys || []),
+    ...(rowFilterSets?.hiddenKeys || []),
+  ]);
+
   switch (row.kind) {
     case "discover": {
       const type = row.mediaType === "tv" ? "tv" : "movie";
@@ -116,7 +195,7 @@ async function loadRow(row, { needed, apiKey, history, progress, watched, signal
       const entries = wanted
         ? result.entries.filter((entry) => entryMediaType(entry) === wanted)
         : result.entries;
-      const built = itemsFromEntries(entries).slice(0, needed + 6);
+      const built = itemsFromEntries(entries).slice(0, needed + 12);
       const enriched = await enrichItems(built, apiKey, { signal });
       return enriched.filter((item) => !isUnreleased(item));
     }
@@ -174,49 +253,16 @@ async function loadRow(row, { needed, apiKey, history, progress, watched, signal
       return merged;
     }
 
-    case "recommended": {
-      const sources = recentSources(history, { progress, watched });
-      if (!sources.length) return [];
-      const watchedKeys = new Set(
-        (history || []).map((entry) => `${entry.media_type || "movie"}_${entry.id}`),
-      );
-      const groups = await Promise.all(
-        sources.map(async (source) => {
-          const type = source.media_type === "tv" ? "tv" : "movie";
-          try {
-            const recommendations = await tmdbFetch(
-              `/${type}/${source.id}/recommendations`,
-              apiKey,
-              { signal },
-            );
-            if (recommendations?.results?.length) {
-              return withType(recommendations.results, type);
-            }
-            const similar = await tmdbFetch(
-              `/${type}/${source.id}/similar`,
-              apiKey,
-              { signal },
-            );
-            return withType(similar?.results, type);
-          } catch (error) {
-            if (error?.name === "AbortError") throw error;
-            return [];
-          }
-        }),
-      );
-      const merged = [];
-      const maxLen = Math.max(...groups.map((group) => group.length), 0);
-      for (let index = 0; index < maxLen; index += 1) {
-        for (const group of groups) {
-          if (group[index]) merged.push(group[index]);
-        }
-      }
-      return dedupeMediaItems(merged).filter(
-        (item) =>
-          !isUnreleased(item) &&
-          !watchedKeys.has(`${item.media_type}_${item.id}`),
-      );
-    }
+    case "recommended":
+      return loadRecommended({
+        needed,
+        apiKey,
+        history,
+        progress,
+        watched,
+        signal,
+        excludeKeys,
+      });
 
     default:
       return [];
@@ -225,15 +271,28 @@ async function loadRow(row, { needed, apiKey, history, progress, watched, signal
 
 /**
  * @param {object} row       row definition from homeLayout
- * @param {object} options   { needed, apiKey, offline, history, enabled }
- * @returns {{items: Array, loading: boolean, error: Error|null}}
+ * @param {object} options   { needed, apiKey, offline, history, progress, watched,
+ *                             enabled, rowFilterSets, hideWatchedMode }
+ * @returns {{items: Array, loading: boolean, error: Error|null, reload: Function}}
  */
 export function useHomeRow(
   row,
-  { needed, apiKey, offline, history, progress = {}, watched = {}, enabled = true },
+  {
+    needed,
+    apiKey,
+    offline,
+    history,
+    progress = {},
+    watched = {},
+    enabled = true,
+    rowFilterSets = null,
+    hideWatchedMode = "watched",
+  },
 ) {
   const [state, setState] = useState({ items: [], loading: true, error: null });
+  const [reloadToken, setReloadToken] = useState(0);
   const runRef = useRef(0);
+
   // Only the recommendation shelf reads the watch history, and it refetches
   // when its seeds change — not merely when the history grows.
   const historySignal =
@@ -242,9 +301,18 @@ export function useHomeRow(
           .map(mediaKeyOfRow)
           .join(",")
       : "";
-  const signature = `${row?.id}|${needed}|${apiKey ? "key" : "nokey"}|${
+  // A resize must not abort and refetch every row: the shelf only needs more
+  // items when it grows, and that is debounced.
+  const [stableNeeded, setStableNeeded] = useState(needed);
+  useEffect(() => {
+    if (needed <= stableNeeded) return undefined;
+    const timer = setTimeout(() => setStableNeeded(needed), 400);
+    return () => clearTimeout(timer);
+  }, [needed, stableNeeded]);
+
+  const signature = `${row?.id}|${stableNeeded}|${apiKey ? "key" : "nokey"}|${
     offline ? "off" : "on"
-  }|${historySignal}`;
+  }|${historySignal}|${reloadToken}`;
 
   useEffect(() => {
     if (!enabled || !row || !apiKey || offline) {
@@ -255,12 +323,16 @@ export function useHomeRow(
     const controller = new AbortController();
     setState((previous) => ({ ...previous, loading: true, error: null }));
     loadRow(row, {
-      needed,
+      // Headroom: titles the user already watched are dropped at render time,
+      // so a shelf must fetch a few more than it can show.
+      needed: Math.ceil(stableNeeded * 1.5) + 8,
       apiKey,
       history,
       progress,
       watched,
       signal: controller.signal,
+      rowFilterSets,
+      hideWatchedMode,
     })
       .then((items) => {
         if (run === runRef.current) setState({ items, loading: false, error: null });
@@ -279,5 +351,21 @@ export function useHomeRow(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
 
-  return state;
+  const reload = () => setReloadToken((token) => token + 1);
+
+  // Watched / started titles are filtered at render time, so marking something
+  // watched removes it from the rows immediately without refetching them.
+  const items = useMemo(
+    () =>
+      filterRowItems(
+        state.items,
+        rowFilterSets,
+        // The recommendation row always drops anything already played; the
+        // other rows follow the "hide watched" setting.
+        row?.id === "recommended" ? "started" : hideWatchedMode,
+      ),
+    [state.items, rowFilterSets, hideWatchedMode, row?.id],
+  );
+
+  return { ...state, items, reload };
 }

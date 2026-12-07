@@ -5,7 +5,7 @@ import {
   getAgeLimitSetting,
   getRatingCountry,
 } from "./ageRating";
-import { storage, getApiKey } from "./storage";
+import { storage } from "./storage";
 
 const CACHE_KEY = "ratingsCache";
 const CACHE_TTL = 1000 * 60 * 60 * 24 * 7; // 7 days
@@ -75,8 +75,9 @@ export function useRatings(items, runtimeApiKey = null) {
   // which unmounts/remounts affected pages anyway, so useState(init) is correct.
   const [ageLimitSetting] = useState(() => getAgeLimitSetting(storage));
   const [ratingCountry] = useState(() => getRatingCountry(storage));
-  const [storedApiKey] = useState(() => getApiKey());
-  const apiKey = runtimeApiKey || storedApiKey;
+  // The TMDB key lives in secure storage and is always passed in by App; the
+  // old localStorage fallback was dead code that silently produced no ratings.
+  const apiKey = runtimeApiKey;
 
   const itemsKey = useMemo(() => {
     if (!items?.length) return "";

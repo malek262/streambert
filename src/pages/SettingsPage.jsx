@@ -40,6 +40,7 @@ import {
 import MdblistSection from "../components/settings/MdblistSection";
 import AddRowModal from "../components/settings/AddRowModal";
 import { collectBackupData, restoreBackupData } from "../utils/backup";
+import { clearWatchEvents } from "../utils/watchStore";
 import { formatBytes } from "../utils/storage";
 
 // ── Custom Select ─────────────────────────────────────────────────────────────
@@ -1918,17 +1919,37 @@ function LibraryPrivacySection() {
     const v = storage.get(STORAGE_KEYS.HISTORY_ENABLED);
     return v === 0 || v === false ? false : true;
   });
+  const [hideWatched, setHideWatched] = useState(
+    () => storage.get(STORAGE_KEYS.HIDE_WATCHED) || "watched",
+  );
+  const [hiddenCount, setHiddenCount] = useState(
+    () => Object.keys(storage.get(STORAGE_KEYS.HIDDEN_TITLES) || {}).length,
+  );
   const [saved, setSaved] = useState(false);
 
   const handleSave = () => {
     storage.set(STORAGE_KEYS.LIBRARY_SORT, sort);
     storage.set(STORAGE_KEYS.HISTORY_ENABLED, historyEnabled ? 1 : 0);
+    storage.set(STORAGE_KEYS.HIDE_WATCHED, hideWatched);
     window.dispatchEvent(
       new CustomEvent("streambert:library-sort-changed", { detail: sort }),
     );
+    window.dispatchEvent(new CustomEvent("streambert:hide-watched-changed"));
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
+
+  const HIDE_OPTIONS = [
+    {
+      value: "watched",
+      label: t("settings.home.hideWatched.watched"),
+    },
+    {
+      value: "started",
+      label: t("settings.home.hideWatched.started"),
+    },
+    { value: "off", label: t("settings.home.hideWatched.off") },
+  ];
 
   const SORT_OPTIONS = [
     { value: "manual", label: t("settings.library.sortManual") },
@@ -2003,6 +2024,53 @@ function LibraryPrivacySection() {
           </div>
         )}
       </div>
+
+      {/* Hide watched titles from rows */}
+      <div style={{ marginBottom: 24 }}>
+        <div
+          style={{
+            fontSize: 13,
+            fontWeight: 600,
+            color: "var(--text2)",
+            marginBottom: 8,
+          }}
+        >
+          {t("settings.home.hideWatched")}
+        </div>
+        <div
+          style={{
+            fontSize: 13,
+            color: "var(--text3)",
+            marginBottom: 12,
+            lineHeight: 1.6,
+          }}
+        >
+          {t("settings.home.hideWatchedDesc")}
+        </div>
+        <SettingsSelect
+          value={hideWatched}
+          onChange={(v) => setHideWatched(v)}
+          options={HIDE_OPTIONS}
+        />
+      </div>
+
+      {/* Titles hidden from Home with the card menu */}
+      {hiddenCount > 0 && (
+        <div style={{ marginBottom: 24 }}>
+          <div style={{ fontSize: 13, color: "var(--text2)", marginBottom: 8 }}>
+            {t("settings.home.hiddenTitles")}: {hiddenCount}
+          </div>
+          <button
+            className="btn btn-secondary"
+            onClick={() => {
+              storage.remove(STORAGE_KEYS.HIDDEN_TITLES);
+              setHiddenCount(0);
+            }}
+          >
+            {t("settings.home.unhideAll")}
+          </button>
+        </div>
+      )}
 
       <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
         <button className="btn btn-primary" onClick={handleSave}>
@@ -3781,10 +3849,11 @@ export default function SettingsPage({
   };
 
   const handleClearWatchProgress = async () => {
-    storage.remove(STORAGE_KEYS.WATCH_PROGRESS);
-    storage.remove(STORAGE_KEYS.HISTORY);
-    storage.remove(STORAGE_KEYS.WATCHED);
-    if (isElectron) await window.electron.clearWatchData();
+    clearWatchEvents();
+    if (isElectron) {
+      await window.electron.clearWatchData();
+      await window.electron.clearUserState?.();
+    }
     setTimeout(() => window.location.reload(), 800);
     return { msg: t("settings.storage.watchDataCleared") };
   };
@@ -3807,11 +3876,16 @@ export default function SettingsPage({
 
   const handleResetApp = async () => {
     setShowResetConfirm(false);
-    if (isElectron) await window.electron.resetApp();
+    if (isElectron) {
+      await window.electron.resetApp();
+      await window.electron.clearUserState?.();
+    }
     storage.clearAll();
     // Clear non-prefixed localStorage caches
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith("dlDur_")) localStorage.removeItem(key);
+      if (key.startsWith("dlDur_") || key.startsWith("dlTime_")) {
+        localStorage.removeItem(key);
+      }
     }
     window.location.reload();
   };

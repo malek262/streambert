@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { fetchMediaMeta, getCachedMediaMeta } from "./mediaMeta";
 import { mediaKeyOf } from "./historyGroup.mjs";
 
-const MAX_BACKFILL = 60;
+const MAX_BACKFILL = 200;
 const CONCURRENCY = 3;
 
 /**

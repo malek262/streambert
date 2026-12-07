@@ -1948,6 +1948,11 @@ body.no-anim *::after {
 
 .cw-card__info {
     padding: var(--space-2) 2px 0;
+    /* A long title or "S1 · E2 — Episode name" line used to stretch the card:
+       the rail gives children `flex: 0 0 auto`, so the card took the
+       max-content width of its own text. Clamp it and let the text ellipsize. */
+    min-width: 0;
+    overflow: hidden;
 }
 
 .cw-card__title {
@@ -1968,6 +1973,74 @@ body.no-anim *::after {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.cw-card__meta > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cw-card__next {
+    color: var(--red);
+    font-weight: 600;
+}
+
+/* Continue Watching cards in a rail have a fixed width, so one card can never
+   span the whole row and two cards look balanced. */
+.rail-track > .cw-card {
+    flex: 0 0 300px;
+    width: 300px;
+    min-width: 0;
+    max-width: 300px;
+}
+
+/* A row that has not been fetched yet: keeps the page height stable. */
+.row-sentinel {
+    height: 340px;
+}
+
+/* A row that failed to load. */
+.row-error {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-4) 0;
+    color: var(--text2);
+    font-size: var(--fs-label);
+}
+
+.home-error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    margin: var(--space-4) var(--gutter);
+    padding: var(--space-4) var(--space-5);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface2);
+}
+
+.home-error__text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    color: var(--text2);
+    font-size: var(--fs-label);
+}
+
+.home-error__text strong {
+    color: var(--text);
+}
+
+/* "Because you watched X" on a recommendation card. */
+.card-reason {
+    font-size: var(--fs-micro);
+    color: var(--text3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 2px;
 }
 
 @media (max-width: 900px) {
@@ -5514,4 +5587,135 @@ html[data-win-titlebar][data-maximized] .main {
     font-size: 13px;
     justify-content: flex-start;
     min-height: 40px;
+}
+
+/* ── Search: people + paging ─────────────────────────────────────────────── */
+.search-section-label {
+    padding: 10px 20px 4px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text3);
+}
+
+.search-load-more {
+    display: block;
+    width: 100%;
+    margin: 6px 0 10px;
+    padding: 10px;
+    font-size: 13px;
+    color: var(--text2);
+}
+
+.search-result-type.type-person {
+    background: color-mix(in srgb, var(--info, #4aa3ff) 18%, transparent);
+    color: var(--info, #4aa3ff);
+}
+
+/* ── Person page ─────────────────────────────────────────────────────────── */
+.person-page {
+    padding-bottom: var(--space-8);
+}
+
+.person-header {
+    display: flex;
+    gap: var(--space-6);
+    align-items: flex-start;
+    padding: var(--space-6) var(--gutter);
+}
+
+.person-photo {
+    width: 200px;
+    max-width: 35vw;
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.5));
+    flex-shrink: 0;
+}
+
+.person-info {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.person-bio {
+    color: var(--text2);
+    font-size: var(--fs-body, 14px);
+    line-height: 1.6;
+    max-width: 70ch;
+    white-space: pre-line;
+    margin: 0;
+}
+
+@media (max-width: 720px) {
+    .person-header {
+        flex-direction: column;
+    }
+
+    .person-photo {
+        width: 140px;
+    }
+}
+
+/* ── Player: resume / skip controls ──────────────────────────────────────── */
+.player-toast {
+    position: absolute;
+    left: 50%;
+    bottom: 72px;
+    transform: translateX(-50%);
+    z-index: 40;
+    padding: 8px 14px;
+    border-radius: var(--radius-md);
+    background: rgba(0, 0, 0, 0.78);
+    color: #fff;
+    font-size: 13px;
+    pointer-events: none;
+    animation: ctxFadeIn 0.15s ease both;
+}
+
+.player-skip {
+    position: absolute;
+    right: 24px;
+    bottom: 24px;
+    z-index: 40;
+    display: flex;
+    gap: 8px;
+    opacity: 0;
+    transition: opacity var(--dur-micro);
+}
+
+.player-wrap:hover .player-skip,
+.player-skip:focus-within {
+    opacity: 1;
+}
+
+.player-skip button {
+    background: rgba(0, 0, 0, 0.7);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: var(--radius-md);
+    padding: 6px 10px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.player-skip button:hover {
+    background: rgba(0, 0, 0, 0.9);
+}
+
+/* ── Library toolbar actions ─────────────────────────────────────────────── */
+.library-toolbar__actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+}
+
+.library-confirm {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    font-size: var(--fs-label);
+    color: var(--text2);
 }

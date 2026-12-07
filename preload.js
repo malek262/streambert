@@ -145,6 +145,12 @@ contextBridge.exposeInMainWorld("electron", {
   clearAppCache: () => ipcRenderer.invoke("clear-app-cache"),
   queryVideoProgress: (webContentsId) =>
     ipcRenderer.invoke("query-video-progress", webContentsId),
+  // Seek the embed player's <video> (nested frames included)
+  seekVideoProgress: (args) => ipcRenderer.invoke("seek-video-progress", args),
+  // User-data mirror (survives a full or wiped localStorage)
+  loadUserState: () => ipcRenderer.invoke("load-user-state"),
+  saveUserState: (data) => ipcRenderer.invoke("save-user-state", data),
+  clearUserState: () => ipcRenderer.invoke("clear-user-state"),
   clearWatchData: () => ipcRenderer.invoke("clear-watch-data"),
   deleteAllDownloads: () => ipcRenderer.invoke("delete-all-downloads"),
   resetApp: () => ipcRenderer.invoke("reset-app"),

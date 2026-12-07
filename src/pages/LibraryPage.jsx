@@ -27,6 +27,8 @@ export default function LibraryPage({
   saved,
   progress,
   onSelect,
+  onOpenContinue,
+  onClearHistory,
   watched,
   onMarkWatched,
   onMarkUnwatched,
@@ -41,6 +43,9 @@ export default function LibraryPage({
   const [tab, setTab] = useState("history");
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
+  const [confirmClear, setConfirmClear] = useState(false);
+  const historyEnabled = storage.get(STORAGE_KEYS.HISTORY_ENABLED);
+  const historyOff = historyEnabled === 0 || historyEnabled === false;
   const [sort, setSort] = useState(
     () => storage.get(STORAGE_KEYS.LIBRARY_SORT) || "manual",
   );
@@ -91,6 +96,36 @@ export default function LibraryPage({
   );
   const { ratingsMap, ageLimitSetting } = useRatings(ratedItems, apiKey);
   const { ratings: gridRatings } = useMdblistRatings(gridItems);
+
+  // The search box now works on every tab, not only History.
+  const needle = query.trim().toLowerCase();
+  const visibleWatched = useMemo(
+    () =>
+      needle
+        ? watchedGroups.filter((group) =>
+            String(group.title || "").toLowerCase().includes(needle),
+          )
+        : watchedGroups,
+    [watchedGroups, needle],
+  );
+  const visibleSaved = useMemo(
+    () =>
+      needle
+        ? saved.filter((item) =>
+            String(item.title || item.name || "").toLowerCase().includes(needle),
+          )
+        : saved,
+    [saved, needle],
+  );
+  const visibleContinue = useMemo(
+    () =>
+      needle
+        ? inProgress.filter((item) =>
+            String(item.title || item.name || "").toLowerCase().includes(needle),
+          )
+        : inProgress,
+    [inProgress, needle],
+  );
 
   const relative = useCallback(
     (value) => formatRelative(value, i18n.language),
@@ -300,8 +335,8 @@ export default function LibraryPage({
           </div>
         </div>
 
-        {tab === "history" && (
-          <div className="library-toolbar__row library-toolbar__row--filters">
+        <div className="library-toolbar__row library-toolbar__row--filters">
+          {tab === "history" ? (
             <div className="history-filters">
               {HISTORY_FILTERS.map((id) => (
                 <button
@@ -315,33 +350,75 @@ export default function LibraryPage({
                 </button>
               ))}
             </div>
+          ) : (
+            <div />
+          )}
+          <div className="library-toolbar__actions">
             <input
               className="history-search"
               type="search"
               value={query}
-              placeholder={t("library.searchPlaceholder")}
+              placeholder={t("library.searchAll")}
               onChange={(event) => setQuery(event.target.value)}
             />
+            {tab === "history" && onClearHistory && groups.all.length > 0 && (
+              confirmClear ? (
+                <span className="library-confirm">
+                  <span>{t("library.clearHistoryConfirm")}</span>
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      setConfirmClear(false);
+                      onClearHistory();
+                    }}
+                  >
+                    {t("common.confirm")}
+                  </button>
+                  <button className="btn btn-ghost" onClick={() => setConfirmClear(false)}>
+                    {t("app.dismiss")}
+                  </button>
+                </span>
+              ) : (
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => setConfirmClear(true)}
+                >
+                  {t("library.clearHistory")}
+                </button>
+              )
+            )}
           </div>
-        )}
+        </div>
       </div>
 
       {tab === "watched" && (
         <div className="library-section">
-          {watchedGroups.length === 0 ? (
-            emptyState(
-              "library.empty.watched.title",
-              "library.empty.watched.text",
-              browseButton,
+          {visibleWatched.length === 0 ? (
+            needle ? (
+              <div className="empty-state">
+                <h3>{t("library.noMatches")}</h3>
+                <button className="link-button" onClick={() => setQuery("")}>
+                  {t("library.clearFilters")}
+                </button>
+              </div>
+            ) : (
+              emptyState(
+                "library.empty.watched.title",
+                "library.empty.watched.text",
+                browseButton,
+              )
             )
           ) : (
-            <div className="library-grid">{watchedGroups.map(renderWatchedCard)}</div>
+            <div className="library-grid">{visibleWatched.map(renderWatchedCard)}</div>
           )}
         </div>
       )}
 
       {tab === "history" && (
         <div className="library-section">
+          {historyOff && (
+            <div className="library-section-note">{t("library.historyDisabled")}</div>
+          )}
           {visibleGroups.length === 0 ? (
             filtered ? (
               <div className="empty-state">
@@ -367,16 +444,17 @@ export default function LibraryPage({
 
       {tab === "continue" && (
         <div className="library-section">
-          {inProgress.length === 0 ? (
+          {visibleContinue.length === 0 ? (
             emptyState("library.empty.continue.title", "library.empty.continue.text", browseButton)
           ) : (
             <div className="library-grid library-grid--wide">
-              {inProgress.map((item) => (
+              {visibleContinue.map((item) => (
                 <ContinueCard
                   key={item._pk || `${item.media_type}_${item.id}`}
                   item={item}
                   progress={progress[item._pk] || 0}
-                  onClick={() => onSelect(item)}
+                  next={item._next || null}
+                  onClick={() => (onOpenContinue || onSelect)(item)}
                   onRemove={onDismissContinue}
                 />
               ))}
@@ -387,7 +465,7 @@ export default function LibraryPage({
 
       {tab === "watchlist" && (
         <div className="library-section">
-          {saved.length === 0 ? (
+          {visibleSaved.length === 0 ? (
             emptyState("library.empty.watchlist.title", "library.empty.watchlist.text", browseButton)
           ) : (
             <>
@@ -396,7 +474,7 @@ export default function LibraryPage({
                   {t(`library.sort.${sort}`)}
                 </div>
               )}
-              <div className="library-grid">{saved.map(renderWatchlistCard)}</div>
+              <div className="library-grid">{visibleSaved.map(renderWatchlistCard)}</div>
             </>
           )}
         </div>

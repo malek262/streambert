@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { imgUrl } from "../utils/api";
 import { useMdblistRatings } from "../utils/mdblist";
+import { storage, STORAGE_KEYS } from "../utils/storage";
 import { PlayIcon, ChevronLeftIcon, ChevronRightIcon } from "./Icons";
 import { ImdbIcon, TmdbIcon } from "./BrandIcons";
 
@@ -9,7 +10,7 @@ const MAX_SLIDES = 8;
 const AUTOPLAY_MS = 6500;
 
 /**
- * Home hero: a slider over the trending movies.
+ * Home hero: a slider over the trending titles.
  *
  * Only the active slide and its neighbours are mounted, so the hero never holds
  * more than three backdrops in memory. The next backdrop is fetched one slide
@@ -19,10 +20,7 @@ export default function HeroCarousel({ items = [], onSelect }) {
   const { t } = useTranslation();
 
   const slides = useMemo(
-    () =>
-      (items || [])
-        .filter((item) => item?.backdrop_path)
-        .slice(0, MAX_SLIDES),
+    () => (items || []).filter((item) => item?.backdrop_path).slice(0, MAX_SLIDES),
     [items],
   );
   const count = slides.length;
@@ -32,6 +30,28 @@ export default function HeroCarousel({ items = [], onSelect }) {
   const [focused, setFocused] = useState(false);
   const paused = hovered || focused;
   const touchStartX = useRef(null);
+
+  // Autoplay is motion: honour both the OS setting and the app's own
+  // "reduce animations" toggle.
+  const [motionAllowed, setMotionAllowed] = useState(() => {
+    if (typeof window === "undefined") return false;
+    const prefers = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const appSetting = !!storage.get(STORAGE_KEYS.REDUCE_ANIMATIONS);
+    return !prefers && !appSetting;
+  });
+  useEffect(() => {
+    const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const update = () =>
+      setMotionAllowed(
+        !query?.matches && !storage.get(STORAGE_KEYS.REDUCE_ANIMATIONS),
+      );
+    query?.addEventListener?.("change", update);
+    window.addEventListener("streambert:appearance-changed", update);
+    return () => {
+      query?.removeEventListener?.("change", update);
+      window.removeEventListener("streambert:appearance-changed", update);
+    };
+  }, []);
 
   const { ratings } = useMdblistRatings(slides);
 
@@ -49,10 +69,10 @@ export default function HeroCarousel({ items = [], onSelect }) {
   );
 
   useEffect(() => {
-    if (count < 2 || paused) return undefined;
+    if (count < 2 || paused || !motionAllowed) return undefined;
     const id = setInterval(() => setActive((i) => (i + 1) % count), AUTOPLAY_MS);
     return () => clearInterval(id);
-  }, [count, paused, active]);
+  }, [count, paused, active, motionAllowed]);
 
   // Warm the next backdrop so the transition never waits on the network.
   useEffect(() => {
@@ -67,12 +87,16 @@ export default function HeroCarousel({ items = [], onSelect }) {
   const current = slides[active] || null;
   if (!current) return null;
 
-  const imdb = Number(ratings?.[`movie_${current.id}`]?.imdb?.value);
+  const mediaType = current.media_type === "tv" ? "tv" : "movie";
+  const imdb = Number(ratings?.[`${mediaType}_${current.id}`]?.imdb?.value);
   const hasImdb = Number.isFinite(imdb) && imdb > 0;
   const tmdb = Number(current.vote_average);
   const hasTmdb = Number.isFinite(tmdb) && tmdb > 0;
-  const year = (current.release_date || "").slice(0, 4);
-  const select = () => onSelect?.({ ...current, media_type: "movie" });
+  const year = (current.release_date || current.first_air_date || "").slice(0, 4);
+
+  // The two CTAs used to call the same handler. "Watch Now" opens the title
+  // and starts playback; "More Info" only opens the detail page.
+  const open = (autoplay) => onSelect?.({ ...current, media_type: mediaType, autoplay });
 
   const mounted = new Set([
     active,
@@ -116,7 +140,7 @@ export default function HeroCarousel({ items = [], onSelect }) {
       {slides.map((slide, index) =>
         mounted.has(index) ? (
           <div
-            key={slide.id ?? index}
+            key={`${slide.media_type || "movie"}_${slide.id ?? index}`}
             className={`hero-bg hero-slide${index === active ? " hero-slide--active" : ""}`}
             style={{
               backgroundImage: `url(${imgUrl(slide.backdrop_path, "w1280")})`,
@@ -127,7 +151,7 @@ export default function HeroCarousel({ items = [], onSelect }) {
       )}
       <div className="hero-gradient" />
 
-      <div className="hero-content" key={current.id ?? active}>
+      <div className="hero-content" key={`${mediaType}_${current.id ?? active}`}>
         <div className="hero-title">{current.title || current.name}</div>
         <div className="hero-meta">
           {hasImdb ? (
@@ -142,16 +166,16 @@ export default function HeroCarousel({ items = [], onSelect }) {
             </span>
           ) : null}
           {year && <span>{year}</span>}
-          <span>{t("common.movie")}</span>
+          <span>{mediaType === "tv" ? t("common.series") : t("common.movie")}</span>
         </div>
         {current.overview && (
           <p className="hero-overview">{current.overview}</p>
         )}
         <div className="hero-actions">
-          <button className="btn btn-primary" onClick={select}>
+          <button className="btn btn-primary" onClick={() => open(true)}>
             <PlayIcon /> {t("home.watchNow")}
           </button>
-          <button className="btn btn-secondary" onClick={select}>
+          <button className="btn btn-secondary" onClick={() => open(false)}>
             {t("home.moreInfo")}
           </button>
         </div>
@@ -159,7 +183,7 @@ export default function HeroCarousel({ items = [], onSelect }) {
           <div className="hero-segments" role="tablist" aria-label={t("home.heroType")}>
             {slides.map((slide, index) => (
               <button
-                key={slide.id ?? index}
+                key={`${slide.media_type || "movie"}_${slide.id ?? index}`}
                 type="button"
                 role="tab"
                 aria-selected={index === active}
@@ -167,7 +191,7 @@ export default function HeroCarousel({ items = [], onSelect }) {
                 className={`hero-segment${index === active ? " hero-segment--active" : ""}`}
                 onClick={() => setActive(index)}
               >
-                {index === active && (
+                {index === active && motionAllowed && (
                   <span
                     className="hero-segment__fill"
                     style={{ animationDuration: `${AUTOPLAY_MS}ms` }}
@@ -183,7 +207,7 @@ export default function HeroCarousel({ items = [], onSelect }) {
           dims towards that edge, so the poster reads as a foreground object
           instead of covering the scene. */}
       {current.poster_path && (
-        <div className="hero-poster" key={`poster-${current.id ?? active}`}>
+        <div className="hero-poster" key={`poster-${mediaType}-${current.id ?? active}`}>
           <img src={imgUrl(current.poster_path, "w500")} alt="" draggable={false} />
         </div>
       )}

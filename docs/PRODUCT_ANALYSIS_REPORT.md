@@ -1,0 +1,361 @@
+# Streambert (fork) — Product, Architecture & Competitive Analysis
+
+**Date:** 2026-12-07
+**Scope:** branch `feat/player-sources`, working tree clean, 102 files / +22,755 lines versus `origin/main` (upstream `truelockmc/streambert`).
+**Method:** static read of the full renderer, main process, preload bridges, IPC modules, styles, tests and CI. No runtime profiling; performance statements are derived from request counts and code paths, not measurements.
+
+---
+
+## 1. Executive Summary
+
+Streambert is an Electron desktop client that turns TMDB metadata plus third-party embed providers into a Netflix-shaped browsing and playback experience, with two differentiators that no mainstream product has: an anime pipeline (AniList + HiAnime resolver + AniSkip) and a title-resolved Arabic source tier (8 providers scraped in the main process). The fork adds a real design system, MDBList ratings and curated lists, a filterable Discover surface, a grouped library, 21 playback sources with failover, and a 20-file unit-test suite for the pure logic.
+
+The product is feature-rich but **its core promise — "continue where you left off" — is broken for the default source and 10 of 12 embed providers**: progress is recorded every 5 seconds but never applied as a seek, because the resume position is only passed to the async resolvers (HiAnime, Arabic). A second structural gap is that finishing an episode removes the series from Continue Watching instead of advancing it to the next episode (no "Next Up" logic anywhere in the codebase).
+
+On the data side, all user state lives in `localStorage` behind a wrapper that **silently swallows write errors**, history is **hard-capped at 100 rows (one row per episode)**, and the caches that share the same 5 MB quota are large and unbounded in practice. Those three facts together are the biggest long-term risk: silent data loss, and a recommendation engine that degrades as history is truncated.
+
+The recommendation system is not really a recommendation system. It is TMDB's `/recommendations` endpoint called for up to 8 recently engaged titles, round-robin interleaved, with watched titles filtered out. There is no scoring, no taste profile, no diversity control, no cross-row de-duplication and no explainability. It is a reasonable v1 and a clear v2 opportunity.
+
+Security posture is decent for an Electron app that embeds pirated streaming sites (context isolation on, node integration off, sandboxed renderer by default, path validation for external players, host allowlist for updates, no telemetry), with four concrete holes: no `webview` attachment validation or permission handler, CSP/X-Frame-Options stripped from every player-session response, no checksum or signature verification for downloaded installers, and a predictable `/tmp` script path used to replace the AppImage.
+
+**Three field-reported defects, confirmed in code** (added after the first review): Continue Watching cards on Home have no width constraint and are sized by their text, so a single card can span most of the row (B20); watched titles are never filtered out of the Hero or of any row except Recommended, and the Hero always shows the same first 8 trending movies (A8); and "Watched" and "History" are two independent models, so a title marked watched — manually or automatically — appears in the Watched tab with a checkmark while History has no row for it (A9).
+
+**Verdict:** a strong, unusually broad v1 with an excellent theming and source layer. Fix the resume/next-up/storage trio and the security quartet, then invest in a real ranking layer and the discovery surfaces (Top 10, "Because you watched", hover preview, person pages) that competitors use to make browsing feel personal.
+
+---
+
+## 2. Scope, Method & Assumptions
+
+- **Competitor interpretation.** The brief named "Netflix, Jilefen, Liblix". I read these as **Netflix**, **Jellyfin** and **LibreFlix** (the Brazilian open-source independent-film platform), and added **Plex** and **Stremio** because they are the closest functional peers to this app (metadata-driven browsing, watchlist, continue watching, source/addon resolution). If "Liblix" meant a different product, section 8's LibreFlix column is the only part to re-check.
+- **Evidence convention.** Every code claim cites `file:line`. Anything I could not confirm by reading code is marked *(unverified)*.
+- **Not covered.** Legal/ToS risk of the scraping and embed providers (out of scope for a technical product review, but it is the single largest business risk), and real-device performance.
+
+---
+
+## 3. System Overview
+
+### 3.1 Stack
+
+| Layer | Choice | Notes |
+|---|---|---|
+| Shell | Electron 45 (`index.js`, 892 lines) | Single-instance lock, custom titlebar on Windows/Linux, `hiddenInset` on macOS |
+| Renderer | React 18 + Vite 7, no router | Navigation is `page` + `selected` state with a `navStack` for Ctrl+Z back (`App.jsx:691-716`); pages lazy-loaded via `React.lazy` (`App.jsx:45-51`) |
+| IPC | 17 CommonJS modules in `src/ipc/`, exposed through `contextBridge` in `preload.js` (239 lines) and `popout-preload.js` | ~60 channels |
+| Playback | `<webview partition="persist:player">` for embed providers; app-owned HTML player with `hls.js` for resolved streams (`src/ipc/hianime.js:551-620`, `src/ipc/arabicPlayer.js:87-250`) | Pop-out window shares the player partition |
+| Metadata | TMDB v3, MDBList, AniList GraphQL, Wikidata SPARQL (Kinopoisk IDs) | See Appendix A |
+| Persistence | `localStorage` (all user state), `safeStorage`-backed JSON for API keys, JSON files in `userData` for downloads and backup settings | See Appendix B |
+| i18n | i18next, 6 locales (en, de, es, fr, it, zh) | No Arabic locale despite 8 Arabic sources |
+| Tests | `node --test`, 20 files, pure logic only | Runs only in the Linux CI job |
+
+### 3.2 Data flow
+
+```
+TMDB ──► tmdbFetch (4-slot queue, 5 min cache) ──► rows / detail / discover / search
+MDBList ─► main-process mdblist-call (disk cache, daily quota) ─► ratings + curated lists
+AniList ─► anime metadata + season chain        Wikidata ─► Kinopoisk IDs (KinoHub)
+                                  │
+                     React state (App.jsx, 1618 lines)
+                                  │
+        localStorage  ◄───────────┴──────────►  safeStorage (keys)  /  userData JSON (downloads, backups)
+                                  │
+        <webview> player session ──► m3u8/vtt interception ──► download manager (vid-dl-cli + ffmpeg)
+```
+
+### 3.3 Process model and hardening
+
+- Main window: `contextIsolation: true`, `nodeIntegration: false`, `webviewTag: true`, `backgroundThrottling: true`, spellcheck off; `sandbox` is not set, so it relies on Electron's default (sandboxed since v20) (`index.js:545-570`).
+- Low-RAM mode is on by default: renderer heap capped at 256 MB with `--expose-gc`, network service in-process, 80 MB disk cache, `renderer-process-limit=3`, plus manual `gc()` calls after navigation and on player stop (`index.js:17-33`, `App.jsx:697-715`, `index.js:704-731`). This is aggressive; a 256 MB heap with several webviews and image-heavy shelves is a plausible OOM source *(unverified without runtime data)*.
+- Player session strips `X-Frame-Options` and `Content-Security-Policy` from **every** response (`index.js:418-426`) so embeds can be framed; ~230 host patterns are blocked (`index.js:55-291`), YouTube ad patterns are blocked in a separate trailer partition, downloads are blocked via `will-download`, and m3u8/vtt requests are intercepted and forwarded to the renderer with their Referer/Origin/UA captured (max 50 entries) so the external player can replay them (`index.js:456-534`).
+- Popups are denied, with a deliberate hidden "stub window" exception for two Vidrift hosts whose players refuse to start when `window.open()` returns null (`index.js:354-398`).
+
+---
+
+## 4. Feature Inventory
+
+| Surface | What exists today |
+|---|---|
+| **Home** | Hero slider (8 trending movies, 6.5 s autoplay, pause on hover/focus, keyboard + swipe, segment indicators, right-hand poster); user-configurable rows: Recommended, Continue Watching, Trending Movies, Trending Series, Top Rated, 5 Korean shelves, 12 genre shelves (hidden by default), 13 curated MDBList lists (4 visible), plus custom MDBList rows; reorder/rename/show/hide/remove; two view modes (grid of 2 filled rows, or legacy carousel) |
+| **Detail (movie/TV)** | Backdrop hero, poster, IMDb/MDBList headline rating + multi-source rating strip, year/runtime/language/certification, progress bar with time label, Play/Trailer/Save/Mark watched/Not started/Back, overview, genre tags, inline cast, "more like this" rail, collection rail (movies), season/episode picker with per-episode progress and watched marks, source picker grouped Arabic/Anime/Foreign, download modal, trailer modal, blocked-request stats |
+| **Library** | 4 tabs (Watched, History, Continue, Watchlist); history grouped per title with series/movies/documentary filters and title+episode search; relative timestamps; context menus; watchlist manual order (drag in sidebar) or sort by title/rating/year |
+| **Discover** | Filter builder (genres any/all, origin country, language, watch providers + region + monetization, networks, vote average/count ranges, release-date range, runtime range, released-only, adult), 7+ presets, server-side TMDB paging with backfill, list mode with client-side filtering and 20+ sort keys, "View all" from any home row |
+| **Search** | Global modal (Ctrl+F), `/search/multi`, 380 ms debounce, 12 recent searches, people filtered out |
+| **Player** | 21 sources, per-source capability flags (progress via postMessage / frame query / direct JS, sandbox, accent colour, subtitle language, download/subtitle support), automatic failover with per-episode memory, quality guard against provider resets, autoplay-next with countdown, AniSkip intro/outro for anime, pop-out window, gamepad navigation, provider subtitle language mapping |
+| **Downloads** | m3u8/mp4 capture, external `vid-dl-cli` + ffmpeg, fragment/percentage progress parsing, subtitle sidecars, open in mpv/VLC at a saved position, prune missing files at startup |
+| **Subtitles** | In-player `.vtt` capture, SubDL/Wyzie search and download, per-file management on the Downloads page |
+| **Platform** | 6 themes + custom, 6 accent colours, font-size zoom, compact mode, reduce-animations, gamepad navigation, Discord Rich Presence, keyboard shortcuts modal, scheduled backups, in-app updater (GitHub/Codeberg), new-episode check for watchlist series, OS notifications, offline detection |
+
+---
+
+## 5. Backend & Data Layer
+
+### 5.1 IPC surface
+
+`preload.js` exposes ~60 functions. The important ones and their validation status:
+
+| Channel | Purpose | Validation |
+|---|---|---|
+| `secure-store-get/set` | API keys via `safeStorage` | key/value unchecked; base64 fallback when OS encryption is unavailable (`src/ipc/storage.js:49-61`) |
+| `run-download`, `check-downloader` | spawn `vid-dl-cli` | array args, no shell (`src/ipc/downloads.js:294-311`) — good |
+| `open-path-at-time` | launch mpv/VLC with `--start` and `--sub-file` | path validated against extension allowlist; header values stripped of control characters (`src/ipc/player.js:136-209`, `63-64`) — good |
+| `open-external` | `shell.openExternal` | protocol restricted to http/https (`src/ipc/downloads.js:817-824`) — good |
+| `open-path`, `file-exists`, `scan-directory` | filesystem helpers | **no path validation**; `open-path` reaches `shell.openPath`/`showItemInFolder` |
+| `perform-scheduled-backup` | write JSON to a user-chosen directory, prune old backups | path not validated (`src/ipc/storage.js:202-258`) |
+| `open-pip-window` | load an arbitrary URL in a BrowserWindow | URL unchecked beyond `about:blank` (`index.js:757-841`) |
+| `download-and-install-update` | download + execute installer | origin/path allowlist, **no checksum or signature** (`src/ipc/player.js:21-53`, `662-766`) |
+| `mdblist-call`, `mdblist-quota`, `mdblist-clear-cache` | MDBList proxy with disk cache and quota | op/args unchecked in the renderer-facing wrapper *(unverified in depth)* |
+| `resolve-hianime`, `resolve-arabic-source`, `list-arabic-episodes`, `set-arabic-player-video`, `set-player-video` | scraping/resolution | title/episode inputs come from TMDB data |
+| `query-video-progress` | read `<video>` state from a WebContents (incl. nested frames) | webContents id from renderer |
+| `reset-app`, `clear-watch-data`, `delete-all-downloads`, `clear-app-cache` | destructive maintenance | confirmed in UI only |
+
+### 5.2 Storage
+
+Three stores, no migration framework:
+
+1. **`localStorage`** — everything except secrets: `saved`, `savedOrder`, `progress`, `watched`, `watchedItems`, `history`, `continueDismissed`, home layout, settings, and caches (`ratingsCache`, `mdblistRatingsCache`, `similarCache`, `mediaMetaCache`, `anilistCache`, `episodeGroupCache`, `trendingCache`, `dlTime_*`, `dlDur_*`). Writes are `try { setItem } catch {}` (`src/utils/storage.js:20-24`).
+2. **Secure store** — TMDB, SubDL and Wyzie keys in `userData/secure-store.json`, encrypted with `safeStorage`; a plaintext migration file (mode 0600) is written before an AppImage is replaced and re-encrypted on next start (`src/ipc/storage.js:63-126`).
+3. **`userData` JSON** — downloads registry, scheduled-backup settings, block stats.
+
+### 5.3 Caching
+
+| Cache | Where | TTL | Bound |
+|---|---|---|---|
+| TMDB responses | memory | 5 min | 80 entries, stale-only eviction (`src/utils/api.js:53-155`) |
+| Trending | localStorage | 30 min, language-keyed | 1 entry |
+| Age ratings | localStorage | 7 days | none |
+| MDBList ratings | localStorage | 7 days | 3000 entries (`src/utils/mdblist.js:36-39`) |
+| Similar/recommendations | localStorage | 7 days | 300 entries, LRU by timestamp |
+| AniList, episode groups | localStorage | 7 days | stale-evicted on load |
+| Media metadata | localStorage | ~1 month | *(unverified)* |
+
+Concurrency is handled in three independent places: a global 4-slot TMDB queue (`api.js:65-110`), per-hook worker pools (ratings 4, genre backfill 3, watched resolution 3, MDBList hydration 6), and batch endpoints for MDBList (200 ids per media batch, 10 per per-source fallback).
+
+---
+
+## 6. Algorithms & Techniques Actually Used
+
+### 6.1 Home composition
+
+1. **Layout resolution** (`src/utils/homeLayout.js:266-306`): built-in rows plus custom rows, minus removed ids; saved order is filtered to known ids and unknown new rows are appended; visibility falls back to `defaultVisible`.
+2. **Capacity** (`src/utils/shelfLayout.mjs`): columns from measured content width with card width clamped to 150-210 px and 2-10 columns; each shelf renders exactly `columns × 2` cards so no orphan card appears. `needed = capacity.count + 2` (`HomePage.jsx:49`).
+3. **Row loading** (`src/utils/useHomeRows.js`): `fetchReleased` pages up to 3 times, drops unreleased titles, de-duplicates by `media_type:id`, and stops when `needed` items are collected. Trending and Top Rated come from TMDB lists (Top Rated interleaves movies and TV). MDBList rows fetch the whole list in one request (`max(needed × 3, 60)` items), filter by media type, then enrich missing artwork/localized titles from TMDB (7-day cache).
+4. **Continue Watching** (`App.jsx:1073-1095`): history rows that are not watched, have `2 < progress < 98`, and (for TV) carry season+episode; sorted by `watchedAt` desc; de-duplicated to one row per show; dismissed titles removed. Rendered as 16:9 cards, capped at 20.
+5. **Hero** (`HeroCarousel.jsx`): first 8 trending movies with a backdrop; only `active ± 1` slides are mounted; the next backdrop is preloaded; autoplay pauses on hover and focus.
+6. **Watched filtering**: applied only inside the `recommended` row and Discover's recommended category. The Hero and every other row ignore the watched map, which is why watched titles keep reappearing (A8).
+
+### 6.2 Recommendation
+
+```
+seeds      = up to 8 distinct history titles from the last 30 days,
+             preferring entries with progress ≥ 15% or a watched flag
+             (fallback: most recent opened titles, so a new user still gets a row)
+per seed   = TMDB /{type}/{id}/recommendations, else /similar
+merge      = round-robin interleave by index across seed groups
+post-filter= drop unreleased, drop titles already in history
+```
+
+There is **no scoring function, no weighting by engagement, no genre/keyword/cast affinity, no diversity or novelty control, no cross-row de-duplication, and no explanation string**. Detail pages use the same primitive (`useSimilar.js`): recommendations, plus `similar` only when fewer than 12 results, cached for a week, with no watched filtering. Discover's "recommended" category re-implements the home logic and cannot paginate (page 1 per seed, `DiscoverPage.jsx:418-455`).
+
+### 6.3 Other techniques
+
+- **Discover model** (`discovery.mjs`, `discoveryModel.mjs`): filters are normalised (numeric clamping, genre separator semantics for AND/OR, provider pipe-joining, date normalisation) and mapped to TMDB query parameters; `releasedOnly` injects today's date as an upper bound; unreleased titles are dropped client-side with backfill paging.
+- **Client-side sorting** (`mediaSort.mjs`): stable sort with nulls pushed to the end; sort keys are only offered when at least one item carries a value (`availableSorts`).
+- **Grouping**: history folds into title groups with seasons sorted newest-first (`historyGroup.mjs`); watched flags are rebuilt from three sources — records, history rows, and bare keys resolved against TMDB (`watchedGroup.mjs`).
+- **Title matching**: normalised token/similarity heuristics for Arabic providers (`src/ipc/arabicMatch.js`, `arabicTitle.js`, `titleMatch.mjs`), all unit-tested.
+- **Progress tracking**: 5 s polling through three paths in priority order — provider `postMessage` events, main-process frame query, direct `executeJavaScript` — with a "provider reset" guard that seeks back once (8 s cooldown) and skips the save, plus auto-mark-watched when remaining time ≤ threshold (default 20 s) (`MoviePage.jsx:779-889`).
+- **Failover**: `getNextSourceId` walks the remaining sources of the current group then later groups and never wraps; async sources remember a working alternative per episode (200 entries) (`playerSources.mjs:536-555`, `storage.js:121-150`).
+
+---
+
+## 7. Frontend, Design System & UX
+
+**What is good.** A real token system exists (`:root` colours, type scale, spacing, radii, elevation, motion durations and easing — `global.css:50-103`), with 6 themes plus a custom editor, 6 accent presets, zoom-based font sizing, compact mode and a reduce-animations toggle, and `prefers-reduced-motion` is honoured in CSS (`global.css:798`). Cards follow a disciplined anatomy: 2:3 poster, title, one meta line, at most three persistent overlays in fixed corners (rating on a scrim, progress on the bottom edge, watched top-left) and a hover/focus-only menu (`MediaCard.jsx:8-16`). Shelves are grid-based with measured columns; rails have edge-gradient chevrons that only appear when scrollable; skeletons exist for shelves. Keyboard and gamepad navigation are first-class (`useGamepadNav`, `gamepadSpatialNav.js`).
+
+**What is weak.**
+
+- **Continue Watching cards are content-sized on Home.** `.cw-card` has no width in the rail, so a long title or `S1 · E2 — Episode Name` line stretches a single card across the row (B20). *Fix:* `.rail-track > .cw-card { flex: 0 0 300px; width: 300px; min-width: 0; }`, `overflow: hidden` on `.cw-card__info`, ellipsis on the meta line, and ideally a width derived from `measureColumns` so the row aligns with the shelf grid.
+- **No hover preview or trailer anywhere.** Netflix-style hover expansion (trailer, match, quick actions) is the single biggest "feels modern" gap; the trailer key is already available on detail pages.
+- **Hero is thin and duplicated.** Both CTAs call the same handler (`HeroCarousel.jsx:151-156`), the hero is movies-only, and it shows the same titles as the "Trending Movies" row directly below it.
+- **No ranked row, no "because you watched", no episode thumbnails.** Continue Watching shows `S1 · E2 — name` as text; competitors show a next-episode thumbnail and a "next up" affordance.
+- **Errors are invisible.** A failed row disappears (`HomeRow.jsx:125`); a failed trending fetch leaves a blank home (`App.jsx:567`).
+- **Accessibility gaps.** Hero autoplay ignores reduced-motion (`HeroCarousel.jsx:51-55`); the card context menu is not clamped to the viewport, has no `role="menu"`, and is not keyboard navigable; light theme will show hard-coded black scrims in several places *(partially verified)*; there is no RTL support and no Arabic locale.
+- **State architecture.** All global state lives in `App.jsx` (1618 lines) and flows down as props. Every 5-second progress tick re-renders the whole tree; there is no context, store, or selector layer.
+- **No list virtualization** anywhere; library and discover grids render every item.
+
+---
+
+## 8. Competitive Benchmark
+
+### 8.1 How the peers handle the same jobs
+
+| Job | Netflix | Jellyfin | Plex | Stremio | LibreFlix |
+|---|---|---|---|---|---|
+| Hero | Full-bleed billboard, muted autoplay trailer, title logo art, Play + More Info | Library-first; no billboard by default | Spotlight hub with artwork and quick actions | Board (continue + new episodes) | Simple catalog header |
+| Rows | ~40 rows × up to 75 titles, each from one algorithm; page generation picks and orders rows | My Media, Continue Watching, Next Up, Recently Added, Live TV; per-user toggles | On Deck, Up Next, Recently Added, Recommended, Discover hubs | Continue Watching, New Episode, catalog rows from addons | Curated genre/documentary sections |
+| Personalisation | Personalised video ranker, Top-N ranker, video-video similarity, trending, continue-watching ranker, row ordering, artwork selection, context (device/time), A/B tested | Server-side suggestions; mostly library-driven | Ratings + watchlist + friends feed recommendations | Addon-provided recommendations; Trakt lists | Editorial curation, collaborative submissions |
+| Continue watching | Progress bar, next episode, resume, "next episode" button | Continue Watching + Next Up as separate sections | On Deck / Up Next | Board with resume | n/a |
+| Sync | Account, profiles, My List, ratings | Server-side user data, any client | Unified Watchlist across devices, watch stats | Optional account sync for library/history | No account required |
+| Playback | Skip intro, speed, audio/subtitle pickers, PiP | Intro skip, chapters, trickplay, SyncPlay | Extras, related, chapter markers | Addon streams, subtitle addons | Simple play flow |
+| Discovery extras | Top 10 with rank numerals, New & Popular, match % | Genres, studios, actors, collections | Discover across services, watchlist from any service | Calendar of upcoming episodes, search across addons | Community submissions |
+
+### 8.2 Capability matrix
+
+Legend: ✓ present · ◐ partial · — absent
+
+| Capability | Streambert | Netflix | Jellyfin | Plex | Stremio |
+|---|---|---|---|---|---|
+| Hero with video preview / logo art | — | ✓ | — | ◐ | — |
+| Top 10 ranked row | — | ✓ | — | ◐ | — |
+| Continue Watching with resume | ◐ (records progress; no resume on embed sources) | ✓ | ✓ | ✓ | ✓ |
+| Next Up / next episode | — | ✓ | ✓ | ✓ | ✓ |
+| "Because you watched X" explainability | — | ✓ | — | ✓ | ◐ |
+| Personalised ranking / match score | — | ✓ | ◐ | ✓ | ◐ |
+| Cross-row de-duplication | — | ✓ | ✓ | ✓ | ✓ |
+| Watchlist | ✓ (local) | ✓ (synced) | ✓ (server) | ✓ (synced) | ✓ |
+| Cross-device sync | — | ✓ | ✓ | ✓ | ◐ |
+| Profiles / parental controls | ◐ (age-limit badge blocks Play, no PIN, no profiles) | ✓ | ✓ | ✓ | ◐ |
+| Upcoming / calendar | ◐ (new-episode notification for watchlist only) | ✓ | ◐ | ✓ | ✓ |
+| Person / actor pages | — | ✓ | ✓ | ✓ | ◐ |
+| User ratings / favourites | — | ✓ | ✓ | ✓ | ✓ |
+| Aggregated critic ratings | ✓ (MDBList, strong) | ◐ | ◐ | ✓ | — |
+| Search: people, filters, pagination | ◐ (no people, page 1 only) | ✓ | ✓ | ✓ | ✓ |
+| Customisable home rows | ✓ (stronger than most) | — | ◐ | ◐ | ◐ |
+| Downloads / offline | ✓ | ✓ | ✓ | ✓ | ◐ |
+| Skip intro | ◐ (anime only, AniSkip) | ✓ | ✓ | ✓ | ◐ |
+| Speed / chapters / track pickers | — (provider controls) | ✓ | ✓ | ✓ | ◐ |
+| Anime pipeline | ✓ (differentiator) | ◐ | ◐ | ◐ | ◐ |
+| Non-English source tier | ✓ (8 Arabic providers) | ◐ | — | ◐ | ◐ |
+| Privacy: no account, no telemetry | ✓ | — | ◐ | — | ✓ |
+
+**Positioning read.** Streambert wins on privacy, customisation, ratings aggregation, anime and Arabic content. It loses on everything that makes browsing feel personal (ranking, explainability, next-up), on continuity (sync, resume), and on in-player control. The gap is mostly *product logic*, not platform capability — the metadata and sources are already there.
+
+---
+
+## 9. Findings
+
+### 9.1 Must-have (P0) — missing or broken
+
+**A1. Continue Watching cannot resume on the default source or any embed provider.**
+`startTime` is passed only to the HiAnime and Arabic resolvers (`MoviePage.jsx:480,509,552,610`; `TVPage.jsx:870,899,941,1001`). `getSourceUrl` has no position parameter (`playerSources.mjs:353-402`), and nothing seeks the embed player's `<video>`. Progress is written every 5 s (`MoviePage.jsx:866-869`) and shown on cards, so the UI promises a resume the player cannot deliver.
+*Fix:* after `loadedmetadata`, seek through the same three progress paths (postMessage / frame query / `executeJavaScript`), with a "Resumed at mm:ss" toast and a silent fallback; treat `dlTime_<key>` as the single source of truth.
+
+**A2. Finishing an episode deletes the series from Continue Watching; there is no Next Up.**
+`inProgress` keeps only rows that are unwatched with `2 < pct < 98` (`App.jsx:1073-1095`), and auto-mark-watched fires near the end (`MoviePage.jsx:871-880`). No next-episode computation exists anywhere. Netflix, Jellyfin, Plex and Stremio all advance instead of removing.
+*Fix:* compute the next episode from cached season data, keep the show in the row until the season is finished or the user dismisses it, and label the card "Next: S1E2".
+
+**A3. Silent data loss on storage quota.**
+Every write goes through `storage.set`, which swallows exceptions (`storage.js:20-24`). The same 5 MB quota holds history, watchlist, progress, watched flags, `dlTime_*` keys and five caches (MDBList ratings alone is capped at 3000 entries). A `QuotaExceededError` disappears without a trace.
+*Fix:* a storage layer that measures usage, evicts caches LRU-first, writes user data to a main-process JSON file atomically, and surfaces a visible error when a write fails.
+
+**A4. History is capped at 100 rows, one per episode.**
+`App.jsx:923` (`slice(0, 100)`). A single long series can consume the whole budget; older titles vanish from the library and from the recommendation seeds.
+*Fix:* store history as title → episodes (cap by titles and age), keep aggregates for the library, and migrate existing rows.
+
+**A5. Update installers are executed without integrity verification.**
+Assets are fetched from an allowlisted origin and path (`player.js:21-53`) but never checksummed or signature-checked, then run via `pkexec dpkg -i`, `apt install -y`, `pamac-installer`, direct `spawn`, or `hdiutil attach` (`player.js:662-766`). The AppImage replacement writes and executes a script at a predictable path in `os.tmpdir()` (`player.js:667-682`), which any local user can pre-create or symlink.
+*Fix:* verify a SHA-256 manifest (or move to `electron-updater` with signature checks), write the helper script into `userData` with `O_EXCL` and 0700, and prefer OS-verified package installation.
+
+**A6. Home failures are invisible.**
+`useHomeRow` returns an `error` that `HomeRow` never reads, and an empty row renders nothing (`HomeRow.jsx:125`); `fetchTrending` swallows all errors (`App.jsx:567`). A TMDB outage yields a blank page with no explanation and no retry.
+*Fix:* per-row error state with retry, a global connectivity banner, and last-known-good cache fallback.
+
+**A7. Webview attachment and permissions are not hardened.**
+`will-attach-webview` only triggers lazy session setup (`index.js:590-597`); it does not validate `src` or strip dangerous `webPreferences`, and no `setPermissionRequestHandler` exists, so player pages can request camera, microphone, geolocation and notifications. The player session removes CSP and X-Frame-Options from every response (`index.js:418-426`).
+*Fix:* in `will-attach-webview`, delete `nodeintegration`, `allowRunningInsecureContent`, `webSecurity` and friends, allowlist host patterns, and deny all permission requests by default.
+
+**A8. Watched titles are never filtered out of the Hero or of any row except Recommended.**
+The Hero receives trending movies filtered only by `isUnreleased` (`HomePage.jsx:44-47`) and takes the first 8 with a backdrop (`HeroCarousel.jsx:21-27`); it has no access to the watched map at all. In the rows, the watched filter exists only in the `recommended` branch (`useHomeRows.js:180-218`); `trendingMovies`, `trendingTV`, `topRated`, `discover` and `mdblist` branches filter nothing (`useHomeRows.js:81-175`). Discover filters watched only in its "recommended" category (`DiscoverPage.jsx:446-452`), and Search does not (`SearchModal.jsx:44-46`). The card still renders the watched badge (`MediaCard.jsx:48-53,134-138`), so the user sees a green check on titles that keep coming back. Because trending is cached for 30 minutes (`App.jsx:535-549`) and TMDB's weekly trending barely moves, the same Hero titles reappear on every launch.
+*Nuance:* the app writes per-episode keys (`tv_<id>_s<season>e<episode>`), while a series card computes `tv_<id>` unless season and episode are present (`MediaCard.jsx:48-52`) — so a fully watched series usually shows **no** badge in rows, while movies do. The badge and the filtering are both inconsistent.
+*Fix:* exclude watched movies and completed series from the Hero and from every row by default, with a "Hide watched" setting and a dimmed state as the alternative; add a per-title "hide from Home" action; and stop letting the Hero be a fixed top-8 slice (rotate within the top 20, mix in TV, or prefer unwatched titles).
+
+**A9. "Watched" and "History" are two independent models that disagree.**
+History is written **only on play**: `handlePlay` for movies (`MoviePage.jsx:891-896`) and `playEpisode` for TV (`TVPage.jsx:1809-1829`). Watched flags, by contrast, are written from at least six places that never touch history: the card context menu (`MediaCard.jsx:210`), the detail-page button (`MoviePage.jsx:1090-1094`), the player button (`TVPage.jsx:2068`), the episode menu (`TVPage.jsx:2912`), the season menu (`TVPage.jsx:1357-1377`) and the Downloads page. Auto-mark at the end of playback is worse: it calls `onMarkWatched(key)` **without an item** (`MoviePage.jsx:879`, `TVPage.jsx:1677`), so `markWatched` writes the flag and then returns before storing the metadata record (`App.jsx:954-985`, early return at line 961) — the Watched tab has to resolve the title from TMDB and has no timestamp. Two more paths produce the same asymmetry silently: `historyEnabled === false` makes `addHistory` return early while flags keep being written (`App.jsx:883-886`), and the 100-row history cap (A4) can evict the history row of a title that is still flagged watched.
+*Symptom:* start a series, watch or mark one episode, and the Watched tab shows it with a checkmark while History has nothing.
+*Fix:* one event model — a single `watchEvent` store (title, season, episode, timestamp, source: `played` | `marked` | `auto`) from which both tabs are derived; every mark path writes an event with the item attached; auto-mark passes the episode object; "watched" becomes derived state rather than a parallel flag map; and when history is disabled the UI must say so instead of showing a Watched tab that history does not back.
+
+### 9.2 Implemented but incomplete or incorrect
+
+| # | Finding | Evidence | Impact |
+|---|---|---|---|
+| B1 | Hero "Watch Now" and "More Info" do the same thing; hero is movies-only and duplicates the Trending Movies row | `HeroCarousel.jsx:151-156`; `HomePage.jsx:44-47`; `App.jsx:552` vs `useHomeRows.js:132` | Wasted primary CTA, repeated content on the first screen |
+| B2 | Top Rated row mixes movies and TV, but "View all" opens a movie-only category | `HomeRow.jsx:76-82` | Broken navigation contract |
+| B3 | Recommendation logic has no scoring, diversity, cross-row de-duplication or explanation; equal weight for weak and strong seeds; cold start falls back to "recently opened" | `useHomeRows.js:38-77,177-219` | The row is generic; the same title can appear in three rows |
+| B4 | Two sources of truth for progress (`progress` % and `dlTime_<key>` seconds) can drift; `dlTime_*` keys are never pruned (`clearAppCaches` only removes `dlDur_*`) | `MoviePage.jsx:866-869`; `storage.js:213-215` | Unbounded localStorage growth, inconsistent resume |
+| B5 | Auto-mark-watched uses "remaining ≤ 20 s" instead of a percentage; `watched` never clears `progress` | `MoviePage.jsx:871-880`; `App.jsx:954-985` | Short titles mis-marked; stale percentages reappear when un-marked |
+| B6 | `useRatings` falls back to `getApiKey()` from localStorage although the key lives in secure storage | `useRatings.js:78` | Dead path that silently yields no ratings |
+| B7 | `needed` is part of the row effect signature, so every resize aborts and refetches all rows | `useHomeRows.js:245-280` | Request churn and visible flicker while resizing |
+| B8 | Age ratings are fetched per item for every visible card on every row | `ageRating.js:121-164`; `HomeRow.jsx:46` | ~180 extra TMDB requests on a cold cache, serialised through a 4-slot queue |
+| B9 | Card context menu is not clamped to the viewport, has no menu role, and is not keyboard navigable | `MediaCard.jsx:60-71,188-194` | Off-screen menus, a11y failure |
+| B10 | Search drops people, uses page 1 only, caps at 12 results, and swallows errors | `SearchModal.jsx:44-50` | No actor/director discovery; indistinguishable empty vs failed |
+| B11 | Discover model lacks keywords, people, companies, certification, release type, TV status/type; `DISCOVER_SORTS` export is movie-only while `getDiscoverSorts` handles TV | `discovery.mjs:27,130-151` | Weakest part of the discovery surface; footgun for callers |
+| B12 | Watchlist "sort by rating" uses TMDB `vote_average` while cards display IMDb | `App.jsx:1103-1114` | Sort order contradicts the visible rating |
+| B13 | Documentary filter depends on a genre backfill limited to 60 titles per session | `useHistoryGenres.js:5-6`; `historyGroup.mjs:53-59` | Filter counts wrong until backfill completes |
+| B14 | Hero autoplay ignores `prefers-reduced-motion` | `HeroCarousel.jsx:51-55` | A11y regression for motion-sensitive users |
+| B15 | Genre, network, provider, language and country lists are hard-coded | `discovery.mjs:33-128` | Drift when TMDB adds genres or providers; Discover is limited to 10 countries and 11 languages |
+| B16 | Global state in one 1618-line component; every progress tick re-renders the tree | `App.jsx` | Jank during playback; hard to test |
+| B17 | TV/anime season resolution (episode groups, AniList virtual seasons, failed-season fallback) lives in a 3122-line component | `TVPage.jsx:629-1146` | Correctness risk concentrated in one file; guarded by tests but hard to review |
+| B18 | `open-path`, `file-exists`, `scan-directory`, `perform-scheduled-backup` and `open-pip-window` accept unvalidated paths/URLs | `downloads.js:799-854`; `storage.js:202-258`; `index.js:757` | Broadens the blast radius of any renderer compromise |
+| B19 | No CSP on the app renderer; `approve` and `scripts` dependencies are unused; `hls.js` pinned to 1.5.17 | `index.html`; `package.json:26-33` | Supply-chain noise and no defence-in-depth for the renderer |
+| B20 | **Continue Watching cards have no width in the home rail, so they are sized by their text.** `.cw-card` declares no width (`global.css:1845-1849`); rail children are `flex: 0 0 auto` (`global.css:4855-4858`) and only `.rail-track > .card` gets a width (`global.css:4860-4862`), while ContinueCard renders `.cw-card` (`ContinueCard.jsx:31`). The card therefore takes the max-content width of `.cw-card__title` and `.cw-card__meta`, both `white-space: nowrap` (`global.css:1953-1971`), and `.cw-card__art` is `aspect-ratio: 16/9` at 100% width (`global.css:1857-1863`) | One long title or `S1 · E2 — Episode Name` line makes a single card span most of the row; two cards look unbalanced; cards never match the 160 px poster cards below. The Library "Continue" tab is unaffected (`library-grid--wide` = `minmax(280px, 1fr)`, `global.css:1779-1781`) |
+
+### 9.3 High-value improvements (P1)
+
+1. **Recommendation v2.** Build a local taste profile from watch history (genre, keyword, cast, director, decade, language) with time decay and engagement weighting; score TMDB `recommendations` + `similar` + `discover` candidates; re-rank with MMR for diversity; exclude watched, dismissed and already-shown titles; label rows "Because you watched X" and "Top picks for you"; order rows by affinity. This is the highest-leverage change for perceived quality and needs no server.
+2. **Row vocabulary.** Add a Top 10 row with rank numerals, "New & Popular", "Leaving soon"/"Coming soon" from `next_episode_to_air` (already fetched for watchlist series in `App.jsx:227-304`), and a "More like this" rail with a reason on detail pages.
+3. **Hover preview and card quick actions.** Trailer preview on hover (keys already available), plus add-to-watchlist and mark-watched directly on the card.
+4. **Person pages and keyword discovery.** Credits are already fetched (`useCredits`); add `/person/{id}` and `/person/{id}/movie_credits`, and keyword filters in Discover.
+5. **Library depth.** Filters and sort on Watchlist and Watched, search across all tabs, bulk actions, export/import, and a "clear history" flow with confirmation.
+6. **Performance.** Lazy-load rows with `IntersectionObserver`, virtualize library/discover grids, batch age ratings (or fetch them only for visible cards), and decouple `needed` from the refetch signature.
+7. **Playback controls for app-owned players.** Speed, quality and audio-track selection for the hls.js players (HiAnime/Arabic), chapter markers, and a generic "skip 90 s" for embed providers where intro data does not exist.
+8. **Engineering hygiene.** ESLint + Prettier + `tsc --checkJs` (or incremental TypeScript), CI gates for lint/typecheck/tests on all three platforms, a Windows build job, split `SettingsPage` (4674 lines), `global.css` (5517) and `TVPage` (3122), remove unused dependencies, and add component tests for `MediaCard`, `HomeRow`, `Shelf`, `HeroCarousel` plus IPC integration tests.
+9. **Observability without telemetry.** A local rotating log file and a "export diagnostics" action; today `catch {}` is used in dozens of places, which makes support impossible.
+10. **Docs and assets.** README project structure is stale (references `main.js` and `src/ipc/allmanga.js`), and `screenshots/` still shows the pre-redesign carousel UI.
+
+### 9.4 Low priority / not recommended
+
+- **Match percentage.** Without a real model, a fabricated percentage is worse than none. Ship explainable labels instead.
+- **Collaborative filtering.** No user base; TMDB's recommendations already encode it. Local content-based scoring is enough.
+- **A/B testing and telemetry.** Conflicts with the privacy positioning that is the app's main differentiator.
+- **Social features** (friends, activity, comments) — Plex-style; out of scope for a privacy-first desktop app.
+- **Live TV / IPTV / DVR** — a different product.
+- **Mobile and TV clients** — only viable after a sync server exists; a desktop-only scope is a legitimate choice.
+- **Watch party / sync playback** — niche for a single-user desktop app.
+- **Audio-track selection for embed providers** — not controllable; do not build UI that cannot work.
+- **Light theme polish** — decide whether dark-only is the positioning; if light stays, it needs a full pass on scrims and gradients.
+
+---
+
+## 10. Prioritized Roadmap
+
+| Phase | Items | Why now |
+|---|---|---|
+| **P0 — correctness & safety (1-2 weeks)** | A1 resume on embed sources · A2 Next Up · A3 quota-safe storage · A4 history model · A8 hide watched in Hero and rows · A9 unified watch-event model · B20 Continue card width · A6 visible error states · A7 webview/permission hardening · A5 update integrity | These are broken promises, silent-failure paths and visible defects on the first screen; each is a contained change |
+| **P1 — product feel (3-5 weeks)** | Recommendation v2 with explainability · Top 10 / New & Popular / Because-you-watched rows · hover preview + card quick actions · hero rework (mixed movies+TV, trailer, distinct CTAs, no duplication) · person pages · library filters · lazy rows + virtualization | Closes the largest perceived gap versus Netflix/Plex/Jellyfin |
+| **P2 — platform (6-10 weeks)** | Optional Trakt or TMDB account sync · profiles and parental PIN · in-player speed/quality/track controls · upcoming calendar · download queue (pause/resume/retry) · lint/typecheck/CI hardening and file decomposition | Expands retention and multi-device use; needs design decisions first |
+
+---
+
+## Appendix A — TMDB usage
+
+**Used:** `/configuration` (key validation), `/trending/{movie,tv}/week`, `/movie/top_rated`, `/tv/top_rated`, `/discover/{movie,tv}`, `/movie/{id}?append_to_response=videos,images`, `/tv/{id}?append_to_response=videos,images`, `/movie/{id}/videos`, `/tv/{id}/videos`, `/tv/{id}/season/{n}`, `/tv/episode_group/{id}`, `/movie|tv/{id}/recommendations`, `/movie|tv/{id}/similar`, `/movie/{id}/credits`, `/tv/{id}/aggregate_credits`, `/movie/{id}/release_dates`, `/tv/{id}/content_ratings`, `/movie|tv/{id}/external_ids`, `/collection/{id}`, `/search/multi`, `/search/{movie,tv}`, `/find/{id}?external_source=imdb_id`, `/movie|tv/{id}`.
+
+**Not used (available and relevant):** `account/*` (favourites, watchlist, rated, lists), `list/*`, `keyword/*` and `with_keywords`, `person/*` and `with_people`, `company/*`, `network/*`, `watch/providers` per title, `certification` lists, `genre/list` (hard-coded instead), `changes`, `reviews`, `translations`, `alternative_titles`, `trending/all`, `trending/person`.
+
+## Appendix B — Storage keys and caches
+
+User state: `saved`, `savedOrder`, `progress`, `watched`, `watchedItems`, `history`, `continueDismissed`, `homeRowOrder`, `homeRowVisible`, `homeRowLabels`, `homeCustomRows`, `homeRemovedRows`, `homeViewMode`, `librarySort`, `searchHistory`, `episodeReleaseCache`, `sourceFailoverCache`, plus settings.
+Caches: `trendingCache`, `ratingsCache`, `mdblistRatingsCache`, `similarCache`, `mediaMetaCache`, `anilistCache`, `episodeGroupCache`, `aniskipCache`, `dlTime_*`, `dlDur_*`.
+Secrets (safeStorage): `apikey`, `subdlApiKey`, `wyzieApiKey`. Files in `userData`: `secure-store.json`, `.secret-migration.json`, `scheduled-backup-settings.json`, downloads registry, block stats.
+
+## Appendix C — Source catalogue
+
+Embed (TMDB/IMDb/Kinopoisk id): BingeAPI, VidSrc, VidLink, VixSrc, Vidfast, Aether, **Vidrift (default)**, Vidnest (anime route), DeVideoSrc (IMDb), Frembed, KinoHub (Kinopoisk via Wikidata, movies only).
+Async resolvers: **HiAnime (anime default)**, 8 Arabic title-resolved providers (Cinemana, Akwam, AlooyTV, Wecima, Mycima, FaselHD, Lodynet, Shahid4u).
+
+## Appendix D — Codebase metrics
+
+≈50.8k lines of source (main process, renderer, IPC, styles, tests, locales). Largest files: `global.css` 5517, `SettingsPage.jsx` 4674, `TVPage.jsx` 3122, `MoviePage.jsx` 1654, `App.jsx` 1618, `arabicSources.js` 1426, `DownloadsPage.jsx` 1384, `DownloadModal.jsx` 1332, `DiscoverPage.jsx` 1067, `hianime.js` 1016, `player.js` 983, `downloads.js` 980, `index.js` 892.
+Tests: 20 files, all pure logic (parsers, matchers, grouping, sorting, discovery model, dates, packaging assertions). No component, page, IPC-integration or end-to-end tests. CI: macOS and Linux builds, `npm test` only in the Linux job, CodeQL workflow, no lint/typecheck, no Windows job.
+
+## Appendix E — Verification notes
+
+Confirmed by reading code: all findings in sections 9.1 and 9.2 except where marked. A8, A9 and B20 were reported from the running app by the owner and then confirmed in code; the cited lines are the exact causes. Not verified (would need runtime checks): renderer memory behaviour under the 256 MB cap, actual request counts on a cold cache, light-theme scrim correctness, MDBList cache eviction order, and the exact behaviour of `localFilters.mjs` in list mode.

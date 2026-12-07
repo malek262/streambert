@@ -50,6 +50,8 @@ const arabicPlayerIpc = require("./src/ipc/arabicPlayer");
 const mdblistIpc = require("./src/ipc/mdblist");
 const playerIpc = require("./src/ipc/player");
 const discordRpc = require("./src/ipc/discordRpc");
+const userStateIpc = require("./src/ipc/userState");
+const webviewGuard = require("./src/ipc/webviewGuard");
 
 // -- Ad/tracker block list -----------------------------------------------------
 const BLOCKED_HOSTS = [
@@ -414,7 +416,17 @@ function setYoutubeConsentCookies(sess) {
   }
 }
 
+function hardenSessions() {
+  // Player pages must not be able to ask for the camera, the microphone,
+  // geolocation, notifications or the clipboard.
+  webviewGuard.denyPermissions(session.defaultSession);
+  webviewGuard.denyPermissions(session.fromPartition("persist:player"));
+  webviewGuard.denyPermissions(session.fromPartition("persist:trailer"));
+}
+
 function setupSession(playerSession, trailerSession) {
+  webviewGuard.denyPermissions(playerSession);
+  webviewGuard.denyPermissions(trailerSession);
   const stripHeaders = (details, callback) => {
     const headers = { ...details.responseHeaders };
     for (const key of Object.keys(headers)) {
@@ -587,13 +599,27 @@ function createWindow() {
 
   // Configure the player/trailer sessions BEFORE the guest is created, so the
   // very first player load already has ad blocking + document-start guards.
-  mainWindow.webContents.on("will-attach-webview", () => {
-    if (sessionsConfigured) return;
-    sessionsConfigured = true;
-    setupSession(
-      session.fromPartition("persist:player"),
-      session.fromPartition("persist:trailer"),
-    );
+  mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+    if (!sessionsConfigured) {
+      sessionsConfigured = true;
+      setupSession(
+        session.fromPartition("persist:player"),
+        session.fromPartition("persist:trailer"),
+      );
+    }
+    // The old handler only triggered session setup: `src` and webPreferences
+    // were never checked, so a compromised renderer could attach a guest with
+    // node integration or point it at file:// / a local service.
+    const verdict = webviewGuard.inspectAttachment(params, webPreferences);
+    if (!verdict.ok) {
+      console.warn(`[webview] blocked attachment: ${verdict.reason}`);
+      event.preventDefault();
+      return;
+    }
+    if (!verdict.known) {
+      console.warn(`[webview] attaching unknown player host: ${params.src}`);
+    }
+    webviewGuard.sanitizePreferences(webPreferences);
   });
 
   // Block popups from webviews, intercept fullscreen, lazy-init sessions
@@ -666,6 +692,7 @@ function createWindow() {
 
 // -- Register all IPC modules --------------------------------------------------
 storageIpc.register();
+userStateIpc.register();
 downloadsIpc.register(getMainWindow);
 subtitlesIpc.register({
   getDownloads: downloadsIpc.getDownloads,
@@ -756,6 +783,8 @@ const getPipWindow = () => pipWindow;
 
 ipcMain.handle("open-pip-window", (_, { url, title, userAgent }) => {
   if (!url || url === "about:blank") return { ok: false, reason: "no-url" };
+  const verdict = webviewGuard.inspectUrl(url);
+  if (!verdict.ok) return { ok: false, reason: verdict.reason };
 
   // Guarantee tracker/ad blocking is active in persist:player before any load
   if (!sessionsConfigured) {
@@ -882,6 +911,7 @@ if (!gotTheLock) {
 
   app.whenReady().then(() => {
     _bench("app ready");
+    hardenSessions();
     createWindow();
   });
   app.on("window-all-closed", () => app.quit());
