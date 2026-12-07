@@ -175,88 +175,72 @@ This application is provided "as is" for educational purposes. The developer:
 
 <details>
     <summary>Project Structure</summary>
-    
+
 ```
 Project Root
-├── index.html
-├── main.js
+├── index.html               # renderer entry (CSP meta, Vite module script)
+├── index.js                 # Electron main process: windows, sessions, guards
+├── preload.js               # contextBridge API for the renderer
+├── popout-preload.js        # contextBridge API for the pop-out player window
 ├── package.json
-├── preload.js
 ├── vite.config.js
-├── LICENSE
-├── README.md
+├── eslint.config.js
+├── .prettierrc.json
+├── docs
+│   └── PRODUCT_ANALYSIS_REPORT.md
 ├── public
-│   ├── icon.png
-│   ├── installer-sidebar.bmp
-│   └── logo.svg
 ├── screenshots
-│   ├── adblock.png
-│   ├── anime.png
-│   ├── api-settings_tmdb.png
-│   ├── application_tmdb.png
-│   ├── download.png
-│   ├── icon.png
-│   ├── movie.png
-│   ├── personal-use_tmdb.png
-│   ├── series.png
-│   ├── setup.png
-│   ├── signup_tmdb.png
-│   ├── subs.png
-│   ├── token_tmdb.png
-│   └── trending.png
+├── test                     # node --test suites for the pure logic
 └── src
-    ├── App.jsx
+    ├── App.jsx              # global state: watch events, progress, navigation
     ├── main.jsx
-    ├── components
-    │   ├── BlockedStatsModal.jsx
-    │   ├── CloseConfirmModal.jsx
-    │   ├── DownloadModal.jsx
-    │   ├── ErrorBoundary.jsx
-    │   ├── Icons.jsx
-    │   ├── KeyboardShortcutsModal.jsx
-    │   ├── MediaCard.jsx
-    │   ├── SearchModal.jsx
-    │   ├── SetupScreen.jsx
-    │   ├── Sidebar.jsx
-    │   ├── SubtitleDownloaderModal.jsx
-    │   ├── TrailerModal.jsx
-    │   ├── TrendingCarousel.jsx
-    │   ├── UpdateModal.jsx
-    │   └── WindowTitlebar.jsx
-    ├── ipc
-    │   ├── allmanga.js
+    ├── i18n.js
+    ├── components           # cards, hero, shelves, modals, discover builder
+    ├── ipc                  # main-process modules (CommonJS, asar-safe)
+    │   ├── arabic*.js       # title-resolved providers + their player
     │   ├── blockStats.js
+    │   ├── diagnostics.js   # rotating local log
+    │   ├── discordRpc.js
     │   ├── downloads.js
-    │   ├── player.js
-    │   ├── storage.js
-    │   └── subtitles.js
+    │   ├── hianime.js
+    │   ├── mdblist.js
+    │   ├── player.js        # external players, updater, progress/seek queries
+    │   ├── playerGuards.js
+    │   ├── siteTweaks.js
+    │   ├── storage.js       # secure keys + scheduled backups
+    │   ├── subtitles.js
+    │   ├── userState.js     # atomic mirror of the user's watch data
+    │   └── webviewGuard.js  # webview/URL validation + permission denial
+    ├── locales              # en, de (+ translation files for other languages)
     ├── pages
+    │   ├── DiscoverPage.jsx
     │   ├── DownloadsPage.jsx
     │   ├── HomePage.jsx
     │   ├── LibraryPage.jsx
     │   ├── MoviePage.jsx
+    │   ├── PersonPage.jsx
     │   ├── SettingsPage.jsx
     │   └── TVPage.jsx
     ├── styles
     │   ├── global.css
     │   └── fonts
-    │       ├── bebas-neue-regular.woff2
-    │       ├── dm-sans-300.woff2
-    │       ├── dm-sans-500.woff2
-    │       ├── dm-sans-600.woff2
-    │       └── dm-sans-regular.woff2
-    └── utils
-        ├── ageRating.js
-        ├── aniSkip.js
-        ├── api.js
-        ├── appearance.js
-        ├── backup.js
-        ├── episodeMappings.js
-        ├── homeLayout.js
-        ├── storage.js
-        ├── subtitles.js
-        ├── updates.js
-        ├── useBlockedStats.js
-        └── useRatings.js
+    └── utils                # pure logic (tested) + hooks
+        ├── watchEvents.mjs      # single watch-event model
+        ├── watchedFilter.mjs    # watched/started filtering
+        ├── nextUp.mjs           # next-episode computation
+        ├── recommendation.mjs   # taste profile, scoring, MMR
+        ├── playerSources.mjs    # 21 sources + capabilities
+        ├── discovery*.mjs       # discover model and TMDB mapping
+        └── …
+```
+
+Development commands:
+
+```
+npm install
+npm test          # unit tests (node --test)
+npm run lint      # ESLint (flat config)
+npm run format    # Prettier
+npm start         # build the renderer and run Electron
 ```
 </details>
