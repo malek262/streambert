@@ -12,8 +12,10 @@ import {
 } from "./playerEventState.mjs";
 import { sourceUsesProgressEvents } from "./playerSources.mjs";
 
-export function usePlayerEvents(sourceId, playing) {
+export function usePlayerEvents(sourceId, playing, { onServerChange } = {}) {
   const stateRef = useRef(null);
+  const onServerChangeRef = useRef(onServerChange);
+  onServerChangeRef.current = onServerChange;
 
   useEffect(() => {
     if (!playing || !sourceUsesProgressEvents(sourceId)) {
@@ -26,7 +28,11 @@ export function usePlayerEvents(sourceId, playing) {
 
     const onMessage = (event) => {
       const message = normalizePlayerMessage(sourceId, event);
-      if (message) applyPlayerMessage(state, message);
+      if (!message) return;
+      applyPlayerMessage(state, message);
+      // The provider tells us which of its servers is playing; the app stores
+      // it so the next episode can open on the same one.
+      if (message.server) onServerChangeRef.current?.(message.server);
     };
 
     window.addEventListener("message", onMessage);

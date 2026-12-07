@@ -60,7 +60,7 @@ import {
   buildHistoryTitleKeys,
   buildWatchedTitleKeys,
 } from "./utils/watchedFilter.mjs";
-import { nextUpForRow } from "./utils/nextUp.mjs";
+import { buildContinueRows } from "./utils/continueWatching.mjs";
 import useSeasonCounts from "./utils/useSeasonCounts";
 import { hydrateUserState, pruneResumeTimes } from "./utils/storage";
 import { logger } from "./utils/logger";
@@ -78,6 +78,9 @@ import {
   checkForUpdatesWithFallback,
   DEFAULT_UPDATE_SOURCE,
 } from "./utils/updates";
+
+// Backoff between automatic retries of the trending fetch.
+const TRENDING_RETRY_DELAYS = [1500, 4000, 9000];
 
 export default function App() {
   const { t } = useTranslation();
@@ -626,10 +629,31 @@ export default function App() {
       return;
     }
     setLoadingHome(true);
-    Promise.all([
-      tmdbFetch("/trending/movie/week", apiKey),
-      tmdbFetch("/trending/tv/week", apiKey),
-    ])
+    const fetchOnce = () =>
+      Promise.all([
+        tmdbFetch("/trending/movie/week", apiKey),
+        tmdbFetch("/trending/tv/week", apiKey),
+      ]);
+
+    // Retry on its own first: a failed trending fetch used to leave the home
+    // page blank until the user pressed retry.
+    const withRetries = async () => {
+      let lastError = null;
+      for (let attempt = 0; attempt <= TRENDING_RETRY_DELAYS.length; attempt += 1) {
+        try {
+          return await fetchOnce();
+        } catch (error) {
+          lastError = error;
+          if (attempt === TRENDING_RETRY_DELAYS.length) throw error;
+          await new Promise((resolve) =>
+            setTimeout(resolve, TRENDING_RETRY_DELAYS[attempt]),
+          );
+        }
+      }
+      throw lastError;
+    };
+
+    withRetries()
       .then(([m, t]) => {
         const movies = m.results || [];
         const tv = t.results || [];
@@ -1171,62 +1195,41 @@ export default function App() {
     [history],
   );
 
-  // Season → episode counts for the series that can actually advance: only the
-  // shows whose latest episode is finished need a lookup, so a large library
-  // does not trigger a request per series.
+  // Season → episode counts for the series that can advance to a next episode:
+  // only shows with watched episodes need a lookup, and the list is capped so a
+  // large library does not trigger a request per series.
   const continueCandidates = useMemo(() => {
     const seen = new Set();
     const out = [];
     for (const row of historyWithKeys) {
-      if (row.media_type !== "tv" || row.season == null || row.episode == null) continue;
+      if (row.media_type !== "tv") continue;
       const showKey = `tv_${row.id}`;
       if (seen.has(showKey)) continue;
       seen.add(showKey);
-      const pct = progress[row._pk];
-      const finished = !!watched[row._pk] || (pct != null && pct >= 98);
-      if (!finished) continue;
+      const hasWatchedEpisode = Object.keys(watched).some(
+        (key) => key === showKey || key.startsWith(`${showKey}_s`),
+      );
+      if (!hasWatchedEpisode) continue;
       out.push({ id: row.id, media_type: "tv" });
       if (out.length >= 40) break;
     }
     return out;
-  }, [historyWithKeys, progress, watched]);
+  }, [historyWithKeys, watched]);
   const seasonCounts = useSeasonCounts(continueCandidates, apiKey);
 
   /**
-   * Continue Watching: titles with a resume position, plus series whose latest
-   * episode is finished but that still have a next episode ("Next Up").
+   * Continue Watching: resume positions plus "Next Up" for series that still
+   * have unwatched episodes (see utils/continueWatching.mjs for the rules).
    */
   const inProgress = useMemo(
-    () => {
-      const byShow = new Map();
-      for (const row of historyWithKeys) {
-        const showKey = `${row.media_type}_${row.id}`;
-        if (!byShow.has(showKey)) byShow.set(showKey, []);
-        byShow.get(showKey).push(row);
-      }
-
-      const out = [];
-      for (const [showKey, rows] of byShow) {
-        if (dismissed[showKey]) continue;
-        // history is newest first, so rows[0] is what the user touched last
-        const latest = rows[0];
-        const pct = progress[latest._pk];
-        const isWatched = !!watched[latest._pk];
-        const isEpisode = latest.media_type === "tv" && latest.season != null && latest.episode != null;
-
-        if (!isWatched && pct != null && pct > 2 && pct < 98) {
-          if (latest.media_type === "movie" || isEpisode) out.push({ ...latest, _next: null });
-          continue;
-        }
-
-        if (isEpisode && (isWatched || (pct != null && pct >= 98))) {
-          const next = nextUpForRow(latest, seasonCounts);
-          if (next) out.push({ ...latest, _next: next });
-        }
-      }
-
-      return out.sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0));
-    },
+    () =>
+      buildContinueRows({
+        history: historyWithKeys,
+        progress,
+        watched,
+        dismissed,
+        seasonCounts,
+      }),
     [historyWithKeys, progress, watched, dismissed, seasonCounts],
   );
 

@@ -1,4 +1,5 @@
 // ── Player sources ────────────────────────────────────────────────────────────
+import { serversParamFor } from "./sourceServers.mjs";
 // Pure module: no DOM, no network, no Electron. Everything here is unit-testable
 // in plain node (see test/player-sources.test.mjs) and re-exported by api.js.
 //
@@ -89,6 +90,10 @@ export const PLAYER_SOURCES = [
     skipResetGuard: true,
     noSandbox: true, // docs: a sandbox attribute blocks the player's scripts
     eventOrigin: "https://bingeapi.st",
+    // Documented player API: `seek` command + `serverchange` event, and the
+    // `servers=` URL option to try a chosen server first.
+    seekCommands: true,
+    serversParam: "servers",
     colorParam: "color", // hex without #
     langParam: null,
     subLangParam: "sub_lang", // ISO 639-2 style codes, see SUB_LANG_MAPS
@@ -360,6 +365,8 @@ export const getSourceUrl = (
   // Optional: accent hex (with or without #) and subtitle ISO lang code
   accentColor = null,
   subtitleLang = null,
+  // Optional: name of the provider server the user picked for this title
+  preferredServer = null,
 ) => {
   const src = findSource(sourceId);
   // No usable ID yet (e.g. IMDb/Kinopoisk ID still being resolved) -> no URL
@@ -390,6 +397,12 @@ export const getSourceUrl = (
       src.subLangParam,
       mapSubtitleLang(src.id, subtitleLang),
     );
+  }
+
+  // Multi-server providers: try the server the user picked for this title first.
+  if (preferredServer && src.serversParam) {
+    const servers = serversParamFor(src.id, preferredServer);
+    if (servers) url.searchParams.set(src.serversParam, servers);
   }
 
   Object.entries(extraParams).forEach(([key, value]) => {
@@ -480,6 +493,10 @@ export const sourceSkipsResetGuard = (sourceId) =>
   flag(sourceId, "skipResetGuard");
 
 export const sourceIsAsync = (sourceId) => flag(sourceId, "async");
+
+// Provider documents a postMessage command API (e.g. BingeAPI `seek`)
+export const sourceSupportsSeekCommands = (sourceId) =>
+  flag(sourceId, "seekCommands");
 
 // Source has its own anime route (AniList id + sub/dub) but is not anime-only
 export const sourceSupportsAnime = (sourceId) =>

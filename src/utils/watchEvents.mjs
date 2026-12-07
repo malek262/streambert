@@ -194,6 +194,10 @@ export function eventsToWatchedItems(events) {
   const out = {};
   for (const event of Array.isArray(events) ? events : []) {
     if (!event?.watched) continue;
+    // A record with no title is a bare key (marked before the app stored
+    // metadata). Emitting it would make the Library show "Untitled" forever
+    // instead of resolving the title from TMDB.
+    if (!event.title) continue;
     out[eventKey(event)] = {
       id: event.id,
       media_type: event.media_type === "tv" ? "tv" : "movie",

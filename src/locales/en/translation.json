@@ -75,7 +75,12 @@
     "clearHistory": "Clear history",
     "clearHistoryConfirm": "Remove every title from your history? Watched marks are removed too.",
     "historyDisabled": "Watch history is turned off in Settings, so nothing is recorded here.",
-    "searchAll": "Search your library…"
+    "searchAll": "Search your library…",
+    "status": {
+      "all": "Any state",
+      "completed": "Completed",
+      "watching": "Watching"
+    }
   },
   "blocked": {
     "title": "Ads & Trackers Blocked",

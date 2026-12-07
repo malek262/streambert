@@ -28,6 +28,8 @@ const normalizeEventName = (value) => {
     "timeupdate",
     "seek",
     "seeked",
+    // Reported by BingeAPI for the first server and on every server switch.
+    "serverchange",
   ].includes(event)
     ? event === "time" || event === "timeupdate"
       ? "timeupdate"
@@ -50,11 +52,16 @@ export function normalizePlayerMessage(sourceId, message) {
   let currentTime;
   let duration;
 
+  let server;
+
   if (sourceId === "bingeapi") {
     if (data?.source !== "bingeapi_player") return null;
     event = normalizeEventName(data.event);
     if (!event) return null;
-    if (event === "duration" && isFiniteNumber(data.info)) {
+    if (event === "serverchange") {
+      if (typeof data.info !== "string" || !data.info) return null;
+      server = data.info;
+    } else if (event === "duration" && isFiniteNumber(data.info)) {
       duration = data.info;
     } else if (
       (event === "timeupdate" || event === "seeked") &&
@@ -75,6 +82,7 @@ export function normalizePlayerMessage(sourceId, message) {
   const normalized = { event };
   if (currentTime !== undefined) normalized.currentTime = currentTime;
   if (duration !== undefined) normalized.duration = duration;
+  if (server !== undefined) normalized.server = server;
   return normalized;
 }
 
@@ -86,16 +94,18 @@ export function createProgressState() {
     lastEventAt: 0,
     lastSeekAt: 0,
     lastSeekTo: null,
+    server: null,
   };
 }
 
 export function applyPlayerMessage(state, message, now = Date.now()) {
   if (!state || !message) return state;
   const next = state;
-  const { event, currentTime, duration } = message;
+  const { event, currentTime, duration, server } = message;
   next.lastEventAt = now;
   if (duration !== undefined) next.duration = duration;
   if (currentTime !== undefined) next.currentTime = currentTime;
+  if (server !== undefined) next.server = server;
 
   if (event === "play") next.paused = false;
   if (event === "pause" || event === "ended") next.paused = true;

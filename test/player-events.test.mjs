@@ -81,3 +81,23 @@ test("tracks a fresh playing snapshot and ignores stale or paused state", () => 
   assert.equal(readProgressState(state, 5000), null);
   assert.equal(readProgressState(state, 20000), null);
 });
+
+test("BingeAPI server changes are normalized", () => {
+  const message = normalizePlayerMessage("bingeapi", {
+    origin: "https://bingeapi.st",
+    data: { source: "bingeapi_player", event: "serverchange", info: "Yildun" },
+  });
+  assert.deepEqual(message, { event: "serverchange", server: "Yildun" });
+
+  const state = createProgressState();
+  applyPlayerMessage(state, message);
+  assert.equal(state.server, "Yildun");
+
+  assert.equal(
+    normalizePlayerMessage("bingeapi", {
+      origin: "https://bingeapi.st",
+      data: { source: "bingeapi_player", event: "serverchange", info: 42 },
+    }),
+    null,
+  );
+});

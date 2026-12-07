@@ -83,6 +83,10 @@ import {
 } from "../utils/playerGamepadScript";
 import { useSourceId } from "../utils/useSourceId";
 import usePlayerSeek from "../utils/usePlayerSeek";
+import {
+  getPreferredServer,
+  setPreferredServer,
+} from "../utils/sourceServerStore";
 import { usePlayerEvents } from "../utils/playerEvents";
 import { setPlayerGamepadActive } from "../utils/gamepadPlayerState";
 import HiAnimeLoader from "../components/HiAnimeLoader";
@@ -141,7 +145,17 @@ export default function MoviePage({
     [playerSource],
   );
   // Providers with a documented postMessage API (BingeAPI, VidLink, VixSrc)
-  const readPlayerEvents = usePlayerEvents(playerSource, playing);
+  // The provider reports which of its servers is playing; remembering it per
+  // title makes the next episode open on the same server.
+  const mediaKeyForServer = `movie_${item.id}`;
+  const handleServerChange = useCallback(
+    (name) => setPreferredServer(playerSource, mediaKeyForServer, name),
+    [playerSource, mediaKeyForServer],
+  );
+  const readPlayerEvents = usePlayerEvents(playerSource, playing, {
+    onServerChange: handleServerChange,
+  });
+  const preferredServer = getPreferredServer(playerSource, mediaKeyForServer);
 
   // A source can disappear between releases (e.g. a dead provider domain):
   // fall back to the default instead of rendering an empty player.
@@ -237,6 +251,7 @@ export default function MoviePage({
       {},
       playerAccentColor,
       playerSubLang,
+      preferredServer,
     );
   }, [
     isAnime,
@@ -246,6 +261,7 @@ export default function MoviePage({
     srcId.id,
     playerAccentColor,
     playerSubLang,
+    preferredServer,
   ]);
   const [downloaderFolder, setDownloaderFolder] = useState(
     () => storage.get("downloaderFolder") || "",
@@ -315,6 +331,23 @@ export default function MoviePage({
   );
 
   // Resume where the user stopped, and skip ±90 s, on every embed provider.
+  // The app's own overlay (resume toast, ±90 s) follows the pointer: it appears
+  // on mouse movement and hides again after a short idle, so it never sits on
+  // top of the provider's controls.
+  const [controlsVisible, setControlsVisible] = useState(false);
+  const controlsTimerRef = useRef(null);
+  const showControls = useCallback(() => {
+    setControlsVisible(true);
+    if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
+    controlsTimerRef.current = setTimeout(() => setControlsVisible(false), 2600);
+  }, []);
+  useEffect(
+    () => () => {
+      if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
+    },
+    [],
+  );
+
   const { seek: seekPlayer, toast: playerToast } = usePlayerSeek({
     playing,
     progressKey,
@@ -323,6 +356,10 @@ export default function MoviePage({
     webviewRef,
     pipWebContentsIdRef,
   });
+
+  useEffect(() => {
+    if (playerToast) showControls();
+  }, [playerToast, showControls]);
 
   // Ref to prevent double-marking
   const autoMarkedRef = useRef(false);
@@ -656,22 +693,33 @@ export default function MoviePage({
     return () => window.electron.offM3u8Found(handler);
   }, []);
 
-  // Close source dropdown on scroll or click-outside
+  // Close the source dropdown on page scroll or a click outside. Scrolling the
+  // dropdown itself must not close it: the list has 21 sources and the capture
+  // listener used to swallow every attempt to scroll or drag its scrollbar.
   useEffect(() => {
     if (!showSourceMenu) return;
-    const close = () => setShowSourceMenu(false);
-    window.addEventListener("scroll", close, { capture: true, passive: true });
+    const onScroll = (event) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        (target.closest(".source-dropdown") || target === document.body)
+      ) {
+        return;
+      }
+      setShowSourceMenu(false);
+    };
     const handleClick = (e) => {
       if (
         sourceRef.current?.contains(e.target) ||
-        e.target.closest(".source-dropdown")
+        e.target.closest?.(".source-dropdown")
       )
         return;
-      close();
+      setShowSourceMenu(false);
     };
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     document.addEventListener("mousedown", handleClick);
     return () => {
-      window.removeEventListener("scroll", close, { capture: true });
+      window.removeEventListener("scroll", onScroll, { capture: true });
       document.removeEventListener("mousedown", handleClick);
     };
   }, [showSourceMenu]);
@@ -1168,9 +1216,11 @@ export default function MoviePage({
           <div
             className={`player-wrap${playerFullscreen ? " player-wrap--fullscreen" : ""}`}
             ref={playerWrapRef}
-          >
-            {playerToast && <div className="player-toast">{playerToast}</div>}
-            <div className="player-skip">
+           onMouseMove={showControls}>
+            {playerToast && controlsVisible && (
+              <div className="player-toast">{playerToast}</div>
+            )}
+            <div className={`player-skip${controlsVisible ? " player-skip--visible" : ""}`}>
               <button
                 type="button"
                 onClick={() => seekPlayer(-90, { relative: true })}

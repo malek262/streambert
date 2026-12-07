@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchDiscover, tmdbFetch } from "./api";
+import { storage } from "./storage";
 import { dedupeMediaItems } from "./discovery.mjs";
 import { localDate } from "./dates.mjs";
 import { progressKeyOf } from "./historyGroup.mjs";
@@ -24,6 +25,41 @@ import {
 } from "./mdblist";
 
 const MAX_PAGES = 3;
+
+// Backoff between automatic retries of a failed row.
+const RETRY_DELAYS = [1200, 3500, 8000];
+
+// Last successful payload per row, so a temporary outage never empties a shelf.
+const ROW_CACHE_KEY = "homeRowCache";
+const ROW_CACHE_TTL = 6 * 60 * 60 * 1000;
+const ROW_CACHE_MAX = 40;
+
+function readRowCacheStore() {
+  const store = storage.get(ROW_CACHE_KEY);
+  return store && typeof store === "object" ? store : {};
+}
+
+function readRowCache(rowId) {
+  if (!rowId) return [];
+  const entry = readRowCacheStore()[rowId];
+  if (!entry || !Array.isArray(entry.items)) return [];
+  if (Date.now() - (entry.ts || 0) > ROW_CACHE_TTL) return [];
+  return entry.items;
+}
+
+function writeRowCache(rowId, items) {
+  if (!rowId || !Array.isArray(items) || !items.length) return;
+  const store = readRowCacheStore();
+  store[rowId] = { items: items.slice(0, 40), ts: Date.now() };
+  const keys = Object.keys(store);
+  if (keys.length > ROW_CACHE_MAX) {
+    keys
+      .sort((a, b) => (store[a].ts || 0) - (store[b].ts || 0))
+      .slice(0, keys.length - ROW_CACHE_MAX)
+      .forEach((key) => delete store[key]);
+  }
+  storage.set(ROW_CACHE_KEY, store);
+}
 
 const withType = (items, mediaType) =>
   (items || []).map((item) => ({ ...item, media_type: mediaType }));
@@ -303,7 +339,11 @@ export function useHomeRow(
     hideWatchedMode = "watched",
   },
 ) {
-  const [state, setState] = useState({ items: [], loading: true, error: null });
+  const [state, setState] = useState(() => ({
+    items: readRowCache(row?.id),
+    loading: true,
+    error: null,
+  }));
   const [reloadToken, setReloadToken] = useState(0);
   const runRef = useRef(0);
 
@@ -324,9 +364,12 @@ export function useHomeRow(
     return () => clearTimeout(timer);
   }, [needed, stableNeeded]);
 
+  // `enabled` belongs in the signature: a lazily mounted row flips it from
+  // false to true when it scrolls into view, and without it the effect never
+  // re-ran, so every row below the fold stayed empty and collapsed the page.
   const signature = `${row?.id}|${stableNeeded}|${apiKey ? "key" : "nokey"}|${
     offline ? "off" : "on"
-  }|${historySignal}|${reloadToken}`;
+  }|${enabled ? "on" : "off"}|${historySignal}|${reloadToken}`;
 
   useEffect(() => {
     if (!enabled || !row || !apiKey || offline) {
@@ -336,37 +379,57 @@ export function useHomeRow(
     const run = ++runRef.current;
     const controller = new AbortController();
     setState((previous) => ({ ...previous, loading: true, error: null }));
-    loadRow(row, {
-      // Headroom: titles the user already watched are dropped at render time,
-      // so a shelf must fetch a few more than it can show.
-      needed: Math.ceil(stableNeeded * 1.5) + 8,
-      apiKey,
-      history,
-      progress,
-      watched,
-      signal: controller.signal,
-      rowFilterSets,
-      hideWatchedMode,
-    })
-      .then((items) => {
-        if (run === runRef.current) setState({ items, loading: false, error: null });
-      })
-      .catch((error) => {
-        // The newest run always settles, so a shelf can never stay in its
-        // loading state after an abort.
-        if (run !== runRef.current) return;
-        if (error?.name !== "AbortError") {
+
+    // A row that fails is retried on its own before the user ever sees an
+    // error: transient TMDB / MDBList failures are the common case.
+    const attempt = async () => {
+      for (let tryIndex = 0; tryIndex <= RETRY_DELAYS.length; tryIndex += 1) {
+        try {
+          const items = await loadRow(row, {
+            // Headroom: titles the user already watched are dropped at render
+            // time, so a shelf must fetch a few more than it can show.
+            needed: Math.ceil(stableNeeded * 1.5) + 8,
+            apiKey,
+            history,
+            progress,
+            watched,
+            signal: controller.signal,
+            rowFilterSets,
+            hideWatchedMode,
+          });
+          if (run !== runRef.current) return;
+          writeRowCache(row?.id, items);
+          setState({ items, loading: false, error: null });
+          return;
+        } catch (error) {
+          if (run !== runRef.current) return;
+          if (error?.name === "AbortError") return;
+          const lastTry = tryIndex === RETRY_DELAYS.length;
           logger.warn("home row failed", {
             row: row?.id,
+            attempt: tryIndex + 1,
             message: String(error?.message || error),
           });
+          if (!lastTry) {
+            await new Promise((resolve) =>
+              setTimeout(resolve, RETRY_DELAYS[tryIndex]),
+            );
+            if (run !== runRef.current || controller.signal.aborted) return;
+            continue;
+          }
+          // Out of retries: keep the last known good items on screen (if any)
+          // and let the row show its error state with a manual retry.
+          setState({
+            items: readRowCache(row?.id),
+            loading: false,
+            error,
+          });
+          return;
         }
-        setState({
-          items: [],
-          loading: false,
-          error: error?.name === "AbortError" ? null : error,
-        });
-      });
+      }
+    };
+
+    attempt();
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);

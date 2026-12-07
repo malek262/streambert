@@ -75,7 +75,12 @@
     "clearHistory": "Verlauf löschen",
     "clearHistoryConfirm": "Alle Titel aus dem Verlauf entfernen? Auch die „gesehen“-Markierungen werden entfernt.",
     "historyDisabled": "Der Wiedergabeverlauf ist in den Einstellungen deaktiviert, daher wird hier nichts aufgezeichnet.",
-    "searchAll": "Bibliothek durchsuchen…"
+    "searchAll": "Bibliothek durchsuchen…",
+    "status": {
+      "all": "Jeder Status",
+      "completed": "Abgeschlossen",
+      "watching": "Schaue ich noch"
+    }
   },
   "blocked": {
     "title": "",

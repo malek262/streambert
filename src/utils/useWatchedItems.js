@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { fetchMediaMeta, getCachedMediaMeta } from "./mediaMeta";
 import { groupWatched } from "./watchedGroup.mjs";
 
-const MAX_RESOLVE = 40;
+const MAX_RESOLVE = 120;
 const CONCURRENCY = 3;
 
 const metaOf = (meta) => ({

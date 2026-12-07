@@ -5659,10 +5659,13 @@ html[data-win-titlebar][data-maximized] .main {
 }
 
 /* ── Player: resume / skip controls ──────────────────────────────────────── */
+/* Both follow the pointer: they appear on mouse movement and fade out after a
+   short idle, and they sit above the provider's own control bar instead of on
+   top of it. */
 .player-toast {
     position: absolute;
     left: 50%;
-    bottom: 72px;
+    bottom: 132px;
     transform: translateX(-50%);
     z-index: 40;
     padding: 8px 14px;
@@ -5676,18 +5679,20 @@ html[data-win-titlebar][data-maximized] .main {
 
 .player-skip {
     position: absolute;
-    right: 24px;
-    bottom: 24px;
+    left: 50%;
+    bottom: 84px;
+    transform: translateX(-50%);
     z-index: 40;
     display: flex;
     gap: 8px;
     opacity: 0;
+    pointer-events: none;
     transition: opacity var(--dur-micro);
 }
 
-.player-wrap:hover .player-skip,
-.player-skip:focus-within {
+.player-skip--visible {
     opacity: 1;
+    pointer-events: auto;
 }
 
 .player-skip button {
@@ -5854,4 +5859,15 @@ html[data-win-titlebar][data-maximized] .main {
 .card-save-btn svg {
     width: 14px;
     height: 14px;
+}
+
+.row-error--inline {
+    padding-top: 0;
+    font-size: var(--fs-micro);
+}
+
+.source-dropdown--fixed {
+    /* Keep the wheel inside the list: chaining to the page would close it. */
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
 }

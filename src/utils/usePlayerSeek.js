@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { storage } from "./storage";
+import { sourceSupportsSeekCommands } from "./playerSources.mjs";
 import i18n from "../i18n";
 
 const RESUME_MIN_SECONDS = 30;
@@ -53,6 +54,29 @@ export default function usePlayerSeek({
       const wv = webviewRef?.current;
       const pipId = pipWebContentsIdRef?.current;
       const id = pipId != null ? pipId : wv?.getWebContentsId?.() ?? null;
+
+      // Providers with a documented command API (BingeAPI) are asked directly:
+      // their own player handles the seek, including inside nested frames.
+      if (playerSource && sourceSupportsSeekCommands(playerSource) && wv) {
+        try {
+          const target = relative ? `__CURRENT__ + ${Number(seconds) || 0}` : `${Number(seconds) || 0}`;
+          const result = await wv.executeJavaScript(`
+            (() => {
+              const v = document.querySelector('video');
+              const current = v ? Number(v.currentTime) || 0 : 0;
+              const value = ${target.replace("__CURRENT__", "current")};
+              window.postMessage(
+                { source: "bingeapi_player_command", command: "seek", value },
+                "*",
+              );
+              return { ok: true, currentTime: value, viaCommand: true };
+            })()
+          `);
+          if (result?.ok) return result;
+        } catch {
+          // fall through to the frame walk
+        }
+      }
       if (id != null && window.electron?.seekVideoProgress) {
         try {
           return await window.electron.seekVideoProgress({
@@ -82,7 +106,7 @@ export default function usePlayerSeek({
         return { ok: false };
       }
     },
-    [webviewRef, pipWebContentsIdRef],
+    [webviewRef, pipWebContentsIdRef, playerSource],
   );
 
   useEffect(() => {

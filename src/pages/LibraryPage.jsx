@@ -9,6 +9,8 @@ import { isRestricted } from "../utils/ageRating";
 import { storage, STORAGE_KEYS } from "../utils/storage";
 import useHistoryGenres from "../utils/useHistoryGenres";
 import useWatchedItems from "../utils/useWatchedItems";
+import useSeasonCounts from "../utils/useSeasonCounts";
+import { watchStateOfTitle } from "../utils/continueWatching.mjs";
 import { formatRelative } from "../utils/relativeTime.mjs";
 import {
   filterGroups,
@@ -43,6 +45,9 @@ export default function LibraryPage({
   const [tab, setTab] = useState("history");
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
+  // Watched tab: type (all | series | movies) and state (all | completed | watching)
+  const [watchedType, setWatchedType] = useState("all");
+  const [watchedStatus, setWatchedStatus] = useState("all");
   const [confirmClear, setConfirmClear] = useState(false);
   const historyEnabled = storage.get(STORAGE_KEYS.HISTORY_ENABLED);
   const historyOff = historyEnabled === 0 || historyEnabled === false;
@@ -82,6 +87,29 @@ export default function LibraryPage({
 
   // ── Watched: everything that carries a watched flag ───────────────────────
   const watchedGroups = useWatchedItems(watched, watchedItems, history, apiKey);
+  // A series is "completed" when every episode of every season is watched, so
+  // the tab can separate finished shows from the ones still in progress.
+  const watchedSeries = useMemo(
+    () =>
+      watchedGroups
+        .filter((group) => group.media_type === "tv")
+        .map((group) => ({ id: group.id, media_type: "tv" })),
+    [watchedGroups],
+  );
+  const watchedCounts = useSeasonCounts(watchedSeries, apiKey);
+  const watchedWithState = useMemo(
+    () =>
+      watchedGroups.map((group) => ({
+        ...group,
+        state: watchStateOfTitle(
+          group.key,
+          watched,
+          watchedCounts[group.key] || null,
+          progress,
+        ),
+      })),
+    [watchedGroups, watched, watchedCounts, progress],
+  );
   const watchedRatingItems = useMemo(
     () => watchedGroups.map((group) => ({ id: group.id, media_type: group.media_type })),
     [watchedGroups],
@@ -99,14 +127,33 @@ export default function LibraryPage({
 
   // The search box now works on every tab, not only History.
   const needle = query.trim().toLowerCase();
-  const visibleWatched = useMemo(
-    () =>
-      needle
-        ? watchedGroups.filter((group) =>
-            String(group.title || "").toLowerCase().includes(needle),
-          )
-        : watchedGroups,
-    [watchedGroups, needle],
+  const visibleWatched = useMemo(() => {
+    return watchedWithState.filter((group) => {
+      if (needle && !String(group.title || "").toLowerCase().includes(needle)) {
+        return false;
+      }
+      if (watchedType === "series" && group.media_type !== "tv") return false;
+      if (watchedType === "movies" && group.media_type !== "movie") return false;
+      if (watchedStatus !== "all" && group.state !== watchedStatus) return false;
+      return true;
+    });
+  }, [watchedWithState, needle, watchedType, watchedStatus]);
+
+  const watchedTypeCounts = useMemo(
+    () => ({
+      all: watchedWithState.length,
+      series: watchedWithState.filter((group) => group.media_type === "tv").length,
+      movies: watchedWithState.filter((group) => group.media_type === "movie").length,
+    }),
+    [watchedWithState],
+  );
+  const watchedStatusCounts = useMemo(
+    () => ({
+      all: watchedWithState.length,
+      completed: watchedWithState.filter((group) => group.state === "completed").length,
+      watching: watchedWithState.filter((group) => group.state === "watching").length,
+    }),
+    [watchedWithState],
   );
   const visibleSaved = useMemo(
     () =>
@@ -224,6 +271,9 @@ export default function LibraryPage({
             episode: group.lastEpisode,
           })
         : null,
+      group.state === "completed" || group.state === "watching"
+        ? t(`library.status.${group.state}`)
+        : null,
       group.watchedAt ? relative(group.watchedAt) : null,
     ]
       .filter(Boolean)
@@ -334,6 +384,37 @@ export default function LibraryPage({
             ))}
           </div>
         </div>
+
+        {tab === "watched" && (
+          <div className="library-toolbar__row library-toolbar__row--filters">
+            <div className="history-filters">
+              {["all", "series", "movies"].map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`history-filter${watchedType === id ? " history-filter--active" : ""}`}
+                  onClick={() => setWatchedType(id)}
+                >
+                  {t(`library.filters.${id}`)}
+                  <span className="history-filter__count">{watchedTypeCounts[id]}</span>
+                </button>
+              ))}
+            </div>
+            <div className="history-filters">
+              {["all", "completed", "watching"].map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`history-filter${watchedStatus === id ? " history-filter--active" : ""}`}
+                  onClick={() => setWatchedStatus(id)}
+                >
+                  {t(`library.status.${id}`)}
+                  <span className="history-filter__count">{watchedStatusCounts[id]}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="library-toolbar__row library-toolbar__row--filters">
           {tab === "history" ? (

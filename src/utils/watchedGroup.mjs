@@ -61,7 +61,9 @@ export function groupWatched(watched = {}, records = {}, history = []) {
     const parsed = parseWatchedKey(key);
     if (!parsed) continue;
 
-    const record = records[key] || null;
+    // Only a record that actually carries a title counts as metadata; a bare
+    // key must still be resolved against TMDB by the caller.
+    const record = records[key]?.title ? records[key] : null;
     const row = byKey.get(key) || null;
     const source = record || row;
     const mediaKey = `${parsed.media_type}_${parsed.id}`;

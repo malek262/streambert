@@ -170,7 +170,20 @@ export default function HomeRow({
     return <div className="section row-sentinel" ref={sentinelRef} />;
   }
 
-  if (!isContinue && error) {
+  // A row that ran out of automatic retries: keep whatever was cached on
+  // screen and offer a manual retry next to it, so one failing provider never
+  // empties the page.
+  const errorNote =
+    !isContinue && error ? (
+      <div className="row-error row-error--inline">
+        <span>{t("home.rowError")}</span>
+        <button className="btn btn-ghost" onClick={reload} type="button">
+          {t("home.offline.retry")}
+        </button>
+      </div>
+    ) : null;
+
+  if (!isContinue && error && items.length === 0) {
     return (
       <div className="section">
         <ShelfHeader title={title} />
@@ -252,12 +265,15 @@ export default function HomeRow({
   }
 
   return (
-    <Shelf
-      title={title}
-      items={items}
-      renderItem={renderCard}
-      onViewAll={viewAll || undefined}
-      loading={loading && items.length === 0}
-    />
+    <>
+      <Shelf
+        title={title}
+        items={items}
+        renderItem={renderCard}
+        onViewAll={viewAll || undefined}
+        loading={loading && items.length === 0}
+      />
+      {errorNote}
+    </>
   );
 }
