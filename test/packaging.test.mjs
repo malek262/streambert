@@ -67,7 +67,9 @@ test("every relative require of the main process stays inside the packaged roots
         fs.existsSync(resolved),
         `${path.relative(ROOT, file)} requires missing ${specifier}`,
       );
-      const relative = path.relative(ROOT, resolved);
+      // `build.files` always uses POSIX separators, while path.relative()
+      // returns backslashes on Windows: normalise before comparing.
+      const relative = path.relative(ROOT, resolved).split(path.sep).join("/");
       assert.ok(
         PACKAGED_ROOTS.some(
           (root) =>
