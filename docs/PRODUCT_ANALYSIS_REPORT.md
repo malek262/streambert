@@ -443,6 +443,26 @@ platform bugs that the Linux-only pipeline had hidden:
 - The packaging guard compared `path.relative()` (backslashes on Windows) with
   the POSIX entries of `build.files` and failed. It is now separator-agnostic.
 
+### 11.7 Field-reported regressions after the first implementation
+
+Reported from the running app and fixed; each entry names the cause so it does
+not come back.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Home showed only the Hero and Continue Watching; scrolling made every row disappear | The lazy-mount flag was not part of the row effect signature, so a row that scrolled into view never fetched, rendered as empty and collapsed the page | `enabled` is part of the signature; rows below the fold load again |
+| Rows and trending failed and stayed failed | A single failed request ended the row | Automatic retries with backoff, a per-row last-known-good cache, and the error state only after the retries are spent |
+| Continue Watching lost a series that was being watched | Only the newest history entry of a title was inspected | The newest *resumable* entry is used (`buildContinueRows`) |
+| "Next up" appeared for series the user had marked watched | Next Up was computed from the newest history entry instead of the furthest finished episode, and nothing checked whether the series was finished | Next Up follows the furthest finished episode, skips episodes already watched, and never appears for a completed series, a title-level mark, or a series without season data |
+| Episodes in History but nowhere else | An episode that reached the end without the auto-mark firing looked unwatched | Progress ≥ 98 % counts as finished for classification and for Next Up |
+| Watched tab full of "Untitled" cards without artwork | A record without a title suppressed the TMDB resolution that used to fill it in | Records without a title are ignored, so the Library resolves them again (cap raised to 120) |
+| The resume toast and the ±90 s buttons sat on top of the provider's controls | They were always visible and positioned in the provider's control bar | Both follow the pointer (visible on mouse move, hidden after 2.6 s) and sit above the control bar |
+| The chosen provider server was forgotten on the next episode | The choice lives inside the provider's player | BingeAPI's `serverchange` event is stored per title and replayed through the documented `servers=` URL option |
+| The source list could not be scrolled | A capture-phase scroll listener closed the dropdown on any scroll, including its own | Scroll events inside the dropdown are ignored and the list keeps its own scroll (`overscroll-behavior: contain`) |
+
+The Watched tab now separates series from movies and completed titles from the
+ones still in progress.
+
 ### 11.6 New code that needs review attention
 
 - `src/utils/watchEvents.mjs`, `watchStore.js` — the single store and its
