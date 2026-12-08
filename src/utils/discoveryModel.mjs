@@ -54,21 +54,9 @@ export const SORT_OPTIONS = [
     tmdb: { movie: "popularity", tv: "popularity" },
     mdblist: "tmdbpopular",
   },
-  {
-    key: "rating",
-    labelKey: "discover.sorts.rating",
-    tmdb: { movie: "vote_average", tv: "vote_average" },
-    mdblist: "imdbrating",
-  },
-  {
-    key: "votes",
-    labelKey: "discover.sorts.votes",
-    tmdb: { movie: "vote_count", tv: "vote_count" },
-    mdblist: "imdbvotes",
-  },
-  // TMDB cannot sort by IMDb, so these two are applied to the loaded results
-  // with the ratings the app already has. `client` names the field in
-  // mediaSort.mjs.
+  // IMDb first: it is the rating the app shows on every card. TMDB cannot sort
+  // by IMDb, so these two order the loaded results with the ratings the app
+  // already has; `client` names the field in mediaSort.mjs.
   {
     key: "imdbRating",
     labelKey: "discover.sorts.imdbRating",
@@ -82,6 +70,18 @@ export const SORT_OPTIONS = [
     tmdb: null,
     mdblist: null,
     client: "imdbVotes",
+  },
+  {
+    key: "rating",
+    labelKey: "discover.sorts.rating",
+    tmdb: { movie: "vote_average", tv: "vote_average" },
+    mdblist: "imdbrating",
+  },
+  {
+    key: "votes",
+    labelKey: "discover.sorts.votes",
+    tmdb: { movie: "vote_count", tv: "vote_count" },
+    mdblist: "imdbvotes",
   },
   {
     key: "release",

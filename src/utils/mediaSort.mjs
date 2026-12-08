@@ -53,6 +53,35 @@ const ITEM_FIELDS = {
   random: () => Math.random(),
 };
 
+// A rating sort without a votes floor is noise: a title with 9.9 from one vote
+// outranks a 9.0 from two hundred thousand. This is the floor every rating
+// sort uses unless the caller asks for another one.
+export const RATING_SORT_MIN_VOTES = 300;
+
+const RATING_FIELDS = new Set([
+  "imdb",
+  "imdbrating",
+  "tmdbRating",
+  "metacritic",
+  "tomatoes",
+  "audience",
+  "letterboxd",
+  "rogerebert",
+  "mal",
+  "trakt",
+  "score",
+  "scoreAverage",
+]);
+
+/** Votes behind an item's rating: IMDb first, TMDB as the fallback. */
+export function votesOf(item) {
+  return (
+    numberOrNull(item?._ratings?.imdb?.votes) ??
+    numberOrNull(item?._ratings?.tmdb?.votes) ??
+    numberOrNull(item?.vote_count)
+  );
+}
+
 /** Which client-side field backs a sort key, or null when it cannot be sorted. */
 export function clientSortField(sortKey) {
   return Object.prototype.hasOwnProperty.call(ITEM_FIELDS, sortKey)
@@ -82,13 +111,24 @@ export function sortValueOf(item, field) {
  * Stable sort. Items without a value for the field keep their relative order
  * and are pushed to the end, so a partially rated list still sorts sensibly.
  */
-export function sortItems(items, field, order = "desc") {
+export function sortItems(items, field, order = "desc", { minVotes = 0 } = {}) {
   const list = Array.isArray(items) ? [...items] : [];
   if (!field || field === "rank") return list;
 
   const direction = order === "asc" ? 1 : -1;
+  // A rating from too few votes is not a rating: the item is treated as
+  // unrated and keeps its place at the end instead of topping the list.
+  const floor = RATING_FIELDS.has(field) ? minVotes : 0;
   return list
-    .map((item, index) => ({ item, index, value: sortValueOf(item, field) }))
+    .map((item, index) => {
+      const value = sortValueOf(item, field);
+      const votes = floor > 0 ? votesOf(item) : null;
+      return {
+        item,
+        index,
+        value: votes != null && votes < floor ? null : value,
+      };
+    })
     .sort((a, b) => {
       const left = a.value;
       const right = b.value;

@@ -614,6 +614,31 @@ Verified enum values and constraint shapes:
 - `moreLikeThisTitles` is not type-pure (a series can return films), so the
   merge keys on the TMDB media key.
 
+### 11.10 What MDBList's API can and cannot do
+
+The website's movie search form exposes per-source rating ranges, minimum vote
+counts, list inclusion, production companies, tags and providers. The API does
+not: the official schema (`linaspurinis/api.mdblist.com`) gives
+
+| Endpoint | Filters | Sorts |
+|---|---|---|
+| `/catalog/{movie,show}` | genre, genre_mode, country, language, `score_min/max`, `released_from/to`, `year_min/max`, `runtime_min/max` | `score`, `score_average`, `imdbrating`, `imdbvotes`, `imdbpopular`, `tmdbpopular`, `released`, `metacritic`, `rtomatoes`, `letterrating`, … |
+| `/lists/{id}/items`, `/lists/{user}/{name}/items` | `filter_title`, `filter_genre`, `genre_operator`, `released_from/to`, `filter_score_min/max` | same family, with `order` |
+| `/search/{media_type}` | `query`, `year`, `limit_by_score`, `sort_by_score` | — |
+
+So a rating *range* or a minimum vote count per source is not available from the
+server. The app therefore applies them locally, on the ratings it already has
+(`_ratings.imdb` from the MDBList batch endpoint), and every rating sort carries
+a votes floor: `RATING_SORT_MIN_VOTES = 300` in `mediaSort.mjs`. An item below
+the floor is treated as unrated and keeps its place at the end, so a 9.9 from a
+single vote can no longer top a list. The floor applies to IMDb, TMDB,
+Metacritic, Rotten Tomatoes, Letterboxd, Trakt, RogerEbert, MyAnimeList and the
+MDBList score sorts, and only to those.
+
+IMDb is the default rating source everywhere: it is what the cards show, the
+sort menu lists "Highest rated (IMDb)" and "Most rated (IMDb)" before the TMDB
+equivalents, and the vote count read by the floor comes from IMDb first.
+
 ### 11.9 Hero composition and autoplay clock
 
 Reported from the running app: the hero read as too wide, the poster sat in the

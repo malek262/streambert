@@ -22,7 +22,11 @@ import {
   toMdblistParams,
   toTmdbFilters,
 } from "../utils/discoveryModel.mjs";
-import { availableSorts, sortItems } from "../utils/mediaSort.mjs";
+import {
+  availableSorts,
+  RATING_SORT_MIN_VOTES,
+  sortItems,
+} from "../utils/mediaSort.mjs";
 import { applyLocalFilters } from "../utils/localFilters.mjs";
 import { localDate } from "../utils/dates.mjs";
 import {
@@ -343,7 +347,10 @@ export default function DiscoverPage({
 
   const listSortKey = toListSort(applied).client;
   const sortedList = useMemo(
-    () => sortItems(filteredList, listSortKey, applied.order),
+    () =>
+      sortItems(filteredList, listSortKey, applied.order, {
+        minVotes: RATING_SORT_MIN_VOTES,
+      }),
     [applied.order, filteredList, listSortKey],
   );
   const visibleList = useMemo(
@@ -900,7 +907,9 @@ export default function DiscoverPage({
       const entry = catalogRatings?.[itemKey(item.media_type, item.id)];
       return entry?.imdb ? { ...item, _ratings: { imdb: entry.imdb } } : item;
     });
-    return sortItems(withRatings, catalogSortField, applied.order);
+    return sortItems(withRatings, catalogSortField, applied.order, {
+      minVotes: RATING_SORT_MIN_VOTES,
+    });
   }, [applied.order, catalogRatings, catalogSortField, items]);
 
   const rawShown = isList ? renderedList : sortedCatalog;

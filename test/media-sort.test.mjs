@@ -197,3 +197,52 @@ test("sorting a list reads the payload, not the TMDB shape", () => {
   );
   assert.equal(sortValueOf(items[0], "imdbrating"), 6);
 });
+
+// ── rating sorts need a votes floor ──────────────────────────────────────────
+import {
+  RATING_SORT_MIN_VOTES,
+  sortItems as sortWithFloor,
+  votesOf,
+} from "../src/utils/mediaSort.mjs";
+
+const rated = (id, value, votes) => ({
+  id,
+  _ratings: { imdb: { value, votes } },
+});
+
+test("a rating from too few votes never tops a rating sort", () => {
+  const items = [
+    rated(1, 9.9, 1),
+    rated(2, 9.0, 250000),
+    rated(3, 8.5, 900),
+  ];
+  const sorted = sortWithFloor(items, "imdb", "desc", {
+    minVotes: RATING_SORT_MIN_VOTES,
+  });
+  assert.deepEqual(sorted.map((item) => item.id), [2, 3, 1]);
+});
+
+test("the floor only applies to rating sorts", () => {
+  const items = [
+    { id: 1, popularity: 10, vote_count: 1 },
+    { id: 2, popularity: 20, vote_count: 5000 },
+  ];
+  const sorted = sortWithFloor(items, "popularity", "desc", {
+    minVotes: RATING_SORT_MIN_VOTES,
+  });
+  assert.deepEqual(sorted.map((item) => item.id), [2, 1]);
+});
+
+test("without a floor the order is the raw rating order", () => {
+  const items = [rated(1, 9.9, 1), rated(2, 9.0, 250000)];
+  assert.deepEqual(
+    sortWithFloor(items, "imdb", "desc").map((item) => item.id),
+    [1, 2],
+  );
+});
+
+test("votes come from IMDb first, TMDB as the fallback", () => {
+  assert.equal(votesOf({ _ratings: { imdb: { votes: 12 } }, vote_count: 99 }), 12);
+  assert.equal(votesOf({ vote_count: 99 }), 99);
+  assert.equal(votesOf({}), null);
+});
