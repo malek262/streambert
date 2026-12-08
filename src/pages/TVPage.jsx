@@ -455,6 +455,7 @@ export default function TVPage({
   onGoToDownloads,
   onEpisodeChange,
   onSelect,
+  onOpenCategory,
 }) {
   const { t } = useTranslation();
   const [details, setDetails] = useState(null);
@@ -2110,9 +2111,23 @@ export default function TVPage({
                 />
                 <div className="genres">
                   {displayGenres.map((g) => (
-                    <span key={g.id} className="genre-tag">
+                    <button
+                      key={g.id}
+                      type="button"
+                      className="genre-tag genre-tag--button"
+                      title={g.name}
+                      onClick={() =>
+                        onOpenCategory?.({
+                          kind: "discover",
+                          id: `genre-${g.id}`,
+                          mediaType: "tv",
+                          title: g.name,
+                          filters: { withGenres: String(g.id) },
+                        })
+                      }
+                    >
                       {g.name}
-                    </span>
+                    </button>
                   ))}
                 </div>
                 <ProviderRow item={item} />

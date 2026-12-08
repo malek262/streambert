@@ -246,10 +246,11 @@ export default function HomeRow({
                 onClick={() => onSelect(item)}
                 aria-label={item.title || item.name}
               >
-                <span className="rank-card__num" aria-hidden="true">
-                  {index + 1}
-                </span>
-                <span className="rank-card__poster">
+                <span className="rank-card__body">
+                  <span className="rank-card__num" aria-hidden="true">
+                    {index + 1}
+                  </span>
+                  <span className="rank-card__poster">
                   {item.poster_path ? (
                     <img src={imgUrl(item.poster_path, "w342")} alt="" loading="lazy" />
                   ) : (
@@ -264,6 +265,7 @@ export default function HomeRow({
                   {rating?.cert && (
                     <span className="rank-card__cert">{rating.cert}</span>
                   )}
+                  </span>
                 </span>
                 <span className="rank-card__title">{item.title || item.name}</span>
               </button>

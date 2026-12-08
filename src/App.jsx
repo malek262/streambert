@@ -1461,6 +1461,7 @@ export default function App() {
                 downloads={downloads}
                 onGoToDownloads={handleGoToDownloads}
                 onSelect={handleSelectResult}
+                onOpenCategory={handleOpenCategory}
               />
             )}
             {page === "tv" && selected && (
@@ -1486,6 +1487,7 @@ export default function App() {
                 onGoToDownloads={handleGoToDownloads}
                 onEpisodeChange={setWatchingEpisode}
                 onSelect={handleSelectResult}
+                onOpenCategory={handleOpenCategory}
               />
             )}
             {page === "history" && (
