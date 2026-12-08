@@ -2999,7 +2999,6 @@ export default function TVPage({
           type="tv"
           id={item.id}
           apiKey={apiKey}
-          item={item}
           onSelect={onSelect}
           watched={watched}
           onMarkWatched={onMarkWatched}

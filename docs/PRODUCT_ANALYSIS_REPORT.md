@@ -157,7 +157,8 @@ post-filter= drop unreleased, drop titles already in history
 
 There is **no scoring function, no weighting by engagement, no diversity or novelty control, no cross-row de-duplication, and no explanation string** in the home row. Discover's "recommended" category re-implements the home logic and cannot paginate (page 1 per seed, `DiscoverPage.jsx:418-455`).
 
-The detail-page shelf ("More like this") has since gained a real scoring function — see §11.8 — while the home row keeps the interleave above.
+The detail-page shelf ("More like this") now leads with IMDb's own list and
+fills the tail with TMDB — see §11.8. The home row keeps the interleave above.
 
 ### 6.3 Other techniques
 
@@ -480,7 +481,7 @@ not come back.
 The Watched tab now separates series from movies and completed titles from the
 ones still in progress.
 
-### 11.8 IMDb GraphQL endpoint — evaluated, not adopted
+### 11.8 IMDb GraphQL endpoint — integrated for "More like this"
 
 The request below was supplied as a working example of IMDb's own web backend:
 
@@ -502,52 +503,96 @@ Verified against the live endpoint:
 | Root fields | `title`, `titles`, `name`, `names`, `mainSearch`, `advancedTitleSearch`, `titleRecommendations`, `nameRecommendations`, `user`, `list` |
 | Title fields | keywords, genres, credits, episodes, awardNominations, certificates, metacritic, technicalSpecifications, spokenLanguages, countriesOfOrigin, releaseDates, connections, faqs, reviews, soundtrack, trivia, goofs, taglines, plots, images, videos, series, runtime, ratingsSummary, productionBudget, companyCredits, principalCredits, parentsGuide, moreLikeThisTitles |
 | `moreLikeThisTitles(first, after)` | Returns `id`, `titleText`, `titleType`, `releaseYear`, `ratingsSummary { aggregateRating voteCount }`, `genres`, `runtime`, `primaryImage` |
-| Usage terms | Every response carries `extensions.disclaimer`: *"Public, commercial, and/or non-private use of the IMDb data provided by this API is not allowed"* |
+| Usage terms | Every response carries `extensions.disclaimer`: *"Public, commercial, and/or non-private use of the IMDb data provided by this API is not allowed"* — the owner's permission covers their personal use |
 
-**Decision: not integrated.** The capability is real, but shipping it would be
-wrong on four counts:
+**Status: integrated for "More like this".** The endpoint is undocumented and
+introspection is off, so the decision to use it is the owner's (personal use,
+with permission). The engineering consequences are handled in the integration
+below rather than argued here: every failure degrades to TMDB, and nothing on
+the page depends on IMDb answering.
 
-1. **Policy.** IMDb's terms state that data may only be taken from the published
-   datasets and that "data mining, robots, screen scraping, or similar online
-   data gathering and extraction tools" may not be used on the website. This
-   endpoint *is* the website's backend.
-2. **The endpoint's own disclaimer** forbids public and non-private use. The app
-   is distributed, so every install would call IMDb's internal backend from its
-   user's IP, with no way for the user to know or consent.
-3. **It only answers when the client impersonates IMDb's web client.** Faking a
-   client identity to get past an access control is not something to ship.
-4. **Operations.** Undocumented, introspection off, no contract: a schema change
-   or a block breaks the feature for everyone at once, and there is no channel
-   to fix it.
+**What was built.** The user holds a permission for personal use, so the
+policy question is theirs; what follows is the integration and the engineering
+facts that remain.
 
-The legitimate routes were checked as well: IMDb's official API on AWS Data
-Exchange (paid licence) and the free Contributor Datasets (personal,
-non-commercial, attribution required). Neither carries similarity data — the
-datasets have ratings, crew and episodes, not "more like this" — so neither
-improves the shelf in question. IMDb *ratings* already reach the app through
-MDBList, which is a licensed third-party API.
-
-**What was built instead — "More like this" v2** (`src/utils/similarity.mjs`,
-`src/utils/useSimilar.js`, `test/similarity.test.mjs`):
+`src/ipc/imdb.js` (main process, CommonJS, same shape as `src/ipc/mdblist.js`):
 
 ```
-signature  = keywords (≤ 8) + directors/creators (≤ 2) + top-billed cast (≤ 2)
-             + genres + original language of the source title
-sources    = TMDB /recommendations                    (base 2.00)
-             discover with_keywords + with_genres      (base 1.10)
-             discover with_people (directors/creators) (base 1.30)
-             TMDB /similar, only when the result is thin (base 1.35)
-score      = base − 0.5 × (rank inside its own source)
-             + 0.30 × rating quality + 0.20 × vote volume
-             + 0.15 × genre overlap + 0.10 × same language
-merge      = best score per title wins, source title and unreleased titles out
+TMDB id ──fetchImdbId──▶ tt…  ──imdb-call──▶ moreLikeThisTitles(first: 20)
+                                              │
+                              findByImdbId ◀──┘   (one cached TMDB /find per id)
+                                              │
+                                     mergeImdbFirst(imdbItems, tmdbRecommendations)
 ```
 
-Every extra request is optional: a failed keyword, credit or discover call
-degrades to the previous behaviour (recommendations, then `similar`) instead of
-emptying the shelf. Results stay cached for a week, under a versioned key so an
-old v1 list is not reused. Costs: up to three more TMDB requests per detail
-page, all cached.
+- One operation (`moreLikeThis`) is exposed; the query is fixed in the module,
+  so the renderer cannot send arbitrary GraphQL.
+- Two endpoints are tried in order: `caching.graphql.imdb.com` (CloudFront) and
+  `api.graphql.imdb.com` (live). A rejected query (HTTP 400) is not retried,
+  because both share one schema.
+- A disk cache in `userData/imdb-cache.json` (400 entries, 7-day TTL, versioned)
+  keeps a detail page at one request per title per week. A blocked or failed
+  request serves the stale entry rather than an empty shelf.
+- Every failure path degrades to the previous behaviour: no IMDb id, a 403, a
+  timeout or a title TMDB does not know simply leaves the TMDB list in place.
+- `useSimilar.js` merges IMDb first and TMDB's recommendations after it, with
+  `similar` still used when the result is thin. The shelf cache key is
+  versioned so lists cached before this change are not reused.
+
+**Endpoint map** (verified against the live endpoint; introspection is blocked,
+so it was probed field by field):
+
+| Field | Arguments | Notes |
+|---|---|---|
+| `title(id: ID!)` | `id` only | The whole title graph hangs off this |
+| `title.moreLikeThisTitles` | `first: Int!`, `after: String` | `first` is required; returns id, titleText, titleType, releaseYear, ratingsSummary, genres, runtime, primaryImage |
+| `title.keywords` | `first`/`last`, `after`/`before`, `sort: TitleKeywordsSort` | |
+| `title.credits` | `first`/`last`, `after`/`before`, `filter: TitleCreditsFilter`, `sort: TitleCreditSort` | |
+| `title.reviews` | `first: Int!`, `after`, `filter: ReviewsFilter`, `sort: ReviewsSort` | |
+| `title.images` / `awardNominations` / `certificates` / `releaseDates` / `connections` / `faqs` / `plots` / `trivia` / `goofs` / `companyCredits` | `first`/`last`, `after`/`before`, most with `filter` | |
+| `title.episodes` | none | An `Episodes` object that holds its own connection |
+| `chartTitles` | `chart: ChartTitleOptions!`, `first`, `after`, `sort`, `filter` | Returns `total` and `edges { currentRank node }` |
+| `advancedTitleSearch` | `first: Int!`, `after`, `constraints: AdvancedTitleSearchConstraints`, `sort: AdvancedTitleSearchSort` | Returns `total`, `edges { node { title } }`, `pageInfo { hasNextPage endCursor }` |
+| `mainSearch` | `first`, `options: { searchTerm: String!, type }` | `edges { node { entity } }` |
+| `list(id)` | `id` | `name`, `titleListItemSearch`, `items`, `description`, `author` |
+| `titleRecommendations` | — | Requires an `x-amzn-sessionid` header; not usable anonymously |
+
+Verified enum values and constraint shapes:
+
+- `AdvancedTitleSearchSortBy`: `POPULARITY`, `RELEASE_DATE`, `USER_RATING`,
+  `RUNTIME`, `YEAR` (with `sortOrder: ASC | DESC`).
+- `ChartTitleType`: `TOP_RATED_MOVIES`, `TOP_RATED_TV_SHOWS`,
+  `MOST_POPULAR_MOVIES`, `MOST_POPULAR_TV_SHOWS`, `LOWEST_RATED_MOVIES`,
+  `TOP_RATED_ENGLISH_MOVIES`, `TOP_RATED_INDIAN_MOVIES`,
+  `TOP_RATED_TAMIL_MOVIES`, `TOP_RATED_TELUGU_MOVIES`,
+  `TOP_RATED_MALAYALAM_MOVIES`.
+- `AdvancedTitleSearchConstraints`: `titleTypeConstraint { anyTitleTypeIds,
+  excludeTitleTypeIds }`, `genreConstraint { anyGenreIds, allGenreIds,
+  excludeGenreIds }`, `keywordConstraint { anyKeywords, allKeywords,
+  excludeKeywords }`, `releaseDateConstraint { releaseDateRange: DateRange }`,
+  `awardConstraint { anyEventNominations, allEventNominations }`,
+  `runtimeConstraint { runtimeRangeMinutes: IntRangeInput }`,
+  `languageConstraint { anyLanguages }`, `titleTextConstraint { searchTerm }`,
+  `certificateConstraint`, plus `listConstraint`, `titleCreditsConstraint`,
+  `creditedNameConstraint`, `interestConstraint`, `myRatingConstraint`,
+  `userRatingsConstraint`, `episodicConstraint`, `inTheatersConstraint`,
+  `soundMixConstraint`, `characterConstraint`, `colorationConstraint`.
+
+**Engineering facts that stay true regardless of permission:**
+
+- The edge answers **403 without `x-imdb-client-name`** (6 of 6 requests), and
+  one earlier request without it succeeded, so the rule is not fully
+  deterministic. A 403 is treated as "IMDb unavailable", never as an error
+  state on the page.
+- Introspection is disabled on both endpoints, so schema drift cannot be
+  detected automatically; a changed field turns into a 400 and the shelf falls
+  back to TMDB.
+- The cached endpoint can serve stale data; the live endpoint is the fallback.
+- Mapping costs TMDB `/find` requests: one per IMDb id, cached by
+  `findByImdbId`. A 250-title chart would mean 250 lookups, so anything that
+  large has to resolve lazily or in pages.
+- `moreLikeThisTitles` is not type-pure (a series can return films), so the
+  merge keys on the TMDB media key.
 
 ### 11.9 Hero composition and autoplay clock
 

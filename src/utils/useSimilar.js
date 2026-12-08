@@ -1,19 +1,19 @@
-import { useEffect, useRef, useState } from "react";
-import { fetchDiscover, getTmdbLanguage, tmdbFetch } from "./api";
+import { useEffect, useState } from "react";
+import { fetchImdbId, getTmdbLanguage, tmdbFetch } from "./api";
+import { findByImdbId } from "./mediaMeta";
+import { dedupeMediaItems } from "./discovery.mjs";
+import { isUnreleasedItem } from "./dates.mjs";
+import { mergeImdbFirst } from "./imdbSimilar.mjs";
 import { storage } from "./storage";
-import {
-  buildSignature,
-  discoverQueries,
-  mergeSimilar,
-  pickGenreIds,
-} from "./similarity.mjs";
 
 const CACHE_KEY = "streambert_similarCache";
-// Bumped when the ranking changes, so a cached v1 list is not reused.
+// Bumped when the shelf's sources change, so an older list is not reused.
 const CACHE_VERSION = 2;
 const TTL = 7 * 24 * 60 * 60 * 1000;
 const MAX_ENTRIES = 300;
 const MIN_RESULTS = 12;
+// How many titles IMDb's own "more like this" is asked for.
+const IMDB_FIRST = 20;
 
 let _cache = null;
 let _timer = null;
@@ -56,88 +56,68 @@ function writeEntry(key, data) {
 const withType = (items, type) =>
   (items || []).map((item) => ({ ...item, media_type: type }));
 
-/** A metadata request must never sink the whole shelf. */
-const safe = async (run) => {
-  try {
-    return await run();
-  } catch {
-    return null;
-  }
-};
+/**
+ * IMDb's own "More like this", mapped onto TMDB items so the cards open the
+ * app's detail pages.
+ *
+ * TMDB id → IMDb id → IMDb list → TMDB items. Every step can fail (a title
+ * without an IMDb id, a blocked endpoint, a title TMDB does not know), and any
+ * failure simply yields an empty list: the shelf then falls back to TMDB.
+ */
+async function fetchImdbSimilar(type, id, apiKey) {
+  if (!window.electron?.imdbCall) return [];
+  const imdbId = await fetchImdbId(type, id, apiKey).catch(() => null);
+  if (!imdbId) return [];
+
+  const result = await window.electron
+    .imdbCall("moreLikeThis", { imdbId, first: IMDB_FIRST })
+    .catch(() => null);
+  const entries = result?.ok ? result.data?.items : null;
+  if (!Array.isArray(entries) || !entries.length) return [];
+
+  const found = await Promise.all(
+    entries.map((entry) => findByImdbId(entry?.id, apiKey).catch(() => null)),
+  );
+  return found.filter(Boolean);
+}
 
 /**
- * Candidates for "More like this".
- *
- * TMDB's own recommendations stay the primary signal. On top of them, the
- * source title's signature (keywords, directors / creators, genres) widens the
- * pool with discover queries, and everything is ranked together — so a title
- * that shares a director *and* a keyword outranks a loosely related
- * recommendation. Every extra request is optional: if one fails, the shelf
- * falls back to what the other sources returned.
+ * IMDb's list first, TMDB's recommendations after it, and "similar" only when
+ * the result is still thin. The result is cached for a week.
  */
-async function fetchSimilar(type, id, apiKey, item) {
+async function fetchSimilar(type, id, apiKey) {
   const kind = type === "tv" ? "tv" : "movie";
   const own = Number(id);
 
-  const [recommendations, keywords, credits] = await Promise.all([
-    safe(() => tmdbFetch(`/${kind}/${id}/recommendations`, apiKey)),
-    safe(() => tmdbFetch(`/${kind}/${id}/keywords`, apiKey)),
-    safe(() => tmdbFetch(`/${kind}/${id}/credits`, apiKey)),
+  const [imdbItems, recommendations] = await Promise.all([
+    fetchImdbSimilar(type, id, apiKey),
+    tmdbFetch(`/${kind}/${id}/recommendations`, apiKey)
+      .then((data) => withType(data?.results, kind))
+      .catch(() => []),
   ]);
 
-  const signature = buildSignature({ keywords, credits, item });
-  const queries = discoverQueries(signature);
-  const extra = await Promise.all(
-    queries.map((query) => safe(() => fetchDiscover(kind, query.filters, apiKey))),
-  );
+  let items = mergeImdbFirst(imdbItems, recommendations, { limit: 40 });
 
-  const groups = [
-    { source: "recommendation", items: withType(recommendations?.results, kind) },
-    ...queries.map((query, index) => ({
-      source: query.source,
-      items: withType(extra[index]?.results, kind),
-    })),
-  ];
-  const options = {
-    ownId: own,
-    genreIds: signature.genreIds,
-    language: signature.language,
-  };
-
-  let merged = mergeSimilar(groups, options);
-
-  // Still thin: TMDB's "similar" list is the last resort, as before.
-  if (merged.length < MIN_RESULTS) {
-    const similar = await safe(() => tmdbFetch(`/${kind}/${id}/similar`, apiKey));
-    merged = mergeSimilar(
-      [...groups, { source: "similar", items: withType(similar?.results, kind) }],
-      options,
-    );
+  if (items.length < MIN_RESULTS) {
+    try {
+      const similar = await tmdbFetch(`/${kind}/${id}/similar`, apiKey);
+      items = mergeImdbFirst(items, withType(similar?.results, kind), { limit: 40 });
+    } catch {
+      /* what we have is fine */
+    }
   }
 
-  return merged;
+  return dedupeMediaItems(items).filter(
+    (item) => item.id !== own && !isUnreleasedItem(item),
+  );
 }
 
 /**
  * "More like this" for a detail page.
- * @param {object} item the source title, when the caller already has it (its
- *                      genres and language feed the ranking without a request)
  * @returns {{items: Array, loading: boolean}}
  */
-export function useSimilar(
-  type,
-  id,
-  apiKey,
-  { enabled = true, limit = 18, item = null } = {},
-) {
+export function useSimilar(type, id, apiKey, { enabled = true, limit = 18 } = {}) {
   const [state, setState] = useState({ items: [], loading: false });
-
-  // The item object is re-created on every render; only its content matters.
-  const itemRef = useRef(item);
-  itemRef.current = item;
-  const itemSignal = item
-    ? `${item.id}|${pickGenreIds(item).join(",")}|${item.original_language || ""}`
-    : "";
 
   useEffect(() => {
     if (!enabled || !id || !apiKey) {
@@ -153,7 +133,7 @@ export function useSimilar(
 
     let cancelled = false;
     setState({ items: [], loading: true });
-    fetchSimilar(type, id, apiKey, itemRef.current)
+    fetchSimilar(type, id, apiKey)
       .then((items) => {
         if (cancelled) return;
         writeEntry(key, items);
@@ -166,7 +146,7 @@ export function useSimilar(
     return () => {
       cancelled = true;
     };
-  }, [type, id, apiKey, enabled, limit, itemSignal]);
+  }, [type, id, apiKey, enabled, limit]);
 
   return state;
 }

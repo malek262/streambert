@@ -100,6 +100,10 @@ contextBridge.exposeInMainWorld("electron", {
   mdblistQuota: () => ipcRenderer.invoke("mdblist-quota"),
   mdblistClearCache: () => ipcRenderer.invoke("mdblist-clear-cache"),
 
+  // IMDb (main-process GraphQL client)
+  imdbCall: (op, args) => ipcRenderer.invoke("imdb-call", { op, args }),
+  imdbClearCache: () => ipcRenderer.invoke("imdb-clear-cache"),
+
   // App version (from package.json via Electron)
   getAppVersion: () => ipcRenderer.invoke("get-app-version"),
 
