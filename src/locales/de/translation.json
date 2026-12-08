@@ -913,7 +913,11 @@
       "revenue.desc": "Höchster Umsatz",
       "revenue.asc": "Niedrigster Umsatz",
       "first_air_date.desc": "Neueste Ausstrahlungen",
-      "first_air_date.asc": "Älteste Ausstrahlungen"
+      "first_air_date.asc": "Älteste Ausstrahlungen",
+      "rating": "Bestbewertet (TMDB)",
+      "votes": "Meistbewertet (TMDB)",
+      "imdbRating": "Bestbewertet (IMDb)",
+      "imdbVotes": "Meistbewertet (IMDb)"
     },
     "country": "Land",
     "allCountries": "Alle Länder",

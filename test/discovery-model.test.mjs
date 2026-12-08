@@ -19,6 +19,8 @@ import {
   toListSort,
   toMdblistParams,
   toTmdbFilters,
+  clientSortFieldOf,
+  resolveSort,
 } from "../src/utils/discoveryModel.mjs";
 import { buildDiscoverQuery } from "../src/utils/discovery.mjs";
 import { measureColumns, shelfCapacity } from "../src/utils/shelfLayout.mjs";
@@ -362,4 +364,28 @@ test("list references are parsed from URLs, pairs and ids", () => {
   assert.deepEqual(parseListReference("1234"), { listId: 1234 });
   assert.equal(parseListReference("not a list"), null);
   assert.equal(parseListReference(""), null);
+});
+
+test("IMDb sorts are offered for TMDB only when the ratings store is available", () => {
+  const withRatings = sortOptionsFor("tmdb", "movie", { clientSorts: true });
+  const without = sortOptionsFor("tmdb", "movie", { clientSorts: false });
+  assert.ok(withRatings.some((option) => option.key === "imdbRating"));
+  assert.ok(withRatings.some((option) => option.key === "imdbVotes"));
+  assert.ok(!without.some((option) => option.key === "imdbRating"));
+
+  // The MDBList backend already sorts by IMDb server-side.
+  const mdblist = sortOptionsFor("mdblist", "movie", { clientSorts: true });
+  assert.ok(!mdblist.some((option) => option.key === "imdbRating"));
+});
+
+test("a client-only sort maps to its mediaSort field, others to null", () => {
+  assert.equal(clientSortFieldOf("imdbRating"), "imdb");
+  assert.equal(clientSortFieldOf("imdbVotes"), "imdbVotes");
+  assert.equal(clientSortFieldOf("popularity"), null);
+  assert.equal(clientSortFieldOf("nope"), null);
+});
+
+test("a client-only sort still resolves to a usable TMDB server sort", () => {
+  const resolved = resolveSort({ backend: "tmdb", sort: "imdbRating", order: "desc" }, "movie");
+  assert.equal(resolved.sortBy, "popularity.desc");
 });

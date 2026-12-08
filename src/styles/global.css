@@ -5731,11 +5731,17 @@ html[data-win-titlebar][data-maximized] .main {
 /* One row, big outlined numerals beside the poster. The numeral's right edge
    runs under the poster, so the two read as one object; below the width that
    fits ten cards the rail scrolls with its arrows. */
+/* A two-column grid: the numeral owns the first column, the poster and the
+   title the second, so the title always lines up under the poster instead of
+   starting at the numeral's edge. */
 .rail-track > .rank-card {
     flex: 0 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
+    display: grid;
+    grid-template-columns: auto auto;
+    grid-template-rows: auto auto;
+    justify-content: start;
+    row-gap: var(--space-2);
+    column-gap: 0;
     padding: 0;
     border: none;
     background: none;
@@ -5745,8 +5751,23 @@ html[data-win-titlebar][data-maximized] .main {
 }
 
 .rank-card__body {
-    display: flex;
-    align-items: flex-end;
+    display: contents;
+}
+
+.rank-card__num {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: end;
+}
+
+.rank-card__poster {
+    grid-column: 2;
+    grid-row: 1;
+}
+
+.rank-card__title {
+    grid-column: 2;
+    grid-row: 2;
 }
 
 /* The glyph is taller than its line box; the rail clips vertically, so the
@@ -5762,7 +5783,7 @@ html[data-win-titlebar][data-maximized] .main {
    two-digit number grow instead of overflowing into the previous card. */
 .rank-card__num {
     flex: 0 0 auto;
-    min-width: 0.56em;
+    min-width: 0.5em;
     margin-right: 0.04em;
     text-align: right;
     font-family: var(--font-display);

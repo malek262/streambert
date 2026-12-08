@@ -970,8 +970,8 @@
       "first_air_date.desc": "Newest air dates",
       "first_air_date.asc": "Oldest air dates",
       "popularity": "Most popular",
-      "rating": "Highest rated",
-      "votes": "Most rated",
+      "rating": "Highest rated (TMDB)",
+      "votes": "Most rated (TMDB)",
       "release": "Newest releases",
       "score": "MDBList score",
       "revenue": "Highest revenue",
@@ -991,7 +991,9 @@
       "budget": "Budget",
       "added": "Date added",
       "random": "Random",
-      "trakt": "Trakt"
+      "trakt": "Trakt",
+      "imdbRating": "Highest rated (IMDb)",
+      "imdbVotes": "Most rated (IMDb)"
     },
     "country": "Country",
     "allCountries": "All countries",

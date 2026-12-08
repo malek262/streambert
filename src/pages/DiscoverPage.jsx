@@ -8,6 +8,7 @@ import { dedupeMediaItems, MOVIE_GENRES, TV_GENRES } from "../utils/discovery.mj
 import {
   applyPreset,
   catalogEntries,
+  clientSortFieldOf,
   createModel,
   fromTmdbFilters,
   getPresets,
@@ -357,14 +358,16 @@ export default function DiscoverPage({
   // Sort options a list can really apply: only keys with data behind them.
   const sortOptions = useMemo(() => {
     if (!isList) {
-      return sortOptionsFor(draft.backend, mediaType === "tv" ? "tv" : "movie");
+      return sortOptionsFor(draft.backend, mediaType === "tv" ? "tv" : "movie", {
+        clientSorts: hasKey,
+      });
     }
     const keys = LIST_SORT_OPTIONS.map((option) => option.client).filter(Boolean);
     const usable = new Set(availableSorts(listItems, keys));
     return LIST_SORT_OPTIONS.filter(
       (option) => option.client && usable.has(option.client),
     );
-  }, [draft.backend, isList, listItems, mediaType]);
+  }, [draft.backend, hasKey, isList, listItems, mediaType]);
 
   // Keep the selected sort valid for the current mode / source.
   useEffect(() => {
@@ -885,7 +888,22 @@ export default function DiscoverPage({
     load({ append: true, signal: controller.signal });
   };
 
-  const rawShown = isList ? renderedList : items;
+  // IMDb sorts cannot be answered by TMDB, so the loaded results are ordered
+  // here with the ratings the app already has; a title without a rating keeps
+  // its place at the end. The ratings hook runs on the unsorted results, so
+  // there is no cycle between sorting and fetching.
+  const { ratings: catalogRatings } = useMdblistRatings(isList ? [] : items);
+  const catalogSortField = isList ? null : clientSortFieldOf(applied.sort);
+  const sortedCatalog = useMemo(() => {
+    if (!catalogSortField) return items;
+    const withRatings = items.map((item) => {
+      const entry = catalogRatings?.[itemKey(item.media_type, item.id)];
+      return entry?.imdb ? { ...item, _ratings: { imdb: entry.imdb } } : item;
+    });
+    return sortItems(withRatings, catalogSortField, applied.order);
+  }, [applied.order, catalogRatings, catalogSortField, items]);
+
+  const rawShown = isList ? renderedList : sortedCatalog;
   // Watched / started titles are dropped from Discover as well, so a finished
   // movie does not keep coming back as a fresh result.
   const shownItems = useMemo(

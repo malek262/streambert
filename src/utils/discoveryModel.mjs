@@ -66,6 +66,23 @@ export const SORT_OPTIONS = [
     tmdb: { movie: "vote_count", tv: "vote_count" },
     mdblist: "imdbvotes",
   },
+  // TMDB cannot sort by IMDb, so these two are applied to the loaded results
+  // with the ratings the app already has. `client` names the field in
+  // mediaSort.mjs.
+  {
+    key: "imdbRating",
+    labelKey: "discover.sorts.imdbRating",
+    tmdb: null,
+    mdblist: null,
+    client: "imdb",
+  },
+  {
+    key: "imdbVotes",
+    labelKey: "discover.sorts.imdbVotes",
+    tmdb: null,
+    mdblist: null,
+    client: "imdbVotes",
+  },
   {
     key: "release",
     labelKey: "discover.sorts.release",
@@ -110,11 +127,24 @@ export const SORT_OPTIONS = [
   },
 ];
 
-export function sortOptionsFor(backend, mediaType = "movie") {
+/**
+ * @param {string} backend  "tmdb" | "mdblist"
+ * @param {string} mediaType
+ * @param {object} options  { clientSorts } — the IMDb sorts need the ratings
+ *                          store, so a caller without an MDBList key hides them
+ */
+export function sortOptionsFor(backend, mediaType = "movie", { clientSorts = true } = {}) {
   const type = mediaType === "tv" ? "tv" : "movie";
-  return SORT_OPTIONS.filter((option) =>
-    backend === "mdblist" ? !!option.mdblist : !!option.tmdb?.[type],
-  );
+  return SORT_OPTIONS.filter((option) => {
+    // The MDBList backend already sorts by IMDb rating and votes server-side.
+    if (option.client) return clientSorts && backend !== "mdblist";
+    return backend === "mdblist" ? !!option.mdblist : !!option.tmdb?.[type];
+  });
+}
+
+/** mediaSort field behind a client-only sort key, or null. */
+export function clientSortFieldOf(sortKey) {
+  return SORT_OPTIONS.find((option) => option.key === sortKey)?.client || null;
 }
 
 export function resolveSort(model, mediaType = "movie") {
