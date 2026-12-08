@@ -3,13 +3,15 @@ import RatingSourceIcon, { ImdbIcon, TmdbIcon } from "./BrandIcons";
 
 // Only sources that actually carry a value are rendered; MDBList returns a row
 // per source even when it has nothing for a title.
+// Ordered by how much weight a score carries, so the strip always opens with
+// the sources a viewer actually trusts.
 const SOURCES = [
-  { key: "imdb", label: "IMDb", max: 10, suffix: "", tone: "imdb" },
   { key: "tomatoes", label: "Rotten Tomatoes", max: 100, suffix: "%", tone: "tomatoes" },
-  { key: "audience", label: "RT Audience", max: 100, suffix: "%", tone: "audience" },
+  { key: "imdb", label: "IMDb", max: 10, suffix: "", tone: "imdb" },
   { key: "metacritic", label: "Metacritic", max: 100, suffix: "", tone: "metacritic" },
   { key: "letterboxd", label: "Letterboxd", max: 10, suffix: "", tone: "letterboxd" },
   { key: "trakt", label: "Trakt", max: 100, suffix: "", tone: "trakt" },
+  { key: "audience", label: "RT Audience", max: 100, suffix: "%", tone: "audience" },
   { key: "rogerebert", label: "RogerEbert", max: 4, suffix: "", tone: "rogerebert" },
   { key: "myanimelist", label: "MyAnimeList", max: 10, suffix: "", tone: "mal" },
   { key: "tmdb", label: "TMDB", max: 100, suffix: "", tone: "tmdb" },

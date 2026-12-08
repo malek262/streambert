@@ -222,14 +222,14 @@ export default function HomeRow({
     );
   }
 
-  // Top 10 is a ranked grid: all ten fit on screen, so the row needs neither a
-  // "View all" nor a horizontal scroll.
+  // Top 10 is a ranked strip. It stays one row on every window: the cards grow
+  // until the ten fill the line, and below that the rail's arrows take over.
   if (row.id === "top10") {
     const ranked = items.slice(0, 10);
     return (
       <div className="section">
         <ShelfHeader title={title} />
-        <div className="rank-grid" role="list" aria-label={title}>
+        <Rail label={title} className="rail--ranked">
           {ranked.map((item, index) => {
             const type = item.media_type === "tv" ? "tv" : "movie";
             const key = `${type}_${item.id}`;
@@ -241,7 +241,6 @@ export default function HomeRow({
             return (
               <button
                 type="button"
-                role="listitem"
                 className="rank-card"
                 key={key}
                 onClick={() => onSelect(item)}
@@ -270,7 +269,7 @@ export default function HomeRow({
               </button>
             );
           })}
-        </div>
+        </Rail>
       </div>
     );
   }

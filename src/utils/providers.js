@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { normalizeProviderName } from "./providerNames.mjs";
 import { tmdbFetch } from "./api";
 import { getRatingCountry } from "./ageRating";
 import { storage } from "./storage";
@@ -49,35 +50,45 @@ function writeCache() {
 const keyOf = (item) =>
   item?.id == null ? null : `${item.media_type === "tv" ? "tv" : "movie"}_${item.id}`;
 
-const toLogo = (entry) => ({
-  id: entry?.provider_id ?? entry?.id ?? null,
-  name: entry?.provider_name ?? entry?.name ?? "",
-  logo: entry?.logo_path ?? null,
-});
+const toLogo = (entry) => {
+  const name = normalizeProviderName(entry?.provider_name ?? entry?.name ?? "");
+  return {
+    id: entry?.provider_id ?? entry?.id ?? null,
+    name,
+    logo: entry?.logo_path ?? null,
+  };
+};
+
+/** Keep the first entry of every brand, in the order TMDB ranked them. */
+function uniqueBrands(entries) {
+  const seen = new Set();
+  const out = [];
+  for (const entry of entries) {
+    const logo = toLogo(entry);
+    if (!logo.name || seen.has(logo.name.toLowerCase())) continue;
+    seen.add(logo.name.toLowerCase());
+    out.push(logo);
+    if (out.length >= MAX_LOGOS) break;
+  }
+  return out;
+}
 
 async function fetchOne(item, region) {
   if (item.media_type === "tv") {
     const data = await tmdbFetch(`/tv/${item.id}`, _apiKey);
-    const networks = (data?.networks || []).map(toLogo).filter((entry) => entry.name);
-    return networks.length ? { kind: "network", logos: networks.slice(0, MAX_LOGOS) } : null;
+    const logos = uniqueBrands(data?.networks || []);
+    return logos.length ? { kind: "network", logos } : null;
   }
 
   const data = await tmdbFetch(`/movie/${item.id}/watch/providers`, _apiKey);
   const entry = data?.results?.[region] || data?.results?.US || null;
   if (!entry) return null;
-  // Subscription first: renting or buying a film is not "where to watch".
-  const seen = new Set();
-  const logos = [];
-  for (const source of [entry.flatrate, entry.free, entry.ads]) {
-    for (const provider of source || []) {
-      const logo = toLogo(provider);
-      if (!logo.name || seen.has(logo.id)) continue;
-      seen.add(logo.id);
-      logos.push(logo);
-      if (logos.length >= MAX_LOGOS) break;
-    }
-    if (logos.length >= MAX_LOGOS) break;
-  }
+  // Subscription first: renting or buying a film is not where it streams.
+  const logos = uniqueBrands([
+    ...(entry.flatrate || []),
+    ...(entry.free || []),
+    ...(entry.ads || []),
+  ]);
   return logos.length ? { kind: "provider", logos } : null;
 }
 

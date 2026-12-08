@@ -85,9 +85,9 @@ const withType = (items, mediaType) =>
   (items || []).map((item) => ({ ...item, media_type: mediaType }));
 
 /** Fetch pages until `needed` released items are collected. */
-async function fetchReleased(fetchPage, needed, signal) {
+async function fetchReleased(fetchPage, needed, signal, maxPages = MAX_PAGES) {
   let collected = [];
-  for (let page = 1; page <= MAX_PAGES; page += 1) {
+  for (let page = 1; page <= maxPages; page += 1) {
     const data = await fetchPage(page, signal);
     const results = (data?.results || []).filter((item) => !isUnreleased(item));
     collected = dedupeMediaItems([...collected, ...results]);
@@ -368,10 +368,15 @@ async function loadRow(
               ),
             }),
           ),
-        10,
+        24,
         signal,
+        // The quality floor rejects most of a trend page, so the pool has to
+        // go deeper than the default three pages to yield ten titles.
+        8,
       );
-      return items.slice(0, 10);
+      // More than ten: the shelf drops watched and hidden titles afterwards,
+      // and the row still has to show ten.
+      return items.slice(0, 24);
     }
 
     case "recommended":

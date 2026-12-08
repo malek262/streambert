@@ -42,27 +42,22 @@ export const ImdbIcon = ({ height = 14 }) => (
   </Wordmark>
 );
 
-// A round blue badge with a single letter: at 13 px the old yellow-to-blue
-// wordmark pill was indistinguishable from the IMDb mark next to it.
+// Same pill shape as IMDb, but a saturated blue with white text: the old
+// yellow-to-teal gradient was indistinguishable from the IMDb mark at 13 px.
 export const TmdbIcon = ({ height = 14 }) => (
-  <Wordmark height={height} width={20} viewBox="0 0 20 20" title="TMDB">
-    <defs>
-      <linearGradient id="brand-tmdb" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stopColor="#01b4e4" />
-        <stop offset="1" stopColor="#0d253f" />
-      </linearGradient>
-    </defs>
-    <circle cx="10" cy="10" r="10" fill="url(#brand-tmdb)" />
+  <Wordmark height={height} width={44} viewBox="0 0 44 20" title="TMDB">
+    <rect width="44" height="20" rx="4" fill="#01b4e4" />
     <text
-      x="10"
-      y="14.6"
+      x="22"
+      y="14.4"
       textAnchor="middle"
       fontFamily={SANS}
       fontWeight="900"
-      fontSize="13"
+      fontSize="11.5"
+      letterSpacing="-0.3"
       fill="#fff"
     >
-      T
+      TMDB
     </text>
   </Wordmark>
 );

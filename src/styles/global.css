@@ -1206,7 +1206,9 @@ body.no-anim *::after {
     display: flex;
     gap: 44px;
     padding: 56px 48px 44px;
-    align-items: flex-end;
+    /* The poster is centred against the whole text column instead of sitting
+       on its bottom edge. */
+    align-items: center;
 }
 
 .detail-poster {
@@ -5726,48 +5728,45 @@ html[data-win-titlebar][data-maximized] .main {
 }
 
 /* ── Top 10 ranked row ───────────────────────────────────────────────────── */
-/* A grid, not a rail: all ten fit on screen, so the row needs no "View all"
-   and no horizontal scroll. Two rows of five on narrow windows. */
-.rank-grid {
-    display: grid;
-    grid-template-columns: repeat(10, minmax(0, 1fr));
-    gap: var(--space-3);
-}
-
-.rank-card {
+/* One row at every width: the cards grow until the ten fill the line, and they
+   never shrink below a readable width, so a narrow window scrolls with the
+   rail's arrows instead of wrapping into a second row. */
+.rail-track > .rank-card {
+    flex: 1 0 118px;
+    min-width: 0;
     position: relative;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    min-width: 0;
     padding: 0;
     border: none;
     background: none;
     cursor: pointer;
     text-align: left;
+    scroll-snap-align: start;
 }
 
+/* White fill over a dark outline: the old hollow numeral vanished on a bright
+   poster. */
 .rank-card__num {
     position: absolute;
-    top: -6px;
-    left: -4px;
+    top: -8px;
+    left: -6px;
     z-index: 2;
     font-family: var(--font-display);
-    font-size: clamp(44px, 4.6vw, 72px);
+    font-size: clamp(40px, 3.6vw, 64px);
     line-height: 0.8;
-    color: transparent;
-    -webkit-text-stroke: 2px color-mix(in srgb, var(--text) 55%, transparent);
+    color: #fff;
+    -webkit-text-stroke: 3px rgba(0, 0, 0, 0.78);
     paint-order: stroke fill;
+    filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55));
     pointer-events: none;
-    transition:
-        color var(--dur-base) var(--ease),
-        -webkit-text-stroke-color var(--dur-base) var(--ease);
+    transition: color var(--dur-base) var(--ease);
 }
 
 .rank-card:hover .rank-card__num,
 .rank-card:focus-visible .rank-card__num {
     color: var(--red);
-    -webkit-text-stroke-color: var(--red);
 }
 
 .rank-card__poster {
@@ -5849,12 +5848,6 @@ html[data-win-titlebar][data-maximized] .main {
     font-size: var(--fs-micro);
     color: var(--text3);
     text-align: center;
-}
-
-@media (max-width: 1400px) {
-    .rank-grid {
-        grid-template-columns: repeat(5, minmax(0, 1fr));
-    }
 }
 
 /* ── Keyword popover ─────────────────────────────────────────────────────── */

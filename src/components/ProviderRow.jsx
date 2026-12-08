@@ -13,9 +13,7 @@ export default function ProviderRow({ item }) {
 
   return (
     <div className="provider-row">
-      <span className="provider-row__label">
-        {providers.kind === "network" ? t("detail.network") : t("detail.whereToWatch")}
-      </span>
+      <span className="provider-row__label">{t("detail.network")}</span>
       {providers.logos.map((logo) => (
         <span className="provider-chip" key={logo.id ?? logo.name} title={logo.name}>
           {logo.logo ? (
