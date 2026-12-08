@@ -5749,10 +5749,22 @@ html[data-win-titlebar][data-maximized] .main {
     align-items: flex-end;
 }
 
+/* The glyph is taller than its line box; the rail clips vertically, so the
+   ranked track needs headroom. */
+.rail--ranked .rail-track {
+    padding-top: 14px;
+}
+
+/* The numeral owns its own box and is right-aligned inside it, so the poster
+   starts after it and can never cover it. An earlier negative margin pulled
+   the poster over most of the digit: Bebas Neue digits are only ~0.42em wide,
+   so -0.3em hid two thirds of the numeral. `min-width` (not `width`) lets a
+   two-digit number grow instead of overflowing into the previous card. */
 .rank-card__num {
-    flex-shrink: 0;
-    z-index: 0;
-    margin-right: -0.3em;
+    flex: 0 0 auto;
+    min-width: 0.56em;
+    margin-right: 0.04em;
+    text-align: right;
     font-family: var(--font-display);
     font-size: clamp(104px, 9vw, 148px);
     line-height: 0.74;
