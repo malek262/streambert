@@ -614,30 +614,52 @@ Verified enum values and constraint shapes:
 - `moreLikeThisTitles` is not type-pure (a series can return films), so the
   merge keys on the TMDB media key.
 
-### 11.10 What MDBList's API can and cannot do
+### 11.10 MDBList: what the API exposes, and what the website search really is
 
-The website's movie search form exposes per-source rating ranges, minimum vote
-counts, list inclusion, production companies, tags and providers. The API does
-not: the official schema (`linaspurinis/api.mdblist.com`) gives
+**The website search is not callable.** `https://mdblist.com/movies/?q_…` is
+server-rendered HTML, and a filtered URL is refused before the application
+server is reached: nginx answers `403 text/html` with the comment *"Served by
+nginx (proxy repo) for search URLs with filters but no token or session cookie,
+so Django never renders anything for them"*. Six variants were checked (path
+suffix `/json`, `format=json`, `json=1`, `output=json`, `Accept:
+application/json`, `X-Requested-With`) and all returned that same 403. The gate
+needs a token or a session cookie, which is an access control, not a formatting
+problem. Even the HTML would not do: vote counts are abbreviated (`59.9K`), so a
+"votes ≥ 5200" threshold cannot be reproduced from it, and the IMDb id only
+appears inside an outbound `href`.
+
+**What the official API does expose** (live schema, `api.mdblist.com/schema`,
+116 paths — the GitHub copy is stale at 47):
 
 | Endpoint | Filters | Sorts |
 |---|---|---|
-| `/catalog/{movie,show}` | genre, genre_mode, country, language, `score_min/max`, `released_from/to`, `year_min/max`, `runtime_min/max` | `score`, `score_average`, `imdbrating`, `imdbvotes`, `imdbpopular`, `tmdbpopular`, `released`, `metacritic`, `rtomatoes`, `letterrating`, … |
-| `/lists/{id}/items`, `/lists/{user}/{name}/items` | `filter_title`, `filter_genre`, `genre_operator`, `released_from/to`, `filter_score_min/max` | same family, with `order` |
-| `/search/{media_type}` | `query`, `year`, `limit_by_score`, `sort_by_score` | — |
+| `/catalog/{movie,show}` | genre, genre_mode, country, language, `score_min/max`, `released_from/to`, `year_min/max`, `runtime_min/max`, `append_to_response=poster,ratings_all`, `lang`, `custom_artwork` | `imdbrating`, `imdbvotes`, `imdbpopular`, `letterrating`, `metacritic`, `rtomatoes`, `rtaudience`, `score`, `score_average`, `released`, `releasedigital`, `title`, `tmdbpopular` |
+| `/lists/{id}/items`, `/lists/{user}/{name}/items` | `filter_title`, `filter_genre`, `genre_operator`, `released_from/to`, `filter_score_min/max` (Supporter), `append_to_response=genres,poster,description,ratings_all`, `extended=ids_only`, `mediatype` | 25 values incl. `imdbrating`, `imdbvotes`, `lettervotes`, `rogerebert`, `myanimelist`, `budget`, `revenue`, `runtime`, `rank`, `usort`, `added`, `random` |
+| `/search/{media_type}` | `query`, `quick_search`, `limit_by_score`, `year` | `sort_by_score` |
 
-So a rating *range* or a minimum vote count per source is not available from the
-server. The app therefore applies them locally, on the ratings it already has
-(`_ratings.imdb` from the MDBList batch endpoint), and every rating sort carries
-a votes floor: `RATING_SORT_MIN_VOTES = 300` in `mediaSort.mjs`. An item below
-the floor is treated as unrated and keeps its place at the end, so a 9.9 from a
-single vote can no longer top a list. The floor applies to IMDb, TMDB,
-Metacritic, Rotten Tomatoes, Letterboxd, Trakt, RogerEbert, MyAnimeList and the
-MDBList score sorts, and only to those.
+There is no per-source rating range and no minimum-vote filter anywhere in the
+API, under any name.
 
-IMDb is the default rating source everywhere: it is what the cards show, the
-sort menu lists "Highest rated (IMDb)" and "Most rated (IMDb)" before the TMDB
-equivalents, and the vote count read by the floor comes from IMDb first.
+**What the app does with that.** The catalog now asks for
+`append_to_response=poster,ratings_all`, so every row arrives with every rating
+source in one request, and `catalogEntries` keeps them. The rating and votes
+filters are therefore real filters on the MDBList backend:
+
+- `ratingMin` / `ratingMax` / `votesMin` are applied to the rows the catalog
+  returns, reading **IMDb first** (`itemRating` / `itemVotes`), which is exactly
+  the website form's `q_imdbrating_input` / `q_imdbvotes_input`.
+- Nothing else is re-filtered locally: the server already applied genres, dates
+  and score, and its genre slugs are not TMDB ids.
+- Switching the backend no longer rewrites a 7.5 rating into "MDBList score 75";
+  the intent is kept and applied to the same source it was meant for.
+- Every rating sort carries a votes floor (`RATING_SORT_MIN_VOTES = 300`), so a
+  9.9 from one vote cannot top a list.
+
+**The remaining path to the website's full filter set** is MDBList's own flow:
+build the filter once in their UI ("Create List based on current search"), then
+consume the resulting list through `GET /lists/{listid}/items` with
+`sort=imdbrating|imdbvotes|…` and `append_to_response=ratings_all` — which the
+app already supports.
 
 ### 11.9 Hero composition and autoplay clock
 

@@ -179,17 +179,20 @@ test("switching backend drops what the other side cannot express", () => {
   const mdblist = switchBackend(tmdb, "mdblist");
   assert.equal(mdblist.backend, "mdblist");
   assert.deepEqual(mdblist.genresInclude, []);
-  assert.equal(mdblist.votesMin, "");
   assert.deepEqual(mdblist.providers, []);
   assert.equal(mdblist.network, "");
   assert.equal(mdblist.includeAdult, false);
-  assert.equal(mdblist.ratingMin, "");
-  assert.equal(mdblist.scoreMin, 75);
+  // Rating and votes survive the switch: the catalog payload carries the
+  // ratings, so the same intent is applied locally.
+  assert.equal(mdblist.ratingMin, 7.5);
+  assert.equal(mdblist.votesMin, 200);
+  assert.equal(mdblist.scoreMin, "");
 
   const back = switchBackend(mdblist, "tmdb");
   assert.equal(back.scoreMin, "");
   assert.equal(back.ratingMin, 7.5);
-  assert.equal(supportsFilter("mdblist", "votes"), false);
+  assert.equal(supportsFilter("mdblist", "votes"), true);
+  assert.equal(supportsFilter("mdblist", "rating"), true);
   assert.equal(supportsFilter("tmdb", "network", "movie"), false);
   assert.equal(supportsFilter("tmdb", "network", "tv"), true);
 });
@@ -269,6 +272,36 @@ test("catalog parameters never send defaults or a daily release boundary", () =>
   assert.equal(explicit.releasedTo, "2021-12-31");
   assert.equal(explicit.genreMode, "and");
   assert.equal(explicit.sortOrder, "asc");
+});
+
+test("catalog entries keep the ratings the payload carries", () => {
+  const entries = catalogEntries(
+    {
+      movies: [
+        {
+          ids: { tmdbid: 27205, imdbid: "tt1375666" },
+          title: "Inception",
+          year: 2010,
+          score: 78,
+          ratings: [
+            { source: "imdb", value: 8.8, votes: 2400000 },
+            { source: "tomatoes", value: 87, votes: 300 },
+          ],
+        },
+      ],
+    },
+    "movie",
+  );
+  assert.equal(entries.length, 1);
+  assert.deepEqual(entries[0].ratings, [
+    { source: "imdb", value: 8.8, votes: 2400000 },
+    { source: "tomatoes", value: 87, votes: 300 },
+  ]);
+});
+
+test("catalog entries without ratings stay null", () => {
+  const entries = catalogEntries({ movies: [{ ids: { tmdbid: 1 }, title: "X" }] }, "movie");
+  assert.equal(entries[0].ratings, null);
 });
 
 test("catalog entries become hydratable list entries", () => {

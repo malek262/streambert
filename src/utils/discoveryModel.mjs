@@ -198,6 +198,10 @@ const BACKEND_FILTERS = {
   mdblist: new Set([
     "genre",
     "releaseDate",
+    // The API cannot filter by rating or votes, so these two are applied to the
+    // rows it returns, using the ratings the payload carries.
+    "rating",
+    "votes",
     "score",
     "language",
     "country",
@@ -296,20 +300,13 @@ export function switchBackend(model, backend) {
     // cleared rather than silently reinterpreted.
     next.genresInclude = [];
     next.genresExclude = [];
-    next.votesMin = "";
     next.providers = [];
     next.monetization = "";
     next.network = "";
     next.includeAdult = false;
-    // Carry the rating intent over: TMDB 7.5 ≈ MDBList score 75.
-    if (next.ratingMin !== "" && next.scoreMin === "") {
-      next.scoreMin = Math.round(Number(next.ratingMin) * 10);
-    }
-    if (next.ratingMax !== "" && next.scoreMax === "") {
-      next.scoreMax = Math.round(Number(next.ratingMax) * 10);
-    }
-    next.ratingMin = "";
-    next.ratingMax = "";
+    // Rating and votes are kept as they are: the catalog payload carries every
+    // rating source, so the same intent is applied locally. Reinterpreting a
+    // 7.5 rating as "score 75" would filter by a different number.
   } else {
     next.genresInclude = [];
     next.genresExclude = [];
@@ -604,6 +601,9 @@ export function toMdblistParams(model, mediaType = "movie", { limit = 100, curso
     runtimeMax: model.runtimeMax === "" ? undefined : Number(model.runtimeMax),
     sort,
     sortOrder: sortOrder === "asc" ? "asc" : undefined,
+    // Poster and every rating source come with the row, so the IMDb rating and
+    // vote filters (and the card badges) need no extra request.
+    append: "poster,ratings_all",
     limit,
     cursor: cursor || undefined,
   };
@@ -738,7 +738,9 @@ export function catalogEntries(payload, mediaType = "movie") {
         // A score of 0 is a real value, not "missing".
         score: toNumber(row?.score),
         score_average: toNumber(row?.score_average),
-        ratings: null,
+        // With `append_to_response=ratings_all` the row carries every source;
+        // dropping it here is what used to leave the rating filters empty.
+        ratings: Array.isArray(row?.ratings) ? row.ratings : null,
       };
     })
     // An IMDb id is enough: the resolver can still find the title on TMDB.

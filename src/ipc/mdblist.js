@@ -329,6 +329,9 @@ function buildRequest(op, args = {}) {
         runtime_max: isInt(args.runtimeMax, 0, 1000) ? args.runtimeMax : undefined,
         sort: CATALOG_SORTS.has(args.sort) ? args.sort : undefined,
         sort_order: args.sortOrder === "asc" ? "asc" : args.sortOrder === "desc" ? "desc" : undefined,
+        // `poster,ratings_all` returns every rating source with the row, which
+        // is what lets the app filter by IMDb rating and votes locally.
+        append_to_response: cleanString(args.append, 120) || undefined,
         limit: clampInt(args.limit, 1, 100, 40),
         cursor: cleanString(args.cursor, 200) || undefined,
       };

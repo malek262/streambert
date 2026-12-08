@@ -680,10 +680,28 @@ export default function DiscoverPage({
       // Server-driven modes already applied every filter; only search results
       // (which come back unfiltered) are filtered here.
       const localModel = mode === "search" ? effective : null;
-      const visibleItems = (list) =>
-        localModel
+      // The catalog API has no rating or vote filter, so those two are applied
+      // to the rows it returns. Nothing else is re-filtered: the server already
+      // applied genres, dates and score, and its genre slugs are not TMDB ids.
+      const hasRatingFilter =
+        effective.ratingMin !== "" ||
+        effective.ratingMax !== "" ||
+        effective.votesMin !== "";
+      const ratingModel =
+        mode !== "search" && effective.backend === "mdblist" && hasRatingFilter
+          ? {
+              ratingMin: effective.ratingMin,
+              ratingMax: effective.ratingMax,
+              votesMin: effective.votesMin,
+              releasedOnly: false,
+            }
+          : null;
+      const visibleItems = (list) => {
+        const base = localModel
           ? applyLocalFilters(releasedOnly(list, effective), localModel)
           : releasedOnly(list, effective);
+        return ratingModel ? applyLocalFilters(base, ratingModel) : base;
+      };
 
       // Items are painted as they resolve instead of after the whole page.
       const buffer = [];
