@@ -841,7 +841,8 @@
       "imdbTopMovies": "IMDb Top 250 Filme",
       "imdbTopShows": "IMDb Top 250 Serien",
       "imdbPopularMovies": "IMDb beliebteste Filme",
-      "imdbPopularShows": "IMDb beliebteste Serien"
+      "imdbPopularShows": "IMDb beliebteste Serien",
+      "top10Hint": "Heute im Trend, beste Bewertung zuerst"
     },
     "offline": {
       "title": "",
@@ -1194,7 +1195,9 @@
       "certificate": "Altersfreigabe",
       "keywords": "IMDb-Stichwörter",
       "status": "Status"
-    }
+    },
+    "network": "Sender",
+    "whereToWatch": "Wo zu sehen"
   },
   "continue": {
     "watchedPercent": "",

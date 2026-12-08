@@ -14,6 +14,7 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import KeyboardShortcutsModal from "./components/KeyboardShortcutsModal";
 import WindowTitlebar from "./components/WindowTitlebar";
 import { storage, secureStorage, STORAGE_KEYS } from "./utils/storage";
+import { configureProviders } from "./utils/providers";
 import {
   applyAccentColor,
   applyTheme,
@@ -86,6 +87,11 @@ export default function App() {
   const { t } = useTranslation();
   // apiKey loaded async from secure storage (OS keychain)
   const [apiKey, setApiKey] = useState(null);
+
+  // Cards resolve providers and networks from TMDB; the store needs the key.
+  useEffect(() => {
+    configureProviders(apiKey);
+  }, [apiKey]);
   const [apiKeyLoaded, setApiKeyLoaded] = useState(false);
   const [skipped, setSkipped] = useState(false);
   const [apiKeyStatus, setApiKeyStatus] = useState("checking"); // 'checking' | 'ok' | 'invalid_token' | 'unreachable'

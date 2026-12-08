@@ -349,13 +349,26 @@ async function loadRow(
     }
 
     case "top10": {
-      // The ranking is TMDB's own weekly trend: no scoring, just the order.
+      // "Today" is TMDB's daily trend, but a trend list alone is mostly noise:
+      // titles with no votes, low scores and people all rank high. The row
+      // keeps the trend order and only admits films and series that are
+      // actually rated well enough to deserve a numbered slot.
+      const MIN_SCORE = 6;
+      const MIN_VOTES = 150;
       const items = await fetchReleased(
         (page, abort) =>
-          tmdbFetch(`/trending/movie/week?page=${page}`, apiKey, { signal: abort }).then(
-            (data) => ({ ...data, results: withType(data?.results, "movie") }),
+          tmdbFetch(`/trending/all/day?page=${page}`, apiKey, { signal: abort }).then(
+            (data) => ({
+              ...data,
+              results: (data?.results || []).filter(
+                (item) =>
+                  (item.media_type === "movie" || item.media_type === "tv") &&
+                  Number(item.vote_average) >= MIN_SCORE &&
+                  Number(item.vote_count) >= MIN_VOTES,
+              ),
+            }),
           ),
-        20,
+        10,
         signal,
       );
       return items.slice(0, 10);

@@ -7,6 +7,7 @@ import Shelf from "./Shelf";
 import ShelfHeader from "./ShelfHeader";
 import TrendingCarousel from "./TrendingCarousel";
 import { imgUrl } from "../utils/api";
+import { ImdbIcon, TmdbIcon } from "./BrandIcons";
 import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { useMdblistRatings } from "../utils/mdblist";
 import { isRestricted } from "../utils/ageRating";
@@ -221,33 +222,55 @@ export default function HomeRow({
     );
   }
 
-  // Top 10 is a ranked strip: big numerals, no meta line.
+  // Top 10 is a ranked grid: all ten fit on screen, so the row needs neither a
+  // "View all" nor a horizontal scroll.
   if (row.id === "top10") {
+    const ranked = items.slice(0, 10);
     return (
       <div className="section">
-        <ShelfHeader title={title} onViewAll={viewAll || undefined} />
-        <Rail label={title} className="rail--ranked">
-          {items.slice(0, 10).map((item, index) => (
-            <button
-              type="button"
-              className="rank-card"
-              key={`${item.media_type || "movie"}_${item.id}`}
-              onClick={() => onSelect(item)}
-              aria-label={item.title || item.name}
-            >
-              <span className="rank-card__num" aria-hidden="true">
-                {index + 1}
-              </span>
-              <span className="rank-card__poster">
-                {item.poster_path ? (
-                  <img src={imgUrl(item.poster_path, "w342")} alt="" loading="lazy" />
-                ) : (
-                  <span className="rank-card__placeholder">{item.title || item.name}</span>
-                )}
-              </span>
-            </button>
-          ))}
-        </Rail>
+        <ShelfHeader title={title} />
+        <div className="rank-grid" role="list" aria-label={title}>
+          {ranked.map((item, index) => {
+            const type = item.media_type === "tv" ? "tv" : "movie";
+            const key = `${type}_${item.id}`;
+            const rating = getRatingForItem(item, ratingsMap);
+            const imdb = Number(mdblistRatings?.[key]?.imdb?.value);
+            const hasImdb = Number.isFinite(imdb) && imdb > 0;
+            const tmdb = Number(item.vote_average);
+            const value = hasImdb ? imdb : Number.isFinite(tmdb) ? tmdb : null;
+            return (
+              <button
+                type="button"
+                role="listitem"
+                className="rank-card"
+                key={key}
+                onClick={() => onSelect(item)}
+                aria-label={item.title || item.name}
+              >
+                <span className="rank-card__num" aria-hidden="true">
+                  {index + 1}
+                </span>
+                <span className="rank-card__poster">
+                  {item.poster_path ? (
+                    <img src={imgUrl(item.poster_path, "w342")} alt="" loading="lazy" />
+                  ) : (
+                    <span className="rank-card__placeholder">{item.title || item.name}</span>
+                  )}
+                  {value != null && (
+                    <span className="rank-card__rating">
+                      {hasImdb ? <ImdbIcon height={12} /> : <TmdbIcon height={12} />}
+                      {value.toFixed(1)}
+                    </span>
+                  )}
+                  {rating?.cert && (
+                    <span className="rank-card__cert">{rating.cert}</span>
+                  )}
+                </span>
+                <span className="rank-card__title">{item.title || item.name}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     );
   }

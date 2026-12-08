@@ -895,7 +895,8 @@
       "imdbTopMovies": "IMDb Top 250 Movies",
       "imdbTopShows": "IMDb Top 250 Series",
       "imdbPopularMovies": "IMDb Most Popular Movies",
-      "imdbPopularShows": "IMDb Most Popular Series"
+      "imdbPopularShows": "IMDb Most Popular Series",
+      "top10Hint": "Trending today, best rated first"
     },
     "offline": {
       "title": "No internet connection",
@@ -1363,7 +1364,9 @@
       "certificate": "Certificate",
       "keywords": "IMDb keywords",
       "status": "Status"
-    }
+    },
+    "network": "Network",
+    "whereToWatch": "Where to watch"
   },
   "continue": {
     "watchedPercent": "{{percent}}% watched",

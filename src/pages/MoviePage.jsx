@@ -74,6 +74,7 @@ import CastSection from "../components/CastSection";
 import Rail from "../components/Rail";
 import SimilarSection from "../components/SimilarSection";
 import ImdbFacts from "../components/ImdbFacts";
+import ProviderRow from "../components/ProviderRow";
 import DetailBackdrop from "../components/DetailBackdrop";
 import { useCredits } from "../utils/useCredits";
 import {
@@ -1082,6 +1083,9 @@ export default function MoviePage({
             )}
           </div>
           <div className="detail-info">
+            <button className="detail-back" onClick={onBack}>
+              <BackIcon /> {t("movie.back")}
+            </button>
             <div className="detail-title">{title}</div>
             <div className="detail-meta">
               <PrimaryRating ratings={mdblistRatings} fallback={displayScore} />
@@ -1188,9 +1192,6 @@ export default function MoviePage({
                     )}
                   </>
                 ))}
-              <button className="btn btn-ghost" onClick={onBack}>
-                <BackIcon /> {t("movie.back")}
-              </button>
             </div>
             <p className="detail-overview">{displayOverview}</p>
             <RatingsPanel
@@ -1208,7 +1209,8 @@ export default function MoviePage({
                 </span>
               ))}
             </div>
-            <ImdbFacts type="movie" id={item.id} apiKey={apiKey} />
+            <ProviderRow item={item} />
+            <ImdbFacts type="movie" id={item.id} apiKey={apiKey} ratings={mdblistRatings} />
           </div>
         </div>
       </div>

@@ -84,6 +84,7 @@ import {
 import CastSection from "../components/CastSection";
 import SimilarSection from "../components/SimilarSection";
 import ImdbFacts from "../components/ImdbFacts";
+import ProviderRow from "../components/ProviderRow";
 import DetailBackdrop from "../components/DetailBackdrop";
 import { useCredits } from "../utils/useCredits";
 import {
@@ -2046,6 +2047,9 @@ export default function TVPage({
                 )}
               </div>
               <div className="detail-info">
+                <button className="detail-back" onClick={onBack}>
+                  <BackIcon /> {t("tv.back")}
+                </button>
                 <div className="detail-title">{title}</div>
                 <div className="detail-meta">
                   <PrimaryRating ratings={mdblistRatings} fallback={displayScore} />
@@ -2093,9 +2097,6 @@ export default function TVPage({
                     {isSaved ? <BookmarkFillIcon /> : <BookmarkIcon />}
                     {isSaved ? t("tv.saved") : t("common.save")}
                   </button>
-                  <button className="btn btn-ghost" onClick={onBack}>
-                    <BackIcon /> {t("tv.back")}
-                  </button>
                 </div>
                 <p className="detail-overview">{displayOverview}</p>
                 <RatingsPanel
@@ -2114,7 +2115,8 @@ export default function TVPage({
                     </span>
                   ))}
                 </div>
-                <ImdbFacts type="tv" id={item.id} apiKey={apiKey} />
+                <ProviderRow item={item} />
+                <ImdbFacts type="tv" id={item.id} apiKey={apiKey} ratings={mdblistRatings} />
               </div>
             </div>
           </div>

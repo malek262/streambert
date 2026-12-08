@@ -15,8 +15,6 @@ const SOURCES = [
   { key: "tmdb", label: "TMDB", max: 100, suffix: "", tone: "tmdb" },
 ];
 
-const MAX_CHIPS = 4;
-
 const formatVotes = (votes) => {
   const number = Number(votes);
   if (!Number.isFinite(number) || number <= 0) return null;
@@ -117,14 +115,11 @@ export default function RatingsPanel({ ratings, score, loading = false, exclude 
     return null;
   }
 
-  // The strip is a footnote, not a scoreboard: the first four sources carry
-  // their mark, the rest collapse into a count.
-  const shown = tiles.slice(0, MAX_CHIPS);
-  const hidden = tiles.length - shown.length;
-
+  // Every source that carries a value is shown: a collapsed "+3" hid ratings
+  // the user wanted to see.
   return (
     <div className="ratings-strip">
-      {shown.map((tile) => (
+      {tiles.map((tile) => (
         <div
           className={`rating-chip rating-chip--${tile.tone}`}
           key={tile.key}
@@ -135,17 +130,6 @@ export default function RatingsPanel({ ratings, score, loading = false, exclude 
           <span className="rating-chip__value">{tile.display}</span>
         </div>
       ))}
-      {hidden > 0 && (
-        <span
-          className="rating-chip rating-chip--more"
-          title={tiles
-            .slice(MAX_CHIPS)
-            .map((tile) => `${tile.label} ${tile.display}`)
-            .join(" · ")}
-        >
-          +{hidden}
-        </span>
-      )}
     </div>
   );
 }

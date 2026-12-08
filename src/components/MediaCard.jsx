@@ -11,6 +11,7 @@ import {
   BookmarkFillIcon,
 } from "./Icons";
 import { ImdbIcon, TmdbIcon } from "./BrandIcons";
+import { useItemProviders } from "../utils/providers";
 
 const MENU_WIDTH = 200;
 const MENU_ITEM_HEIGHT = 36;
@@ -44,6 +45,7 @@ const MediaCard = memo(function MediaCard({
   watchedTitles = null,
 }) {
   const { t } = useTranslation();
+  const providers = useItemProviders(item);
   const title = item.title || item.name;
   const year = (item.release_date || item.first_air_date || "").slice(0, 4);
   const isTV = item.media_type === "tv";
@@ -220,6 +222,22 @@ const MediaCard = memo(function MediaCard({
               <span className="card-rating__value">{ratingValue.toFixed(1)}</span>
             </div>
           )}
+
+          {providers?.logos?.length ? (
+            <div className="card-providers" aria-hidden="true">
+              {providers.logos.slice(0, 2).map((logo) =>
+                logo.logo ? (
+                  <img
+                    key={logo.id ?? logo.name}
+                    src={imgUrl(logo.logo, "w92")}
+                    alt=""
+                    loading="lazy"
+                    title={logo.name}
+                  />
+                ) : null,
+              )}
+            </div>
+          ) : null}
 
           {onToggleSave && !isUnreleased && (
             <button
