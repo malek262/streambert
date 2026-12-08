@@ -326,7 +326,7 @@ body,
 /* ── Hero ──────────────────────────────────────────────────────────────── */
 .hero {
     position: relative;
-    height: clamp(420px, 62vh, 680px);
+    height: clamp(360px, 52vh, 560px);
     overflow: hidden;
     background: var(--surface);
 }
@@ -335,7 +335,7 @@ body,
     position: absolute;
     inset: 0;
     background-size: cover;
-    background-position: center top;
+    background-position: center 20%;
 }
 
 .hero-bg::after {
@@ -352,45 +352,42 @@ body,
         linear-gradient(
             to right,
             var(--bg) 0%,
-            color-mix(in srgb, var(--bg) 90%, transparent) 25%,
-            transparent 62%
+            color-mix(in srgb, var(--bg) 88%, transparent) 28%,
+            transparent 60%
         ),
         /* The right edge dims so the poster sits on a darker field. */
         linear-gradient(
             to left,
-            color-mix(in srgb, var(--bg) 80%, transparent) 0%,
-            transparent 42%
+            color-mix(in srgb, var(--bg) 78%, transparent) 0%,
+            transparent 38%
         ),
-        linear-gradient(to top, var(--bg) 0%, transparent 45%);
+        linear-gradient(to top, var(--bg) 0%, transparent 42%);
 }
 
-.hero-poster {
+/* Copy and poster share one row inside the page gutter, so the poster reads as
+   a foreground object next to the text instead of a sticker on the window
+   edge. The row itself lets the backdrop through; only its children take
+   pointer events. */
+.hero-inner {
     position: absolute;
-    right: calc(56px + var(--space-4));
-    bottom: 72px;
+    inset: 0;
     z-index: 3;
-    width: clamp(150px, 14vw, 220px);
-    aspect-ratio: 2 / 3;
-    border-radius: var(--radius-md);
-    overflow: hidden;
-    background: var(--surface3);
-    box-shadow: var(--elev-3);
-    animation: heroContentIn var(--dur-large) ease both;
-}
-
-.hero-poster img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: clamp(24px, 4vw, 72px);
+    /* The extra right padding keeps the poster clear of the hover arrow. */
+    padding: 0 calc(var(--gutter) + 48px) 0 var(--gutter);
+    pointer-events: none;
 }
 
 .hero-content {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    padding: 0 var(--gutter) 72px;
-    max-width: 620px;
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 600px;
+    pointer-events: auto;
+    animation: heroContentIn 0.5s ease both;
 }
 
 .hero-title {
@@ -456,16 +453,15 @@ body,
     cursor: pointer;
 }
 
+/* The fill is written by the carousel's own clock (one source of truth for the
+   bar and for the slide change), not by a CSS animation that could drift. */
 .hero-segment__fill {
     position: absolute;
     inset: 0;
     background: var(--red);
     transform-origin: left center;
-    animation: heroProgress linear both;
-}
-
-.hero-slider--paused .hero-segment__fill {
-    animation-play-state: paused;
+    transform: scaleX(0);
+    will-change: transform;
 }
 
 /* ── Hero slider ─────────────────────────────────────────────────────────── */
@@ -483,19 +479,30 @@ body,
     opacity: 1;
 }
 
-.hero-slider .hero-content {
-    padding-bottom: 64px;
-    animation: heroContentIn 0.5s ease both;
-}
-
-.hero-slider .hero-meta {
-    gap: 14px;
-}
-
 .hero-slider .hero-rating {
-    gap: 6px;
     font-weight: 700;
     color: var(--text);
+}
+
+.hero-poster {
+    position: relative;
+    flex: 0 0 auto;
+    width: clamp(140px, 12vw, 200px);
+    aspect-ratio: 2 / 3;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--surface3);
+    border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+    box-shadow: var(--elev-3);
+    pointer-events: auto;
+    animation: heroContentIn var(--dur-large) ease both;
+}
+
+.hero-poster img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
 }
 
 @keyframes heroContentIn {
@@ -514,7 +521,7 @@ body,
     top: 0;
     bottom: 0;
     z-index: 4;
-    width: 56px;
+    width: 48px;
     border: none;
     color: var(--text2);
     display: flex;
@@ -546,17 +553,6 @@ body,
     background: linear-gradient(to left, var(--bg) 35%, transparent);
 }
 
-
-
-@keyframes heroProgress {
-    from {
-        transform: scaleX(0);
-    }
-    to {
-        transform: scaleX(1);
-    }
-}
-
 @media (max-width: 1100px) {
     .hero-poster {
         display: none;
@@ -564,8 +560,12 @@ body,
 }
 
 @media (max-width: 900px) {
-    .hero-content {
-        padding: 0 var(--gutter) 56px;
+    .hero-inner {
+        padding: 0 var(--gutter);
+    }
+
+    .hero-title {
+        font-size: var(--fs-display-l);
     }
 
     .hero-segment {

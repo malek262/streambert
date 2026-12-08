@@ -11,13 +11,14 @@ export default function SimilarSection({
   type,
   id,
   apiKey,
+  item = null,
   onSelect,
   watched,
   onMarkWatched,
   onMarkUnwatched,
 }) {
   const { t } = useTranslation();
-  const { items, loading } = useSimilar(type, id, apiKey);
+  const { items, loading } = useSimilar(type, id, apiKey, { item });
   const { ratingsMap, ageLimitSetting } = useRatings(items, apiKey);
   const { ratings } = useMdblistRatings(items);
 

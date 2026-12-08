@@ -8,6 +8,8 @@ import { ImdbIcon, TmdbIcon } from "./BrandIcons";
 
 const MAX_SLIDES = 8;
 const AUTOPLAY_MS = 6500;
+// Autoplay resumes this long after the pointer stops moving inside the hero.
+const IDLE_RESUME_MS = 2500;
 
 /**
  * Home hero: a slider over the trending titles.
@@ -15,6 +17,10 @@ const AUTOPLAY_MS = 6500;
  * Only the active slide and its neighbours are mounted, so the hero never holds
  * more than three backdrops in memory. The next backdrop is fetched one slide
  * ahead, which makes each transition start from an already decoded image.
+ *
+ * The progress bar and the slide change come from one clock: the bar is written
+ * from the same elapsed time that triggers the advance, so it can never finish
+ * without the slide changing (or the other way round).
  */
 export default function HeroCarousel({ items = [], onSelect }) {
   const { t } = useTranslation();
@@ -26,10 +32,14 @@ export default function HeroCarousel({ items = [], onSelect }) {
   const count = slides.length;
 
   const [active, setActive] = useState(0);
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const paused = hovered || focused;
+  // Autoplay pauses for a reason, never by accident: a pointer resting on the
+  // hero used to freeze the carousel for as long as it stayed there.
+  const [pointerActive, setPointerActive] = useState(false);
+  const [controlsHover, setControlsHover] = useState(false);
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
+  const paused = pointerActive || controlsHover || keyboardFocus;
   const touchStartX = useRef(null);
+  const idleTimerRef = useRef(null);
 
   // Autoplay is motion: honour both the OS setting and the app's own
   // "reduce animations" toggle.
@@ -60,19 +70,64 @@ export default function HeroCarousel({ items = [], onSelect }) {
     if (active >= count) setActive(0);
   }, [active, count]);
 
+  const elapsedRef = useRef(0);
+  const fillRef = useRef(null);
+
   const go = useCallback(
     (next) => {
       if (count < 2) return;
+      elapsedRef.current = 0;
       setActive(((next % count) + count) % count);
     },
     [count],
   );
 
+  // One clock drives both the bar and the advance.
   useEffect(() => {
     if (count < 2 || paused || !motionAllowed) return undefined;
-    const id = setInterval(() => setActive((i) => (i + 1) % count), AUTOPLAY_MS);
-    return () => clearInterval(id);
-  }, [count, paused, active, motionAllowed]);
+    let frame = 0;
+    let last = performance.now();
+    const tick = (now) => {
+      // A background tab or a long frame must not fast-forward the carousel.
+      const delta = Math.min(now - last, 100);
+      last = now;
+      elapsedRef.current += delta;
+      if (elapsedRef.current >= AUTOPLAY_MS) {
+        elapsedRef.current = 0;
+        setActive((index) => (index + 1) % count);
+        return;
+      }
+      if (fillRef.current) {
+        fillRef.current.style.transform = `scaleX(${
+          elapsedRef.current / AUTOPLAY_MS
+        })`;
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [count, paused, motionAllowed, active]);
+
+  const markPointerActive = useCallback(() => {
+    setPointerActive(true);
+    if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+    idleTimerRef.current = setTimeout(
+      () => setPointerActive(false),
+      IDLE_RESUME_MS,
+    );
+  }, []);
+
+  const releasePointer = useCallback(() => {
+    if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+    setPointerActive(false);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+    },
+    [],
+  );
 
   // Warm the next backdrop so the transition never waits on the network.
   useEffect(() => {
@@ -104,18 +159,29 @@ export default function HeroCarousel({ items = [], onSelect }) {
     (active - 1 + count) % count,
   ]);
 
+  // Hovering a control keeps the current slide in place while the user aims.
+  const controlHover = {
+    onMouseEnter: () => setControlsHover(true),
+    onMouseLeave: () => setControlsHover(false),
+  };
+
   return (
     <section
-      className={`hero hero-slider${paused ? " hero-slider--paused" : ""}`}
+      className="hero hero-slider"
       aria-roledescription="carousel"
       aria-label={t("home.heroType")}
       tabIndex={0}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      onFocus={() => setFocused(true)}
+      onMouseMove={markPointerActive}
+      onMouseLeave={releasePointer}
+      onFocus={(event) => {
+        // Only keyboard focus pauses: a mouse click on a button must not freeze
+        // the carousel for as long as that button keeps the focus.
+        if (event.target.matches?.(":focus-visible")) setKeyboardFocus(true);
+      }}
       onBlur={(event) => {
-        // Focus moving between controls inside the hero keeps it paused.
-        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setKeyboardFocus(false);
+        }
       }}
       onKeyDown={(event) => {
         if (event.key === "ArrowRight") {
@@ -151,66 +217,69 @@ export default function HeroCarousel({ items = [], onSelect }) {
       )}
       <div className="hero-gradient" />
 
-      <div className="hero-content" key={`${mediaType}_${current.id ?? active}`}>
-        <div className="hero-title">{current.title || current.name}</div>
-        <div className="hero-meta">
-          {hasImdb ? (
-            <span className="hero-rating">
-              <ImdbIcon height={16} />
-              {imdb.toFixed(1)}
-            </span>
-          ) : hasTmdb ? (
-            <span className="hero-rating">
-              <TmdbIcon height={16} />
-              {tmdb.toFixed(1)}
-            </span>
-          ) : null}
-          {year && <span>{year}</span>}
-          <span>{mediaType === "tv" ? t("common.series") : t("common.movie")}</span>
+      {/* Copy and poster share one row inside the page gutter, so the poster
+          sits next to the text instead of floating on the window edge. */}
+      <div className="hero-inner">
+        <div className="hero-content" key={`${mediaType}_${current.id ?? active}`}>
+          <div className="hero-title">{current.title || current.name}</div>
+          <div className="hero-meta">
+            {hasImdb ? (
+              <span className="hero-rating">
+                <ImdbIcon height={16} />
+                {imdb.toFixed(1)}
+              </span>
+            ) : hasTmdb ? (
+              <span className="hero-rating">
+                <TmdbIcon height={16} />
+                {tmdb.toFixed(1)}
+              </span>
+            ) : null}
+            {year && <span>{year}</span>}
+            <span>{mediaType === "tv" ? t("common.series") : t("common.movie")}</span>
+          </div>
+          {current.overview && (
+            <p className="hero-overview">{current.overview}</p>
+          )}
+          <div className="hero-actions" {...controlHover}>
+            <button className="btn btn-primary" onClick={() => open(true)}>
+              <PlayIcon /> {t("home.watchNow")}
+            </button>
+            <button className="btn btn-secondary" onClick={() => open(false)}>
+              {t("home.moreInfo")}
+            </button>
+          </div>
+          {count > 1 && (
+            <div
+              className="hero-segments"
+              role="tablist"
+              aria-label={t("home.heroType")}
+              {...controlHover}
+            >
+              {slides.map((slide, index) => (
+                <button
+                  key={`${slide.media_type || "movie"}_${slide.id ?? index}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={index === active}
+                  aria-label={slide.title || slide.name}
+                  className={`hero-segment${index === active ? " hero-segment--active" : ""}`}
+                  onClick={() => go(index)}
+                >
+                  {index === active && motionAllowed && (
+                    <span className="hero-segment__fill" ref={fillRef} />
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-        {current.overview && (
-          <p className="hero-overview">{current.overview}</p>
-        )}
-        <div className="hero-actions">
-          <button className="btn btn-primary" onClick={() => open(true)}>
-            <PlayIcon /> {t("home.watchNow")}
-          </button>
-          <button className="btn btn-secondary" onClick={() => open(false)}>
-            {t("home.moreInfo")}
-          </button>
-        </div>
-        {count > 1 && (
-          <div className="hero-segments" role="tablist" aria-label={t("home.heroType")}>
-            {slides.map((slide, index) => (
-              <button
-                key={`${slide.media_type || "movie"}_${slide.id ?? index}`}
-                type="button"
-                role="tab"
-                aria-selected={index === active}
-                aria-label={slide.title || slide.name}
-                className={`hero-segment${index === active ? " hero-segment--active" : ""}`}
-                onClick={() => setActive(index)}
-              >
-                {index === active && motionAllowed && (
-                  <span
-                    className="hero-segment__fill"
-                    style={{ animationDuration: `${AUTOPLAY_MS}ms` }}
-                  />
-                )}
-              </button>
-            ))}
+
+        {current.poster_path && (
+          <div className="hero-poster" key={`poster-${mediaType}-${current.id ?? active}`}>
+            <img src={imgUrl(current.poster_path, "w500")} alt="" draggable={false} />
           </div>
         )}
       </div>
-
-      {/* The poster anchors the right side: the backdrop stays full-bleed and
-          dims towards that edge, so the poster reads as a foreground object
-          instead of covering the scene. */}
-      {current.poster_path && (
-        <div className="hero-poster" key={`poster-${mediaType}-${current.id ?? active}`}>
-          <img src={imgUrl(current.poster_path, "w500")} alt="" draggable={false} />
-        </div>
-      )}
 
       {count > 1 && (
         <>
@@ -218,6 +287,7 @@ export default function HeroCarousel({ items = [], onSelect }) {
             className="hero-arrow hero-arrow--left"
             onClick={() => go(active - 1)}
             aria-label={t("common.previous")}
+            {...controlHover}
           >
             <ChevronLeftIcon size={22} />
           </button>
@@ -225,6 +295,7 @@ export default function HeroCarousel({ items = [], onSelect }) {
             className="hero-arrow hero-arrow--right"
             onClick={() => go(active + 1)}
             aria-label={t("common.next")}
+            {...controlHover}
           >
             <ChevronRightIcon size={22} />
           </button>

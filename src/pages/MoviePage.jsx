@@ -1665,6 +1665,7 @@ export default function MoviePage({
           type="movie"
           id={item.id}
           apiKey={apiKey}
+          item={item}
           onSelect={onSelect}
           watched={watched}
           onMarkWatched={onMarkWatched}

@@ -155,7 +155,9 @@ merge      = round-robin interleave by index across seed groups
 post-filter= drop unreleased, drop titles already in history
 ```
 
-There is **no scoring function, no weighting by engagement, no genre/keyword/cast affinity, no diversity or novelty control, no cross-row de-duplication, and no explanation string**. Detail pages use the same primitive (`useSimilar.js`): recommendations, plus `similar` only when fewer than 12 results, cached for a week, with no watched filtering. Discover's "recommended" category re-implements the home logic and cannot paginate (page 1 per seed, `DiscoverPage.jsx:418-455`).
+There is **no scoring function, no weighting by engagement, no diversity or novelty control, no cross-row de-duplication, and no explanation string** in the home row. Discover's "recommended" category re-implements the home logic and cannot paginate (page 1 per seed, `DiscoverPage.jsx:418-455`).
+
+The detail-page shelf ("More like this") has since gained a real scoring function — see §11.8 — while the home row keeps the interleave above.
 
 ### 6.3 Other techniques
 
@@ -443,6 +445,21 @@ platform bugs that the Linux-only pipeline had hidden:
 - The packaging guard compared `path.relative()` (backslashes on Windows) with
   the POSIX entries of `build.files` and failed. It is now separator-agnostic.
 
+### 11.6 New code that needs review attention
+
+- `src/utils/watchEvents.mjs`, `watchStore.js` — the single store and its
+  migration; the Library "Remove from history" action now also clears the
+  watched flags of that title, because they are the same record.
+- `src/utils/watchedFilter.mjs` — row filtering; `started` mode hides anything
+  already played, which is what the recommendation row always did.
+- `src/utils/nextUp.mjs`, `useSeasonCounts.js` — Next Up uses TMDB season
+  counts, so anime with AniList virtual seasons can be off by a season.
+- `src/ipc/webviewGuard.js` — unknown player hosts are still allowed when they
+  are public https origins (providers change domains often); the block that
+  matters is the scheme and private-address one.
+- `src/ipc/userState.js` — a second copy of the user data in `userData`;
+  localStorage always wins on restore.
+
 ### 11.7 Field-reported regressions after the first implementation
 
 Reported from the running app and fixed; each entry names the cause so it does
@@ -463,17 +480,82 @@ not come back.
 The Watched tab now separates series from movies and completed titles from the
 ones still in progress.
 
-### 11.6 New code that needs review attention
+### 11.8 IMDb GraphQL endpoint — evaluated, not adopted
 
-- `src/utils/watchEvents.mjs`, `watchStore.js` — the single store and its
-  migration; the Library "Remove from history" action now also clears the
-  watched flags of that title, because they are the same record.
-- `src/utils/watchedFilter.mjs` — row filtering; `started` mode hides anything
-  already played, which is what the recommendation row always did.
-- `src/utils/nextUp.mjs`, `useSeasonCounts.js` — Next Up uses TMDB season
-  counts, so anime with AniList virtual seasons can be off by a season.
-- `src/ipc/webviewGuard.js` — unknown player hosts are still allowed when they
-  are public https origins (providers change domains often); the block that
-  matters is the scheme and private-address one.
-- `src/ipc/userState.js` — a second copy of the user data in `userData`;
-  localStorage always wins on restore.
+The request below was supplied as a working example of IMDb's own web backend:
+
+```
+POST https://caching.graphql.imdb.com/        (header: x-imdb-client-name: imdb-web-next)
+query Recommendations($id: ID!) {
+  title(id: $id) { moreLikeThisTitles(first: 12) { edges { node { id … } } } }
+}
+```
+
+Verified against the live endpoint:
+
+| Question | Answer |
+|---|---|
+| Authentication | None — but the request is answered with **403 unless it carries `x-imdb-client-name: imdb-web-next`**, i.e. it has to identify as IMDb's own web client |
+| Introspection | Disabled (Apollo Server in production), so the schema can only be probed field by field |
+| CORS | `access-control-allow-origin` echoes any Origin, so a renderer `fetch` would work |
+| Rate limiting | None observed (30 rapid requests, all 200) |
+| Root fields | `title`, `titles`, `name`, `names`, `mainSearch`, `advancedTitleSearch`, `titleRecommendations`, `nameRecommendations`, `user`, `list` |
+| Title fields | keywords, genres, credits, episodes, awardNominations, certificates, metacritic, technicalSpecifications, spokenLanguages, countriesOfOrigin, releaseDates, connections, faqs, reviews, soundtrack, trivia, goofs, taglines, plots, images, videos, series, runtime, ratingsSummary, productionBudget, companyCredits, principalCredits, parentsGuide, moreLikeThisTitles |
+| `moreLikeThisTitles(first, after)` | Returns `id`, `titleText`, `titleType`, `releaseYear`, `ratingsSummary { aggregateRating voteCount }`, `genres`, `runtime`, `primaryImage` |
+| Usage terms | Every response carries `extensions.disclaimer`: *"Public, commercial, and/or non-private use of the IMDb data provided by this API is not allowed"* |
+
+**Decision: not integrated.** The capability is real, but shipping it would be
+wrong on four counts:
+
+1. **Policy.** IMDb's terms state that data may only be taken from the published
+   datasets and that "data mining, robots, screen scraping, or similar online
+   data gathering and extraction tools" may not be used on the website. This
+   endpoint *is* the website's backend.
+2. **The endpoint's own disclaimer** forbids public and non-private use. The app
+   is distributed, so every install would call IMDb's internal backend from its
+   user's IP, with no way for the user to know or consent.
+3. **It only answers when the client impersonates IMDb's web client.** Faking a
+   client identity to get past an access control is not something to ship.
+4. **Operations.** Undocumented, introspection off, no contract: a schema change
+   or a block breaks the feature for everyone at once, and there is no channel
+   to fix it.
+
+The legitimate routes were checked as well: IMDb's official API on AWS Data
+Exchange (paid licence) and the free Contributor Datasets (personal,
+non-commercial, attribution required). Neither carries similarity data — the
+datasets have ratings, crew and episodes, not "more like this" — so neither
+improves the shelf in question. IMDb *ratings* already reach the app through
+MDBList, which is a licensed third-party API.
+
+**What was built instead — "More like this" v2** (`src/utils/similarity.mjs`,
+`src/utils/useSimilar.js`, `test/similarity.test.mjs`):
+
+```
+signature  = keywords (≤ 8) + directors/creators (≤ 2) + top-billed cast (≤ 2)
+             + genres + original language of the source title
+sources    = TMDB /recommendations                    (base 2.00)
+             discover with_keywords + with_genres      (base 1.10)
+             discover with_people (directors/creators) (base 1.30)
+             TMDB /similar, only when the result is thin (base 1.35)
+score      = base − 0.5 × (rank inside its own source)
+             + 0.30 × rating quality + 0.20 × vote volume
+             + 0.15 × genre overlap + 0.10 × same language
+merge      = best score per title wins, source title and unreleased titles out
+```
+
+Every extra request is optional: a failed keyword, credit or discover call
+degrades to the previous behaviour (recommendations, then `similar`) instead of
+emptying the shelf. Results stay cached for a week, under a versioned key so an
+old v1 list is not reused. Costs: up to three more TMDB requests per detail
+page, all cached.
+
+### 11.9 Hero composition and autoplay clock
+
+Reported from the running app: the hero read as too wide, the poster sat in the
+wrong place, and the progress strip sometimes stopped advancing.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| The strip stopped moving, especially after scrolling | Autoplay paused for as long as the pointer rested anywhere on the hero, or for as long as a clicked button kept focus | Autoplay pauses only on real interaction: pointer movement inside the hero (resumes 2.5 s after the last movement), hovering a control, or keyboard focus |
+| The bar could finish without the slide changing | The bar was a CSS animation and the advance was a separate `setInterval`, so pausing, tab switches and re-renders desynchronised them | One `requestAnimationFrame` clock writes the bar and triggers the advance; frame deltas are clamped so a background tab cannot fast-forward |
+| The hero felt too wide, with the copy in one corner and the poster on the window edge | Copy and poster were positioned independently against the window, not against the page gutter | Copy and poster share one `.hero-inner` row inside the page gutter, vertically centred; the poster clears the arrow zone, and the hero is shorter (`clamp(360px, 52vh, 560px)`) |
