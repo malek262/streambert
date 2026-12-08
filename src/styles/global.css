@@ -5871,3 +5871,51 @@ html[data-win-titlebar][data-maximized] .main {
     overscroll-behavior: contain;
     scrollbar-gutter: stable;
 }
+
+/* ── IMDb facts (detail pages) ─────────────────────────────────────────────── */
+.imdb-facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    margin-top: var(--space-4);
+    font-size: var(--fs-label);
+    color: var(--text2);
+}
+
+.imdb-facts__item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--surface2) 70%, transparent);
+}
+
+.imdb-facts__label {
+    color: var(--text3);
+    text-transform: uppercase;
+    font-size: var(--fs-micro);
+    letter-spacing: 0.6px;
+}
+
+.imdb-facts__meta {
+    color: var(--text3);
+    font-size: var(--fs-micro);
+}
+
+.imdb-facts__keywords {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    flex-basis: 100%;
+}
+
+.imdb-facts__keyword {
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--surface3);
+    color: var(--text2);
+    font-size: var(--fs-micro);
+}

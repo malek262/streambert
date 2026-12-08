@@ -8,6 +8,7 @@ import {
   parseListReference,
   searchLists,
 } from "../../utils/mdblist";
+import { parseImdbListReference } from "../../utils/imdbRef.mjs";
 
 const TABS = [
   { id: "myLists", labelKey: "settings.homeLayout.addTabMyLists", needsKey: true },
@@ -15,6 +16,7 @@ const TABS = [
   { id: "search", labelKey: "settings.homeLayout.addTabSearch", needsKey: true },
   { id: "url", labelKey: "settings.homeLayout.addTabUrl", needsKey: false },
   { id: "external", labelKey: "settings.homeLayout.addTabExternal", needsKey: true },
+  { id: "imdb", labelKey: "settings.homeLayout.addTabImdb", needsKey: false },
 ];
 
 const mediaTypeOf = (mediatype) =>
@@ -51,6 +53,8 @@ export default function AddRowModal({ onAdd, onClose }) {
   const [error, setError] = useState(null);
   const [search, setSearch] = useState("");
   const [url, setUrl] = useState("");
+  const [imdbInput, setImdbInput] = useState("");
+  const [imdbType, setImdbType] = useState("mixed");
 
   useEffect(() => {
     getMdblistKey().then((key) => {
@@ -60,7 +64,7 @@ export default function AddRowModal({ onAdd, onClose }) {
   }, []);
 
   useEffect(() => {
-    if (tab === "url") return undefined;
+    if (tab === "url" || tab === "imdb") return undefined;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -120,6 +124,35 @@ export default function AddRowModal({ onAdd, onClose }) {
       mediaType: "mixed",
       limit: 60,
       list: parsed,
+    });
+  };
+
+  // A pasted IMDb list URL becomes a list row; anything else is treated as an
+  // IMDb title search, so the same box covers both.
+  const addFromImdb = () => {
+    const value = imdbInput.trim();
+    if (!value) return;
+    const parsed = parseImdbListReference(value);
+    if (parsed) {
+      onAdd({
+        id: `custom:imdb-${parsed.listId}`,
+        kind: "imdblist",
+        listId: parsed.listId,
+        mediaType: imdbType,
+        limit: 60,
+      });
+      return;
+    }
+    if (value.length < 2) {
+      setError(t("settings.homeLayout.imdbHint"));
+      return;
+    }
+    onAdd({
+      id: `custom:imdb-search-${value.toLowerCase()}`,
+      kind: "imdbsearch",
+      term: value,
+      mediaType: imdbType,
+      limit: 60,
     });
   };
 
@@ -226,7 +259,53 @@ export default function AddRowModal({ onAdd, onClose }) {
             </div>
           )}
 
-          {tab !== "url" && (
+          {tab === "imdb" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <input
+                className="apikey-input"
+                value={imdbInput}
+                placeholder={t("settings.homeLayout.imdbPlaceholder")}
+                onChange={(event) => setImdbInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") addFromImdb();
+                }}
+              />
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {["mixed", "movie", "tv"].map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setImdbType(value)}
+                    style={{
+                      background: imdbType === value ? "var(--red)" : "var(--surface2)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 8,
+                      color: imdbType === value ? "#fff" : "var(--text2)",
+                      padding: "5px 10px",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {t(`settings.homeLayout.imdbType.${value}`)}
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: 12, color: "var(--text3)", lineHeight: 1.6 }}>
+                {t("settings.homeLayout.imdbHint")}
+              </div>
+              <button
+                className="btn btn-primary"
+                style={{ alignSelf: "flex-start" }}
+                onClick={addFromImdb}
+                disabled={!imdbInput.trim()}
+              >
+                {t("settings.homeLayout.addButton")}
+              </button>
+            </div>
+          )}
+
+          {tab !== "url" && tab !== "imdb" && (
             <>
               {!hasKey && (
                 <div style={{ fontSize: 13, color: "var(--text3)", padding: "8px 0" }}>

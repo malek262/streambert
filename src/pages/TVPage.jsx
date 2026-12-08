@@ -83,6 +83,7 @@ import {
 } from "../utils/ageRating";
 import CastSection from "../components/CastSection";
 import SimilarSection from "../components/SimilarSection";
+import ImdbFacts from "../components/ImdbFacts";
 import DetailBackdrop from "../components/DetailBackdrop";
 import { useCredits } from "../utils/useCredits";
 import {
@@ -2113,6 +2114,7 @@ export default function TVPage({
                     </span>
                   ))}
                 </div>
+                <ImdbFacts type="tv" id={item.id} apiKey={apiKey} />
               </div>
             </div>
           </div>

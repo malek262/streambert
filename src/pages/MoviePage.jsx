@@ -73,6 +73,7 @@ import {
 import CastSection from "../components/CastSection";
 import Rail from "../components/Rail";
 import SimilarSection from "../components/SimilarSection";
+import ImdbFacts from "../components/ImdbFacts";
 import DetailBackdrop from "../components/DetailBackdrop";
 import { useCredits } from "../utils/useCredits";
 import {
@@ -1207,6 +1208,7 @@ export default function MoviePage({
                 </span>
               ))}
             </div>
+            <ImdbFacts type="movie" id={item.id} apiKey={apiKey} />
           </div>
         </div>
       </div>

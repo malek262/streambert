@@ -151,7 +151,15 @@
       "showRow": "",
       "save": "",
       "resetDefaults": "Standard wiederherstellen",
-      "unsaved": "Ungespeicherte Änderungen"
+      "unsaved": "Ungespeicherte Änderungen",
+      "addTabImdb": "IMDb",
+      "imdbPlaceholder": "https://www.imdb.com/list/ls025718406/ oder ein Suchbegriff",
+      "imdbHint": "Füge die URL einer öffentlichen IMDb-Liste ein oder gib beliebige Wörter für eine IMDb-Suche ein.",
+      "imdbType": {
+        "mixed": "Filme & Serien",
+        "movie": "Filme",
+        "tv": "Serien"
+      }
     },
     "backup": {
       "onStart": "",
@@ -829,7 +837,11 @@
       "koreanDrama": "K-Dramen: Beliebt",
       "koreanRomance": "K-Dramen: Romance",
       "koreanCrime": "K-Dramen: Krimi & Mystery",
-      "top10": "Top 10 heute"
+      "top10": "Top 10 heute",
+      "imdbTopMovies": "IMDb Top 250 Filme",
+      "imdbTopShows": "IMDb Top 250 Serien",
+      "imdbPopularMovies": "IMDb beliebteste Filme",
+      "imdbPopularShows": "IMDb beliebteste Serien"
     },
     "offline": {
       "title": "",
@@ -1175,7 +1187,14 @@
     }
   },
   "detail": {
-    "moreLikeThis": ""
+    "moreLikeThis": "",
+    "imdb": {
+      "metacritic": "Metacritic",
+      "awards": "Preisnominierungen",
+      "certificate": "Altersfreigabe",
+      "keywords": "IMDb-Stichwörter",
+      "status": "Status"
+    }
   },
   "continue": {
     "watchedPercent": "",

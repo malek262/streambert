@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { tmdbFetch, imgUrl } from "../utils/api";
+import { imdbCall, resolveImdbItems } from "../utils/imdbClient";
 import { SearchIcon, CloseIcon } from "./Icons";
 import { storage } from "../utils/storage";
 import { useTranslation, Trans } from "react-i18next";
@@ -8,6 +9,17 @@ import { filterRowItems } from "../utils/watchedFilter.mjs";
 const HISTORY_KEY = "searchHistory";
 const MAX_HISTORY = 12;
 const PAGE_SIZE = 20;
+// Below this many TMDB hits, IMDb's own search is asked as well, so a title
+// TMDB ranks poorly (or does not know) can still be found.
+const IMDB_REACH_THRESHOLD = 8;
+const IMDB_REACH_FIRST = 20;
+
+/** Extra results from IMDb, mapped onto TMDB items so the cards open normally. */
+async function fetchImdbReach(query, apiKey) {
+  const data = await imdbCall("search", { term: query, first: IMDB_REACH_FIRST });
+  if (!data?.items?.length) return [];
+  return resolveImdbItems(data.items, apiKey, { limit: IMDB_REACH_FIRST });
+}
 
 function loadHistory() {
   return storage.get(HISTORY_KEY) || [];
@@ -62,8 +74,17 @@ export default function SearchModal({
         );
         if (!mounted) return;
         const all = data.results || [];
+
+        // Reach: only on the first page, and only when TMDB came back thin.
+        let extra = [];
+        if (page === 1 && all.filter((item) => item.media_type !== "person").length < IMDB_REACH_THRESHOLD) {
+          extra = await fetchImdbReach(query, apiKey);
+          if (!mounted) return;
+        }
+        const items = extra.length ? [...all, ...extra] : all;
+
         setResults((previous) => {
-          const merged = page === 1 ? all : [...previous, ...all];
+          const merged = page === 1 ? items : [...previous, ...all];
           const seen = new Set();
           return merged.filter((item) => {
             if (item.media_type === "person") return false;

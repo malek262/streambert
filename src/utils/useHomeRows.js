@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchDiscover, tmdbFetch } from "./api";
+import { imdbCall, resolveImdbItems } from "./imdbClient";
 import { storage } from "./storage";
 import { dedupeMediaItems } from "./discovery.mjs";
 import { localDate } from "./dates.mjs";
@@ -193,6 +194,14 @@ async function loadRecommended({ needed, apiKey, history, progress, watched, sig
     }));
 }
 
+/** Stop a row that was aborted while an uncancellable request was running. */
+function abortIfCancelled(signal) {
+  if (!signal?.aborted) return;
+  const error = new Error("Aborted");
+  error.name = "AbortError";
+  throw error;
+}
+
 async function loadRow(
   row,
   {
@@ -213,6 +222,36 @@ async function loadRow(
   ]);
 
   switch (row.kind) {
+    case "imdbchart":
+    case "imdblist":
+    case "imdbsearch": {
+      // IMDb rows resolve in two steps: IMDb answers with its own ids, then
+      // each id is mapped to a TMDB item (cached, a few at a time). A row that
+      // cannot be built throws, so the shelf shows its error state and the
+      // automatic retry can try again.
+      const wanted =
+        row.mediaType === "tv" ? "tv" : row.mediaType === "movie" ? "movie" : null;
+      const first = Math.min(250, Math.max(needed + 10, 40));
+
+      const data =
+        row.kind === "imdbchart"
+          ? await imdbCall("chart", { chartType: row.chartType, first })
+          : row.kind === "imdblist"
+            ? await imdbCall("list", { listId: row.listId, first: Math.min(100, first) })
+            : await imdbCall("search", { term: row.term, first: Math.min(50, first) });
+
+      if (!data?.items?.length) throw new Error("IMDb row unavailable");
+      abortIfCancelled(signal);
+
+      const items = await resolveImdbItems(data.items, apiKey, { limit: needed + 12 });
+      abortIfCancelled(signal);
+
+      return items.filter(
+        (item) =>
+          !isUnreleased(item) && (!wanted || item.media_type === wanted),
+      );
+    }
+
     case "discover": {
       const type = row.mediaType === "tv" ? "tv" : "movie";
       const items = await fetchReleased(

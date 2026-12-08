@@ -511,33 +511,53 @@ with permission). The engineering consequences are handled in the integration
 below rather than argued here: every failure degrades to TMDB, and nothing on
 the page depends on IMDb answering.
 
-**What was built.** The user holds a permission for personal use, so the
+**What was built.** The owner holds a permission for personal use, so the
 policy question is theirs; what follows is the integration and the engineering
 facts that remain.
 
-`src/ipc/imdb.js` (main process, CommonJS, same shape as `src/ipc/mdblist.js`):
+`src/ipc/imdb.js` (main process, CommonJS, same shape as `src/ipc/mdblist.js`)
+owns every IMDb request:
 
 ```
-TMDB id ──fetchImdbId──▶ tt…  ──imdb-call──▶ moreLikeThisTitles(first: 20)
+TMDB id ──fetchImdbId──▶ tt…  ──imdb-call──▶ moreLikeThisTitles / title / chart / list / search
                                               │
                               findByImdbId ◀──┘   (one cached TMDB /find per id)
                                               │
                                      mergeImdbFirst(imdbItems, tmdbRecommendations)
 ```
 
-- One operation (`moreLikeThis`) is exposed; the query is fixed in the module,
-  so the renderer cannot send arbitrary GraphQL.
-- Two endpoints are tried in order: `caching.graphql.imdb.com` (CloudFront) and
-  `api.graphql.imdb.com` (live). A rejected query (HTTP 400) is not retried,
-  because both share one schema.
-- A disk cache in `userData/imdb-cache.json` (400 entries, 7-day TTL, versioned)
-  keeps a detail page at one request per title per week. A blocked or failed
-  request serves the stale entry rather than an empty shelf.
-- Every failure path degrades to the previous behaviour: no IMDb id, a 403, a
-  timeout or a title TMDB does not know simply leaves the TMDB list in place.
-- `useSimilar.js` merges IMDb first and TMDB's recommendations after it, with
-  `similar` still used when the result is thin. The shelf cache key is
-  versioned so lists cached before this change are not reused.
+- **Five fixed operations** (`moreLikeThis`, `title`, `chart`, `list`, `search`).
+  The queries live in the module, so the renderer cannot send arbitrary GraphQL.
+- **Headers**: the full browser set (`Origin`, `Referer`, `Accept-Language`,
+  `x-imdb-user-country`, `x-imdb-user-language`) plus
+  `x-imdb-client-name: imdb-web-next-localized`. Measured: the client-name
+  header is the only one the edge enforces, and a 12-request burst is not
+  throttled; the rest is insurance, not a fix.
+- **Transport**: Electron's `net.fetch` (Chromium's network stack) when
+  available, plain `fetch` otherwise, so the connection looks like the
+  browser's.
+- **Pacing**: one request at a time, at least 450 ms apart.
+- **403 handling**: the endpoint is skipped for 10 minutes and the other one is
+  tried; if both refuse, the stale cache entry is served. A 403 never surfaces
+  on a page.
+- **Domain errors** ("not a Titles list", "Permission denied") are reported
+  without touching the second endpoint, because both share one dataset.
+- **Cache**: `userData/imdb-cache.json`, versioned, 600 entries, with a TTL per
+  operation (7 days for recommendations and facts, a day for charts and lists,
+  an hour for search).
+- **Fallback**: every failure path degrades to TMDB — no IMDb id, a 403, a
+  timeout, or a title TMDB does not know.
+
+What the user sees:
+
+| Feature | Where | Notes |
+|---|---|---|
+| "More like this" leads with IMDb | `useSimilar.js` | IMDb first, TMDB recommendations after, `similar` when thin |
+| IMDb charts as Home rows | `homeLayout.js`, `useHomeRows.js` | Top 250 movies/series and Most popular, **off by default** — the user enables them in Settings |
+| IMDb list rows | `AddRowModal.jsx` (IMDb tab) | Paste a public list URL; the row resolves ids to TMDB |
+| IMDb search rows | `AddRowModal.jsx` (IMDb tab) | Any words become a row of IMDb search results |
+| Search reach | `SearchModal.jsx` | When TMDB returns fewer than 8 hits on page 1, IMDb search is asked too and its titles are appended |
+| IMDb facts on detail pages | `ImdbFacts.jsx` | Metacritic score, award nominations, certificate, production status, IMDb keywords; renders nothing when IMDb has no data |
 
 **Endpoint map** (verified against the live endpoint; introspection is blocked,
 so it was probed field by field):

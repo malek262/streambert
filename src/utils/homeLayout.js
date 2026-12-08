@@ -8,6 +8,7 @@
 //   • rows the user added (their own MDBList lists, any public list URL, or a
 //     saved genre shelf)
 
+import { IMDB_CHART_ROWS, isImdbRow, sanitizeImdbRow } from "./imdbRef.mjs";
 import { storage } from "./storage";
 
 export const HOME_ROWS = [
@@ -201,6 +202,7 @@ function sanitizeList(list) {
 
 export function sanitizeCustomRow(row) {
   if (!row || typeof row !== "object") return null;
+  if (isImdbRow(row)) return sanitizeImdbRow(row);
   const list = sanitizeList(row.list);
   if (!list) return null;
   const mediaType = VALID_MEDIA_TYPES.has(row.mediaType) ? row.mediaType : "mixed";
@@ -260,7 +262,11 @@ function saveRemovedRows(ids) {
   storage.set("homeRemovedRows", ids);
 }
 
-const BUILTIN_ROWS = [...HOME_ROWS, ...GENRE_ROWS, ...MDBLIST_ROWS];
+// IMDb's own charts are available rows, off by default: enabling them is the
+// user's call, not a silent change to their Home page.
+const IMDB_ROWS = IMDB_CHART_ROWS.map((row) => ({ ...row, defaultVisible: false }));
+
+const BUILTIN_ROWS = [...HOME_ROWS, ...GENRE_ROWS, ...MDBLIST_ROWS, ...IMDB_ROWS];
 
 function defaultVisible(row) {
   return row.defaultVisible !== false;

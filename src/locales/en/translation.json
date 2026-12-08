@@ -174,7 +174,15 @@
       "builtinBadge": "Built-in",
       "genreBadge": "Genre",
       "editRow": "Rename row",
-      "mixed": "Movies + Series"
+      "mixed": "Movies + Series",
+      "addTabImdb": "IMDb",
+      "imdbPlaceholder": "https://www.imdb.com/list/ls025718406/ or a search term",
+      "imdbHint": "Paste a public IMDb list URL, or type any words to build a row from IMDb search.",
+      "imdbType": {
+        "mixed": "Movies & Series",
+        "movie": "Movies",
+        "tv": "Series"
+      }
     },
     "backup": {
       "onStart": "On App Start",
@@ -883,7 +891,11 @@
       "genreComedyTv": "Comedy Series",
       "genreSciFiTv": "Sci-Fi & Fantasy Series",
       "genreAnimationTv": "Animated Series",
-      "top10": "Top 10 Today"
+      "top10": "Top 10 Today",
+      "imdbTopMovies": "IMDb Top 250 Movies",
+      "imdbTopShows": "IMDb Top 250 Series",
+      "imdbPopularMovies": "IMDb Most Popular Movies",
+      "imdbPopularShows": "IMDb Most Popular Series"
     },
     "offline": {
       "title": "No internet connection",
@@ -1344,7 +1356,14 @@
     "noRatings": "No ratings yet"
   },
   "detail": {
-    "moreLikeThis": "More like this"
+    "moreLikeThis": "More like this",
+    "imdb": {
+      "metacritic": "Metacritic",
+      "awards": "Award nominations",
+      "certificate": "Certificate",
+      "keywords": "IMDb keywords",
+      "status": "Status"
+    }
   },
   "continue": {
     "watchedPercent": "{{percent}}% watched",

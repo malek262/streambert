@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { fetchImdbId, getTmdbLanguage, tmdbFetch } from "./api";
-import { findByImdbId } from "./mediaMeta";
 import { dedupeMediaItems } from "./discovery.mjs";
 import { isUnreleasedItem } from "./dates.mjs";
+import { imdbCall, resolveImdbItems } from "./imdbClient";
 import { mergeImdbFirst } from "./imdbSimilar.mjs";
 import { storage } from "./storage";
 
@@ -65,20 +65,13 @@ const withType = (items, type) =>
  * failure simply yields an empty list: the shelf then falls back to TMDB.
  */
 async function fetchImdbSimilar(type, id, apiKey) {
-  if (!window.electron?.imdbCall) return [];
   const imdbId = await fetchImdbId(type, id, apiKey).catch(() => null);
   if (!imdbId) return [];
 
-  const result = await window.electron
-    .imdbCall("moreLikeThis", { imdbId, first: IMDB_FIRST })
-    .catch(() => null);
-  const entries = result?.ok ? result.data?.items : null;
-  if (!Array.isArray(entries) || !entries.length) return [];
+  const data = await imdbCall("moreLikeThis", { imdbId, first: IMDB_FIRST });
+  if (!data?.items?.length) return [];
 
-  const found = await Promise.all(
-    entries.map((entry) => findByImdbId(entry?.id, apiKey).catch(() => null)),
-  );
-  return found.filter(Boolean);
+  return resolveImdbItems(data.items, apiKey, { limit: IMDB_FIRST });
 }
 
 /**
