@@ -56,7 +56,11 @@ import {
   SourceIcon,
   ShieldBlockIcon,
   PopOutIcon,
+  SubtitlesIcon,
 } from "../components/Icons";
+import PlayerSubtitleOverlay from "../components/PlayerSubtitleOverlay";
+import PlayerSubtitleMenu from "../components/PlayerSubtitleMenu";
+import useAppSubtitles from "../utils/useAppSubtitles";
 import DownloadModal from "../components/DownloadModal";
 import TrailerModal from "../components/TrailerModal";
 import BlockedStatsModal from "../components/BlockedStatsModal";
@@ -482,6 +486,9 @@ export default function TVPage({
   const playerAccentColor = playerSettings?.accentColor ?? null;
   const playerSubLang = playerSettings?.subtitleLang ?? null;
   const [showSourceMenu, setShowSourceMenu] = useState(false);
+  const [showSubMenu, setShowSubMenu] = useState(false);
+  const [subMenuPos, setSubMenuPos] = useState(null);
+  const subBtnRef = useRef(null);
   // Derived from playerSource, computed once per render instead of 5-6× inline
   const isAsync = useMemo(() => sourceIsAsync(playerSource), [playerSource]);
   const supportsProgress = useMemo(
@@ -572,6 +579,18 @@ export default function TVPage({
   const sourceRef = useRef(null);
   const playerWrapRef = useRef(null);
   const webviewRef = useRef(null);
+  // The app's own subtitle layer: search, load, sync, and the switch that
+  // turns the provider's captions off.
+  const appSubs = useAppSubtitles({
+    playing,
+    webviewRef,
+    pipWebContentsIdRef,
+    pipOpen,
+    tmdbId: item.id,
+    mediaType: "tv",
+    season: selectedSeason,
+    episode: selectedEp?.episode_number ?? null,
+  });
   // Always-current refs for interval callbacks, avoids stale closures without restarting the interval
   const saveProgressRef = useRef(saveProgress);
   saveProgressRef.current = saveProgress;
@@ -791,6 +810,7 @@ export default function TVPage({
     setM3u8Url(null);
     setInterceptedSubs([]);
     setShowSourceMenu(false);
+    setShowSubMenu(false);
     resolvedPlayerUrlRef.current = null;
     setResolvedPlayerUrl(null);
     resolvingUrlRef.current = false;
@@ -1209,6 +1229,10 @@ export default function TVPage({
   // Anime-capable sources (Vidnest) use their anime route: AniList id of the
   // selected season + episode number inside that entry + sub/dub.
   // Falls back to the regular TMDB route if no AniList data is available.
+  // Providers that expose several audio tracks open on the title's original
+  // language, so a Korean drama does not start on an English dub.
+  const originalAudioLang = (details || item).original_language || null;
+
   const playerDirectUrl = useMemo(() => {
     if (isAnime && sourceSupportsAnime(playerSource)) {
       // Wait for AniList data instead of loading the wrong (TMDB) route first
@@ -1235,6 +1259,7 @@ export default function TVPage({
       playerAccentColor,
       playerSubLang,
       preferredServer,
+      originalAudioLang,
     );
   }, [
     isAnime,
@@ -1250,6 +1275,7 @@ export default function TVPage({
     playerAccentColor,
     playerSubLang,
     preferredServer,
+    originalAudioLang,
   ]);
 
   // ── Memoized current season episodes ──────────────────────────────────────
@@ -2569,6 +2595,21 @@ export default function TVPage({
                   }}
                   tabIndex={-1}
                 />
+                <PlayerSubtitleOverlay
+                  cues={appSubs.cues}
+                  language={appSubs.active?.language}
+                  raised={controlsVisible}
+                />
+                {showSubMenu && subMenuPos && (
+                  <PlayerSubtitleMenu
+                    position={subMenuPos}
+                    onClose={() => setShowSubMenu(false)}
+                    subs={appSubs}
+                    pipOpen={pipOpen}
+                    onOpenSettings={onSettings}
+                    toggleRef={subBtnRef}
+                  />
+                )}
                 {/* Left-side overlay button group, flex row, no fixed px offsets */}
                 <div className="player-overlay-group">
                   <button
@@ -2578,6 +2619,7 @@ export default function TVPage({
                       const rect = sourceRef.current?.getBoundingClientRect();
                       if (rect)
                         setMenuPos({ top: rect.bottom + 6, left: rect.left });
+                      setShowSubMenu(false);
                       setShowSourceMenu((v) => !v);
                     }}
                     title={t("tv.player.changeSource")}
@@ -2585,6 +2627,27 @@ export default function TVPage({
                     <SourceIcon />
                     {PLAYER_SOURCES.find((s) => s.id === playerSource)?.label ??
                       t("tv.player.source")}
+                  </button>
+                  <button
+                    ref={subBtnRef}
+                    className="player-overlay-btn player-overlay-btn--subs"
+                    onClick={() => {
+                      const rect = subBtnRef.current?.getBoundingClientRect();
+                      if (rect)
+                        setSubMenuPos({
+                          top: rect.bottom + 6,
+                          left: Math.max(
+                            12,
+                            Math.min(rect.left, window.innerWidth - 372),
+                          ),
+                        });
+                      setShowSourceMenu(false);
+                      setShowSubMenu((v) => !v);
+                    }}
+                    title={t("playerSubtitles.button")}
+                  >
+                    <SubtitlesIcon />
+                    {appSubs.active && <span className="player-overlay-dot" />}
                   </button>
                   {/* Sub/Dub toggle: HiAnime, and anime-capable sources (Vidnest) on anime titles */}
                   {((isAsync && !sourceIsTitleResolved(playerSource)) ||

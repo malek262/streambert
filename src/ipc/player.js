@@ -1080,6 +1080,338 @@ function register(getMainWindow, { writeSecretMigration }) {
       }
     },
   );
+
+  // ── Read the provider's playback clock (app subtitle layer) ───────────────
+  // The app's own subtitle overlay is drawn in the host window, so it needs the
+  // position of the provider's <video> several times per second, including
+  // while paused and right after a seek. Every frame is walked because the
+  // video usually lives in a nested cross-origin iframe; when several frames
+  // hold a video (an ad frame, a trailer), the longest one is the feature.
+  ipcMain.handle("read-video-time", async (_, webContentsId) => {
+    try {
+      const { webContents } = require("electron");
+      const wc = webContents.fromId(webContentsId);
+      if (!wc || wc.isDestroyed()) return null;
+
+      const frames = [];
+      const collect = (frame) => {
+        frames.push(frame);
+        for (const child of frame.frames || []) collect(child);
+      };
+      collect(wc.mainFrame);
+
+      const JS = `
+        (() => {
+          const out = [];
+          const push = (currentTime, duration, paused, playbackRate) => {
+            out.push({
+              currentTime: Number(currentTime) || 0,
+              duration: Number.isFinite(Number(duration)) ? Number(duration) : 0,
+              paused: !!paused,
+              playbackRate: Number(playbackRate) > 0 ? Number(playbackRate) : 1,
+            });
+          };
+          for (const v of document.querySelectorAll('video')) {
+            push(v.currentTime, v.duration, v.paused, v.playbackRate);
+          }
+          // DeVideoSrc exposes sync getters instead of a reachable <video>.
+          const P = window.meinecloudPlayer;
+          if (P && typeof P.getCurrentTime === 'function') {
+            try {
+              push(P.getCurrentTime(), P.getDuration(), P.getPaused && P.getPaused(), 1);
+            } catch (e) {}
+          }
+          return out;
+        })()
+      `;
+
+      let best = null;
+      for (const frame of frames) {
+        try {
+          const result = await frame.executeJavaScript(JS);
+          if (!Array.isArray(result)) continue;
+          for (const entry of result) {
+            if (!entry || typeof entry !== "object") continue;
+            if (!best || entry.duration > best.duration) best = entry;
+          }
+        } catch {}
+      }
+      if (!best) return null;
+      return {
+        ok: true,
+        currentTime: best.currentTime,
+        duration: best.duration,
+        paused: best.paused,
+        playbackRate: best.playbackRate,
+      };
+    } catch {
+      return null;
+    }
+  });
+
+  // ── Switch the provider's own captions off / on ───────────────────────────
+  // The app draws its own subtitles, so the provider's track has to go or the
+  // viewer sees two sets of lines. No provider documents a "subtitles off" URL
+  // parameter, so the player's own API is used inside every frame, and the
+  // result is re-asserted: providers replace the <video> on a quality change or
+  // a server switch and re-enable the track they were on.
+  //
+  // Turning them back on restores what was switched off (the selected hls.js
+  // track, the JW captions index, the text tracks that were showing). It is
+  // best effort by nature: a provider that rebuilt its player in between has
+  // nothing left to restore.
+  ipcMain.handle(
+    "set-provider-captions",
+    async (_, { webContentsId, enabled = false } = {}) => {
+      try {
+        const { webContents } = require("electron");
+        const wc = webContents.fromId(webContentsId);
+        if (!wc || wc.isDestroyed()) return { ok: false };
+
+        const subtree = wc.mainFrame?.framesInSubtree;
+        let frames;
+        if (subtree?.length) frames = subtree;
+        else {
+          frames = [];
+          const collect = (frame) => {
+            frames.push(frame);
+            for (const child of frame.frames || []) collect(child);
+          };
+          if (wc.mainFrame) collect(wc.mainFrame);
+        }
+
+        const JS = `
+          (() => {
+            const ENABLED = ${enabled ? "true" : "false"};
+            const state = window.__streambertCaptions ||
+              (window.__streambertCaptions = {
+                off: false,
+                timer: null,
+                observer: null,
+                scheduled: false,
+                sheet: null,
+                hlsSaved: null,
+                jwSaved: null,
+                vjsSaved: null,
+              });
+            const videos = () => Array.from(document.querySelectorAll("video"));
+            const CAPTION_CSS =
+              ".jw-captions,.plyr__captions,.vjs-text-track-display," +
+              ".shaka-text-container,.dplayer-subtitle,.artplayer-subtitle" +
+              "{display:none!important}";
+
+            const disableTracks = (video) => {
+              const saved = video.__streambertSaved ||
+                (video.__streambertSaved = { tracks: [] });
+              let changed = 0;
+              let tracks;
+              try { tracks = video.textTracks; } catch (e) { return 0; }
+              for (let i = 0; i < tracks.length; i += 1) {
+                const track = tracks[i];
+                if (track.mode === "disabled") continue;
+                if (!saved.tracks.some((entry) => entry.index === i))
+                  saved.tracks.push({ index: i, mode: track.mode });
+                try { track.mode = "disabled"; changed += 1; } catch (e) {}
+              }
+              // A <track default> element turns its track back on when it
+              // loads; clearing the flag keeps it off until it is restored.
+              for (const el of Array.from(video.querySelectorAll("track"))) {
+                if (el.default) {
+                  el.__streambertDefault = true;
+                  try { el.default = false; changed += 1; } catch (e) {}
+                }
+              }
+              return changed;
+            };
+
+            const restoreTracks = (video) => {
+              const saved = video.__streambertSaved;
+              if (saved) {
+                for (const entry of saved.tracks) {
+                  const track = video.textTracks[entry.index];
+                  if (track && track.mode === "disabled") {
+                    try { track.mode = entry.mode; } catch (e) {}
+                  }
+                }
+              }
+              for (const el of Array.from(video.querySelectorAll("track"))) {
+                if (el.__streambertDefault) {
+                  el.__streambertDefault = false;
+                  try { el.default = true; } catch (e) {}
+                }
+              }
+              delete video.__streambertSaved;
+            };
+
+            const players = () => {
+              const found = [];
+              const push = (name, player) => { if (player) found.push([name, player]); };
+              try {
+                const hls = window.hls
+                  || (window.player && window.player.hls)
+                  || (window.Hls && Array.isArray(window.Hls.instances) ? window.Hls.instances[0] : null);
+                if (hls) push("hls", hls);
+              } catch (e) {}
+              try {
+                if (typeof window.jwplayer === "function") push("jw", window.jwplayer());
+              } catch (e) {}
+              try {
+                const vjs = window.videojs;
+                if (vjs && typeof vjs.getAllPlayers === "function") {
+                  for (const player of vjs.getAllPlayers() || []) push("videojs", player);
+                } else if (vjs && typeof vjs.getPlayers === "function") {
+                  for (const player of Object.values(vjs.getPlayers() || {})) push("videojs", player);
+                }
+              } catch (e) {}
+              for (const key of ["player", "shakaPlayer", "artplayer", "dp", "plyr"]) {
+                try { if (window[key]) push(key, window[key]); } catch (e) {}
+              }
+              return found;
+            };
+
+            const applyPlayers = (on) => {
+              for (const [name, player] of players()) {
+                try {
+                  if (name === "hls") {
+                    if (!on) {
+                      if (state.hlsSaved === null) {
+                        state.hlsSaved = {
+                          track: player.subtitleTrack,
+                          display: player.subtitleDisplay,
+                        };
+                      }
+                      if ("subtitleTrack" in player) player.subtitleTrack = -1;
+                      if ("subtitleDisplay" in player) player.subtitleDisplay = false;
+                    } else if (state.hlsSaved) {
+                      if ("subtitleDisplay" in player)
+                        player.subtitleDisplay = state.hlsSaved.display !== false;
+                      if ("subtitleTrack" in player && state.hlsSaved.track >= 0)
+                        player.subtitleTrack = state.hlsSaved.track;
+                    }
+                  } else if (name === "jw") {
+                    if (!on) {
+                      if (state.jwSaved === null && typeof player.getCurrentCaptions === "function")
+                        state.jwSaved = player.getCurrentCaptions();
+                      if (typeof player.setCurrentCaptions === "function")
+                        player.setCurrentCaptions(0);
+                    } else if (state.jwSaved !== null && typeof player.setCurrentCaptions === "function") {
+                      player.setCurrentCaptions(state.jwSaved);
+                    }
+                  } else if (name === "videojs") {
+                    const tracks = typeof player.textTracks === "function" ? player.textTracks() : null;
+                    for (const track of tracks || []) {
+                      if (!on) {
+                        if (track.mode === "disabled") continue;
+                        if (!state.vjsSaved) state.vjsSaved = [];
+                        if (!state.vjsSaved.some((entry) => entry.track === track))
+                          state.vjsSaved.push({ track, mode: track.mode });
+                        track.mode = "disabled";
+                      }
+                    }
+                    if (on && state.vjsSaved) {
+                      for (const entry of state.vjsSaved) {
+                        try { entry.track.mode = entry.mode; } catch (e) {}
+                      }
+                      state.vjsSaved = null;
+                    }
+                  } else if (typeof player.setTextTrackVisibility === "function") {
+                    player.setTextTrackVisibility(on);
+                  }
+                } catch (e) {}
+              }
+            };
+
+            // Players that draw cues into their own DOM instead of a text track.
+            const setDomCaptions = (on) => {
+              if (!on && !state.sheet) {
+                try {
+                  const sheet = new CSSStyleSheet();
+                  sheet.replaceSync(CAPTION_CSS);
+                  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+                  state.sheet = sheet;
+                } catch (e) {}
+              } else if (on && state.sheet) {
+                try {
+                  document.adoptedStyleSheets = document.adoptedStyleSheets
+                    .filter((sheet) => sheet !== state.sheet);
+                } catch (e) {}
+                state.sheet = null;
+              }
+            };
+
+            const hookVideo = (video) => {
+              if (video.__streambertCaptionHooks) return;
+              video.__streambertCaptionHooks = true;
+              const off = () => { if (state.off) disableTracks(video); };
+              try {
+                video.textTracks.addEventListener("change", off);
+                video.textTracks.addEventListener("addtrack", off);
+              } catch (e) {}
+              video.addEventListener("loadedmetadata", off);
+            };
+
+            const runOff = () => {
+              if (!state.off) return;
+              applyPlayers(false);
+              for (const video of videos()) {
+                disableTracks(video);
+                hookVideo(video);
+              }
+            };
+
+            if (!ENABLED) {
+              state.off = true;
+              if (!state.timer) state.timer = setInterval(runOff, 1500);
+              if (!state.observer) {
+                const schedule = () => {
+                  if (state.scheduled) return;
+                  state.scheduled = true;
+                  setTimeout(() => {
+                    state.scheduled = false;
+                    runOff();
+                  }, 250);
+                };
+                try {
+                  state.observer = new MutationObserver(schedule);
+                  state.observer.observe(document.documentElement || document, {
+                    childList: true,
+                    subtree: true,
+                  });
+                } catch (e) {}
+              }
+              runOff();
+              setDomCaptions(false);
+              return { ok: true, enabled: false, videos: videos().length };
+            }
+
+            state.off = false;
+            if (state.timer) { clearInterval(state.timer); state.timer = null; }
+            if (state.observer) {
+              try { state.observer.disconnect(); } catch (e) {}
+              state.observer = null;
+            }
+            state.scheduled = false;
+            applyPlayers(true);
+            for (const video of videos()) restoreTracks(video);
+            setDomCaptions(true);
+            return { ok: true, enabled: true, videos: videos().length };
+          })()
+        `;
+
+        let videos = 0;
+        for (const frame of frames) {
+          try {
+            if (frame.isDestroyed?.() || frame.detached) continue;
+            const result = await frame.executeJavaScript(JS);
+            if (result?.ok) videos += Number(result.videos) || 0;
+          } catch {}
+        }
+        return { ok: true, enabled: !!enabled, videos };
+      } catch {
+        return { ok: false };
+      }
+    },
+  );
 }
 
 // ── Central audio-device-change recovery (macOS HDMI/TV fix) ─────────────────

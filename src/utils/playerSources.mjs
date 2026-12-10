@@ -13,6 +13,10 @@ import { serversParamFor } from "./sourceServers.mjs";
 //   skipResetGuard     don't try to seek back after a provider-side reset
 //                      (we can't reliably seek into a nested player)
 //   noSandbox          provider breaks inside a sandboxed frame
+//   audioLangParam     query param that takes the preferred AUDIO track language
+//                      (ISO 639-1). Only providers that expose several audio
+//                      tracks have one; it is fed with TMDB's original_language
+//                      so a Korean drama opens on Korean audio, not on a dub.
 //   colorParam         query param that takes the accent colour (hex)
 //   colorWithHash      colour must be sent with a leading "#"
 //   langParam          query param that takes an ISO 639-1 subtitle language
@@ -36,6 +40,7 @@ import { serversParamFor } from "./sourceServers.mjs";
 // https://devideosrc.co/docs
 // https://frembed.rest/api-docs
 // https://on.kinohub.vip/
+// https://vidsrc.pk/ (embed URL shapes, no key, audio tracks listed per source)
 // Arabic / title-resolved providers: docs/ARABIC_SOURCES_REPORT.md
 
 // Order inside the picker. Arabic providers are searched by title, so they are
@@ -128,6 +133,25 @@ export const PLAYER_SOURCES = [
       `https://vidsrc.sh/embed/tv/${id}/${season}/${ep}`,
   },
   {
+    id: "vidsrcpk",
+    group: "foreign",
+    label: "VidSrc.pk",
+    tag: null,
+    note: "Audio tracks",
+    supportsProgress: true,
+    progressViaFrames: true, // the video sits in a nested frame; the main process walks them
+    // Its own guard refuses to run inside a sandboxed frame, so the sandbox
+    // attribute has to stay off for this source.
+    noSandbox: true,
+    colorParam: null, // only `p` (pin a source) is documented
+    langParam: null,
+    params: {},
+    // Both an IMDb id (tt…) and a TMDB id are accepted; the app passes TMDB.
+    movieUrl: (id) => `https://embed.vidsrc.pk/movies/${id}`,
+    tvUrl: (id, season, ep) =>
+      `https://embed.vidsrc.pk/tv/${id}/${season}/${ep}`,
+  },
+  {
     id: "vidlink",
     group: "foreign",
     label: "VidLink",
@@ -162,6 +186,7 @@ export const PLAYER_SOURCES = [
     eventOrigin: "https://vixsrc.to",
     colorParam: "primaryColor", // hex without #
     langParam: null, // its `lang` param selects the audio track, not subtitles
+    audioLangParam: "lang", // docs: "Sets preferred language for the audio track"
     params: {
       autoplay: "true",
     },
@@ -309,6 +334,7 @@ export const PLAYER_SOURCES = [
 export const NEEDS_INTERCEPT = [
   "bingeapi",
   "vidsrc",
+  "vidsrcpk",
   "vidlink",
   "vixsrc",
   "vidfast",
@@ -367,6 +393,9 @@ export const getSourceUrl = (
   subtitleLang = null,
   // Optional: name of the provider server the user picked for this title
   preferredServer = null,
+  // Optional: preferred audio track language (ISO 639-1), for the providers
+  // that expose more than one. The app passes TMDB's original_language.
+  audioLang = null,
 ) => {
   const src = findSource(sourceId);
   // No usable ID yet (e.g. IMDb/Kinopoisk ID still being resolved) -> no URL
@@ -397,6 +426,11 @@ export const getSourceUrl = (
       src.subLangParam,
       mapSubtitleLang(src.id, subtitleLang),
     );
+  }
+
+  // Audio track language: only meaningful where the provider exposes several.
+  if (audioLang && src.audioLangParam) {
+    url.searchParams.set(src.audioLangParam, audioLang);
   }
 
   // Multi-server providers: try the server the user picked for this title first.
@@ -497,6 +531,10 @@ export const sourceIsAsync = (sourceId) => flag(sourceId, "async");
 // Provider documents a postMessage command API (e.g. BingeAPI `seek`)
 export const sourceSupportsSeekCommands = (sourceId) =>
   flag(sourceId, "seekCommands");
+
+// Source can be asked for a specific audio track language
+export const sourceSupportsAudioLang = (sourceId) =>
+  !!findSource(sourceId)?.audioLangParam;
 
 // Source has its own anime route (AniList id + sub/dub) but is not anime-only
 export const sourceSupportsAnime = (sourceId) =>

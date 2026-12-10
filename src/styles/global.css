@@ -6113,3 +6113,338 @@ html[data-win-titlebar][data-maximized] .main {
     border-color: color-mix(in srgb, var(--red) 60%, var(--border));
     color: var(--text);
 }
+
+/* ── App subtitle overlay ───────────────────────────────────────────────────
+   Drawn in the host window above the <webview>: pointer-events none, so the
+   provider's own controls stay clickable. */
+.player-subs {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 8%;
+    z-index: 20;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    text-align: center;
+    font-weight: 600;
+    font-size: clamp(14px, 2.6vw, 30px);
+    line-height: 1.35;
+    color: #fff;
+    text-shadow:
+        0 0 2px #000,
+        0 0 4px #000,
+        0 2px 6px rgba(0, 0, 0, 0.9);
+    transition: bottom 0.2s ease;
+}
+
+.player-subs--raised {
+    bottom: 16%;
+}
+
+.player-subs--top {
+    bottom: auto;
+    top: 8%;
+}
+
+.player-subs__cue {
+    max-width: 92%;
+    padding: 0.12em 0.5em;
+    border-radius: 0.25em;
+    background: rgba(0, 0, 0, 0.6);
+    overflow-wrap: anywhere;
+}
+
+/* ── Subtitle panel ───────────────────────────────────────────────────────── */
+.player-submenu {
+    position: fixed;
+    z-index: 9999;
+    width: min(360px, calc(100vw - 24px));
+    max-height: min(70vh, 540px);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 12px 32px color-mix(in srgb, var(--bg) 60%, transparent);
+    animation: ctxFadeIn 0.12s ease both;
+    overflow: hidden;
+}
+
+.player-submenu__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.player-submenu__title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--text3);
+}
+
+.player-submenu__close {
+    background: none;
+    border: none;
+    color: var(--text3);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 4px;
+}
+
+.player-submenu__close:hover {
+    color: var(--text);
+}
+
+.player-submenu__toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px;
+    background: var(--surface3);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text2);
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.player-submenu__toggle--on {
+    border-color: color-mix(in srgb, var(--red) 60%, var(--border));
+    color: var(--text);
+}
+
+.player-submenu__state {
+    font-weight: 700;
+    font-size: 11px;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+}
+
+.player-submenu__row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.player-submenu__select {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 8px;
+    background: var(--surface3);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 12px;
+}
+
+.player-submenu__btn {
+    padding: 6px 12px;
+    background: var(--red);
+    border: 1px solid var(--red);
+    border-radius: 8px;
+    color: #fff;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.player-submenu__btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.player-submenu__check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--text2);
+    cursor: pointer;
+}
+
+.player-submenu__note,
+.player-submenu__hint {
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text3);
+}
+
+.player-submenu__error {
+    font-size: 11px;
+    line-height: 1.4;
+    color: #ff8a8a;
+}
+
+.player-submenu__link {
+    display: block;
+    margin-top: 4px;
+    padding: 0;
+    background: none;
+    border: none;
+    color: var(--red);
+    font-family: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    text-align: left;
+}
+
+.player-submenu__active {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    background: var(--red-dim);
+    border: 1px solid color-mix(in srgb, var(--red) 40%, var(--border));
+    border-radius: 8px;
+}
+
+.player-submenu__active-name {
+    font-size: 12px;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.player-submenu__offset {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--text2);
+}
+
+.player-submenu__offset button {
+    padding: 3px 7px;
+    background: var(--surface3);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text2);
+    font-family: inherit;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.player-submenu__offset button:hover:not(:disabled) {
+    color: var(--text);
+    border-color: var(--border-strong, var(--border));
+}
+
+.player-submenu__offset button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.player-submenu__remove {
+    margin-left: auto;
+    color: #ff8a8a !important;
+}
+
+.player-submenu__results {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.player-submenu__item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    width: 100%;
+    padding: 7px 9px;
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: var(--text2);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.player-submenu__item:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--text) 7%, transparent);
+    color: var(--text);
+}
+
+.player-submenu__item--active {
+    background: var(--red-dim);
+    border-color: color-mix(in srgb, var(--red) 40%, transparent);
+    color: var(--text);
+}
+
+.player-submenu__item:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.player-submenu__item-name {
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.player-submenu__item-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 10px;
+    color: var(--text3);
+}
+
+.player-submenu__badge {
+    padding: 0 4px;
+    border-radius: 3px;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+    color: var(--text2);
+}
+
+.player-submenu__badge--ai,
+.player-submenu__badge--machine {
+    background: rgba(255, 170, 60, 0.16);
+    color: #ffb347;
+}
+
+.player-submenu__badge--timing,
+.player-submenu__badge--quality {
+    background: rgba(255, 120, 120, 0.16);
+    color: #ff8a8a;
+}
+
+/* The subtitle button stays reachable in fullscreen (the panel is the only way
+   to control the app's subtitles there) and is visible without hovering. */
+.player-overlay-btn--subs {
+    opacity: 1 !important;
+}
+
+.player-wrap--fullscreen .player-overlay-group {
+    display: flex !important;
+}
+
+.player-wrap--fullscreen .player-overlay-group > :not(.player-overlay-btn--subs) {
+    display: none !important;
+}
+
+.player-wrap--fullscreen .player-overlay-group > .player-overlay-btn--subs {
+    display: flex !important;
+}

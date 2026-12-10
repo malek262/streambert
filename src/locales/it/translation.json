@@ -1033,5 +1033,25 @@
   },
   "continue": {
     "watchedPercent": ""
+  },
+  "playerSubtitles": {
+    "title": "Sottotitoli",
+    "button": "Sottotitoli",
+    "serverSubs": "Sottotitoli del server",
+    "on": "Attivi",
+    "off": "Disattivati",
+    "language": "Lingua dei sottotitoli",
+    "search": "Cerca",
+    "searching": "Ricerca in corso…",
+    "loading": "Caricamento…",
+    "hideMachine": "Nascondi traduzioni IA o automatiche",
+    "hint": "Cerca un sottotitolo per questo episodio.",
+    "none": "Nessun sottotitolo trovato per questa lingua.",
+    "noKey": "Nessuna chiave API per i sottotitoli impostata.",
+    "openSettings": "Apri Impostazioni → Sottotitoli",
+    "pipNote": "I sottotitoli dell'app non vengono mostrati nella finestra separata.",
+    "offset": "Scostamento di sincronizzazione",
+    "reset": "Reimposta",
+    "remove": "Rimuovi"
   }
 }

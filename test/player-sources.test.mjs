@@ -16,6 +16,7 @@ import {
   sourceNoSandbox,
   sourceNoSubtitles,
   sourceProgressViaFrames,
+  sourceSupportsAudioLang,
   sourceSupportsProgress,
   sourceUsesProgressEvents,
 } from "../src/utils/playerSources.mjs";
@@ -140,4 +141,45 @@ test("walks the failover chain group by group without looping", () => {
   assert.equal(getNextSourceId("kinohub", { type: "movie" }), null);
   // unknown ids start at the beginning of their group
   assert.equal(getNextSourceId("does-not-exist", { type: "movie" }), "cinemana");
+});
+
+test("asks VixSrc for the title's original audio track", () => {
+  const url = new URL(
+    getSourceUrl("vixsrc", "tv", 93405, 1, 1, {}, "#e50914", null, null, "ko"),
+  );
+  assert.equal(url.pathname, "/tv/93405/1/1");
+  assert.equal(url.searchParams.get("lang"), "ko");
+  assert.equal(url.searchParams.get("primaryColor"), "e50914");
+
+  // Nothing is sent when the language is unknown, and the subtitle language
+  // never leaks into the audio parameter.
+  const plain = new URL(getSourceUrl("vixsrc", "movie", 27205));
+  assert.equal(plain.searchParams.get("lang"), null);
+  const subtitleOnly = new URL(
+    getSourceUrl("vixsrc", "movie", 27205, null, null, {}, null, "ar"),
+  );
+  assert.equal(subtitleOnly.searchParams.get("lang"), null);
+
+  assert.equal(sourceSupportsAudioLang("vixsrc"), true);
+  assert.equal(sourceSupportsAudioLang("bingeapi"), false);
+  // A provider without an audio parameter must ignore the language.
+  const binge = new URL(
+    getSourceUrl("bingeapi", "movie", 27205, null, null, {}, null, null, null, "ko"),
+  );
+  assert.equal(binge.searchParams.get("lang"), null);
+});
+
+test("builds VidSrc.pk URLs and keeps its sandbox requirement", () => {
+  assert.equal(
+    getSourceUrl("vidsrcpk", "movie", 27205),
+    "https://embed.vidsrc.pk/movies/27205",
+  );
+  assert.equal(
+    getSourceUrl("vidsrcpk", "tv", 93405, 1, 1),
+    "https://embed.vidsrc.pk/tv/93405/1/1",
+  );
+  assert.equal(sourceNoSandbox("vidsrcpk"), true);
+  assert.equal(sourceGroup("vidsrcpk"), "foreign");
+  assert.equal(sourceProgressViaFrames("vidsrcpk"), true);
+  assert.ok(NEEDS_INTERCEPT.includes("vidsrcpk"));
 });

@@ -353,7 +353,7 @@ Secrets (safeStorage): `apikey`, `subdlApiKey`, `wyzieApiKey`. Files in `userDat
 
 ## Appendix C — Source catalogue
 
-Embed (TMDB/IMDb/Kinopoisk id): BingeAPI, VidSrc, VidLink, VixSrc, Vidfast, Aether, **Vidrift (default)**, Vidnest (anime route), DeVideoSrc (IMDb), Frembed, KinoHub (Kinopoisk via Wikidata, movies only).
+Embed (TMDB/IMDb/Kinopoisk id): BingeAPI, VidSrc, VidSrc.pk, VidLink, VixSrc (audio-track language), Vidfast, Aether, **Vidrift (default)**, Vidnest (anime route), DeVideoSrc (IMDb), Frembed, KinoHub (Kinopoisk via Wikidata, movies only).
 Async resolvers: **HiAnime (anime default)**, 8 Arabic title-resolved providers (Cinemana, Akwam, AlooyTV, Wecima, Mycima, FaselHD, Lodynet, Shahid4u).
 
 ## Appendix D — Codebase metrics
@@ -660,6 +660,100 @@ build the filter once in their UI ("Create List based on current search"), then
 consume the resulting list through `GET /lists/{listid}/items` with
 `sort=imdbrating|imdbvotes|…` and `append_to_response=ratings_all` — which the
 app already supports.
+
+### 11.11 Streaming servers for Asian content, original audio, and the app's own subtitle layer
+
+**What the owner reported.** For foreign series and films, and above all for
+Korean dramas and films, a large share of the streams served by the current
+providers are dubbed (English audio) instead of the original track, quality and
+speed vary, and the subtitles that come with the stream are often visibly
+machine-translated. The owner asked for better servers and for a subtitle
+button that can switch the server's subtitles off and show a subtitle the app
+found itself.
+
+**What was researched, and what the evidence supports.**
+
+| Question | Finding |
+|---|---|
+| Is there an "original audio" switch? | No provider documents one. The only documented audio control in this ecosystem is VixSrc's `lang=<iso639>` ("Sets preferred language for the audio track"), and its streams really are multi-audio HLS: two independent open-source extractors parse `#EXT-X-MEDIA:TYPE=AUDIO … LANGUAGE="…"` from its master playlist |
+| Do the vidsrc-family servers carry the original track? | `ds_lang` on VidSrc is a **subtitle** language, not audio. Its streams come from English-first sources, so when a title has one audio track it is often the dub, and no parameter can conjure another one |
+| Which providers expose several audio tracks? | VixSrc (documented `lang`), vidsrc.pk ("renditions, audio tracks and playback speed" listed and switchable, though its own source list labels the default "English" and the backup "dubbed"), Aether and Vidrift (claimed "multi lang", no documented parameter) |
+| What do comparable apps use for Asian content? | Almost entirely title-resolved scrapers rather than TMDB-id embeds. Nuvio's provider list is 13 title scrapers against 3 TMDB-keyed extractors; that is where the original track lives |
+| Can such a site be integrated here? | Not over plain HTTP. kisskh.co has a token-free JSON API for search, series and episodes, but its stream and subtitle endpoints require a `kkey` signature computed by obfuscated page JavaScript over browser-fingerprint fields. That is an anti-automation control, and it was not forged. dramacool.io answers over plain HTTP but its search form points at a dead domain and its player is a third-party iframe. MyAsianTV answers 403, myasiantv.ru has an untrusted certificate, and the rest of the field is parked or dead |
+
+**What was implemented.**
+
+- **Original audio where the provider allows it.** VixSrc now receives
+  `lang=<TMDB original_language>`, so a Korean drama asks for Korean audio
+  instead of opening on whatever the provider defaults to. Nothing is sent when
+  TMDB has no original language, and no other provider is given a parameter it
+  does not document.
+- **VidSrc.pk added** (`https://embed.vidsrc.pk/movies/{id}`,
+  `/tv/{id}/{season}/{episode}`, TMDB or IMDb id, no key). It documents up to
+  1080p, a source menu and switchable audio tracks. Its docs state that the
+  player "refuses to run inside a sandboxed frame", so the source is marked
+  `noSandbox`, and it is added to the fullscreen-interception list. Verified
+  live: the embed page and `/api/providers` answer 200.
+- **Aether's domain was checked, not changed.** `aether.ist` and `aether.st`
+  both answer 200, so the app keeps the domain it already uses.
+- **Rejected after verification:** VidZee (404 even with the documented
+  `Referer`), Vidking and Videasy (hosts do not resolve), the vidsrc clone
+  domains (no evidence of a distinct backend).
+
+**The app's own subtitle layer.**
+
+- **A subtitle button on the player** (always visible, and still reachable in
+  fullscreen) opens a panel that (a) switches the server's captions off or back
+  on, (b) searches the app's subtitle providers for the episode that is
+  playing, and (c) loads a result into an overlay drawn by the app itself.
+- **Why the overlay is drawn in the host window.** A native text track cannot
+  be laid out right-to-left, and Arabic is the main use case here. The host
+  overlay is also the only layer a provider cannot destroy when it rebuilds its
+  player. Timing comes from the provider's own `<video>` clock, read through
+  the main process (which can reach nested cross-origin frames) four times a
+  second and extrapolated in between.
+- **Switching the server's captions off** is done inside every frame through
+  the player's own API: hls.js (`subtitleTrack = -1` plus
+  `subtitleDisplay = false`, because `subtitleDisplay` alone leaves the track
+  in `hidden` mode), JW Player (`setCurrentCaptions(0)`), video.js and Shaka,
+  then a generic pass that disables every text track and clears the `default`
+  flag of `<track>` elements, and finally a stylesheet that hides the caption
+  containers of players which draw cues into their own DOM. The state is
+  re-asserted on `change`, `addtrack`, `loadedmetadata`, on DOM mutation and on
+  a timer, because providers replace the `<video>` on a quality change or a
+  server switch. Turning captions back on restores what was switched off.
+- **Machine translations are filtered out by default.** Wyzie drops them
+  server-side (`machine=exclude`, free) and is sorted by download count;
+  SubDL rows flagged `ai_translated` are dropped. The remaining rows are ranked
+  by human-made, provider match score, download count, timing flags and
+  hearing-impaired preference. The panel shows badges for HI, AI, MT and
+  provider-reported timing or quality problems.
+- **Release matching is honest about its limits.** A stream's release name is
+  not knowable from an embed provider, so results are ranked by popularity and
+  the panel offers a ±0.5 s sync offset. A fixed offset cannot correct a
+  23.976 vs 25 fps rate difference; that remains a documented limitation.
+- **Subtitle search was fixed while it was being rebuilt.** The keyless Wyzie
+  host was retired and now answers 401, so the app no longer falls back to it
+  and asks for a key instead. SubDL rows now request `releases`, `comment` and
+  `unpack`, and carry the fields the ranking needs. Both providers are queried
+  and their rows merged instead of returning whichever answered first.
+- **Archives and encodings.** A ZIP is read through its central directory,
+  macOS resource forks and directory entries are skipped, and the entry for the
+  requested episode is chosen; a file whose name names a different episode is
+  never used. Text is decoded by BOM, then strict UTF-8, then the language's
+  legacy code page (Windows-1256 for Arabic, EUC-KR for Korean, …), so an
+  Arabic or Korean file no longer arrives as mojibake.
+- **Not covered:** the pop-out window shows the provider's player, so app
+  subtitles are not drawn there (the panel says so). Subtitles burned into the
+  video cannot be switched off by anyone.
+
+**What remains open.** The structurally correct answer for original Korean
+audio is a title-resolved Asian site, and kisskh.co is the only live candidate
+with a real API. Its stream and subtitle endpoints are gated behind the `kkey`
+signature, so an integration would have to load the site's own episode page in
+the app's webview and read the resolved stream back, the way the Arabic tier
+already reads a JW Player config. That is a separate build and needs live
+in-app verification, so it was not started.
 
 ### 11.9 Hero composition and autoplay clock
 

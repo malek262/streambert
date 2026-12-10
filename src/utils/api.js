@@ -192,6 +192,7 @@ export {
   sourceNoDownload,
   sourceNoSubtitles,
   sourceSupportsAnime,
+  sourceSupportsAudioLang,
   sourceIsAnimeCapable,
   ANIME_DEFAULT_SOURCE,
   NON_ANIME_DEFAULT_SOURCE,

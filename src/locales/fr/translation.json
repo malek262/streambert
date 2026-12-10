@@ -1033,5 +1033,25 @@
   },
   "continue": {
     "watchedPercent": ""
+  },
+  "playerSubtitles": {
+    "title": "Sous-titres",
+    "button": "Sous-titres",
+    "serverSubs": "Sous-titres du serveur",
+    "on": "Activés",
+    "off": "Désactivés",
+    "language": "Langue des sous-titres",
+    "search": "Rechercher",
+    "searching": "Recherche…",
+    "loading": "Chargement…",
+    "hideMachine": "Masquer les traductions IA ou automatiques",
+    "hint": "Recherchez un sous-titre pour cet épisode.",
+    "none": "Aucun sous-titre trouvé pour cette langue.",
+    "noKey": "Aucune clé API de sous-titres définie.",
+    "openSettings": "Ouvrir Paramètres → Sous-titres",
+    "pipNote": "Les sous-titres de l'application ne s'affichent pas dans la fenêtre détachée.",
+    "offset": "Décalage de synchronisation",
+    "reset": "Réinitialiser",
+    "remove": "Retirer"
   }
 }

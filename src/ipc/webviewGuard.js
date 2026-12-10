@@ -21,6 +21,7 @@ const { session } = require("electron");
 const KNOWN_PLAYER_HOSTS = [
   "bingeapi.st",
   "vidsrc.sh",
+  "embed.vidsrc.pk",
   "vidlink.pro",
   "vixsrc.to",
   "vidfast.vc",

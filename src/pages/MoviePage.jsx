@@ -46,7 +46,11 @@ import {
   SourceIcon,
   ShieldBlockIcon,
   PopOutIcon,
+  SubtitlesIcon,
 } from "../components/Icons";
+import PlayerSubtitleOverlay from "../components/PlayerSubtitleOverlay";
+import PlayerSubtitleMenu from "../components/PlayerSubtitleMenu";
+import useAppSubtitles from "../utils/useAppSubtitles";
 import DownloadModal from "../components/DownloadModal";
 import TrailerModal from "../components/TrailerModal";
 import BlockedStatsModal from "../components/BlockedStatsModal";
@@ -168,6 +172,9 @@ export default function MoviePage({
     storage.set("playerSource", NON_ANIME_DEFAULT_SOURCE);
   }, [playerSource]);
   const [showSourceMenu, setShowSourceMenu] = useState(false);
+  const [showSubMenu, setShowSubMenu] = useState(false);
+  const [subMenuPos, setSubMenuPos] = useState(null);
+  const subBtnRef = useRef(null);
   const [dubMode, setDubMode] = useState(
     () => storage.get(STORAGE_KEYS.HIANIME_DUB_MODE) || "sub",
   );
@@ -225,12 +232,26 @@ export default function MoviePage({
   const [pipOpen, setPipOpen] = useState(false);
   const pipUrlRef = useRef(null); // URL to restore when pop-out closes
   const pipWebContentsIdRef = useRef(null); // cached WebContents ID of the pop-out window
+  // The app's own subtitle layer: search, load, sync, and the switch that
+  // turns the provider's captions off.
+  const appSubs = useAppSubtitles({
+    playing,
+    webviewRef,
+    pipWebContentsIdRef,
+    pipOpen,
+    tmdbId: item.id,
+    mediaType: "movie",
+  });
 
   // Derived: detect anime before any effects so effects can use it
   const isAnime = useMemo(
     () => isAnimeContent(item, details),
     [item.id, details],
   );
+
+  // Providers that expose several audio tracks open on the title's original
+  // language, so a Korean film does not start on an English dub.
+  const originalAudioLang = (details || item).original_language || null;
 
   // Direct (non-async) player URL. Anime-capable sources (Vidnest) use their
   // anime route (AniList id + episode 1 + sub/dub) when AniList data exists;
@@ -255,6 +276,7 @@ export default function MoviePage({
       playerAccentColor,
       playerSubLang,
       preferredServer,
+      originalAudioLang,
     );
   }, [
     isAnime,
@@ -265,6 +287,7 @@ export default function MoviePage({
     playerAccentColor,
     playerSubLang,
     preferredServer,
+    originalAudioLang,
   ]);
   const [downloaderFolder, setDownloaderFolder] = useState(
     () => storage.get("downloaderFolder") || "",
@@ -461,6 +484,7 @@ export default function MoviePage({
     setM3u8Url(null);
     setInterceptedSubs([]);
     setShowSourceMenu(false);
+    setShowSubMenu(false);
     setAnilistData(null);
     resolvedPlayerUrlRef.current = null;
     setResolvedPlayerUrl(null);
@@ -1432,6 +1456,21 @@ export default function MoviePage({
                     : "visible",
               }}
             />
+            <PlayerSubtitleOverlay
+              cues={appSubs.cues}
+              language={appSubs.active?.language}
+              raised={controlsVisible}
+            />
+            {showSubMenu && subMenuPos && (
+              <PlayerSubtitleMenu
+                position={subMenuPos}
+                onClose={() => setShowSubMenu(false)}
+                subs={appSubs}
+                pipOpen={pipOpen}
+                onOpenSettings={onSettings}
+                toggleRef={subBtnRef}
+              />
+            )}
             {/* Left-side overlay button group, flex row, no fixed px offsets */}
             <div className="player-overlay-group">
               <button
@@ -1441,6 +1480,7 @@ export default function MoviePage({
                   const rect = sourceRef.current?.getBoundingClientRect();
                   if (rect)
                     setMenuPos({ top: rect.bottom + 6, left: rect.left });
+                  setShowSubMenu(false);
                   setShowSourceMenu((v) => !v);
                 }}
                 title={t("movie.changeSource")}
@@ -1448,6 +1488,27 @@ export default function MoviePage({
                 <SourceIcon />
                 {PLAYER_SOURCES.find((s) => s.id === playerSource)?.label ??
                   t("movie.source")}
+              </button>
+              <button
+                ref={subBtnRef}
+                className="player-overlay-btn player-overlay-btn--subs"
+                onClick={() => {
+                  const rect = subBtnRef.current?.getBoundingClientRect();
+                  if (rect)
+                    setSubMenuPos({
+                      top: rect.bottom + 6,
+                      left: Math.max(
+                        12,
+                        Math.min(rect.left, window.innerWidth - 372),
+                      ),
+                    });
+                  setShowSourceMenu(false);
+                  setShowSubMenu((v) => !v);
+                }}
+                title={t("playerSubtitles.button")}
+              >
+                <SubtitlesIcon />
+                {appSubs.active && <span className="player-overlay-dot" />}
               </button>
               {/* Sub/Dub toggle: HiAnime, and anime-capable sources (Vidnest) on anime titles */}
               {((sourceIsAsync(playerSource) &&

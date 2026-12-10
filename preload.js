@@ -151,6 +151,12 @@ contextBridge.exposeInMainWorld("electron", {
     ipcRenderer.invoke("query-video-progress", webContentsId),
   // Seek the embed player's <video> (nested frames included)
   seekVideoProgress: (args) => ipcRenderer.invoke("seek-video-progress", args),
+  // Playback clock of the provider's <video>, for the app's subtitle layer
+  readVideoTime: (webContentsId) =>
+    ipcRenderer.invoke("read-video-time", webContentsId),
+  // Switch the provider's own captions off / on (every frame of the player)
+  setProviderCaptions: (args) =>
+    ipcRenderer.invoke("set-provider-captions", args),
   // User-data mirror (survives a full or wiped localStorage)
   loadUserState: () => ipcRenderer.invoke("load-user-state"),
   saveUserState: (data) => ipcRenderer.invoke("save-user-state", data),
@@ -165,6 +171,7 @@ contextBridge.exposeInMainWorld("electron", {
   // Subtitles
   searchSubtitles: (args) => ipcRenderer.invoke("search-subtitles", args),
   getSubtitleUrl: (args) => ipcRenderer.invoke("get-subtitle-url", args),
+  fetchSubtitleText: (args) => ipcRenderer.invoke("fetch-subtitle-text", args),
   downloadSubtitlesForFile: (args) =>
     ipcRenderer.invoke("download-subtitles-for-file", args),
   deleteSubtitleFile: (args) =>

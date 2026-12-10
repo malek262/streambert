@@ -1390,5 +1390,25 @@
     "resumedAt": "Resumed at {{time}}",
     "skipForward": "Skip forward 90 seconds",
     "skipBack": "Skip back 90 seconds"
+  },
+  "playerSubtitles": {
+    "title": "Subtitles",
+    "button": "Subtitles",
+    "serverSubs": "Server subtitles",
+    "on": "On",
+    "off": "Off",
+    "language": "Subtitle language",
+    "search": "Search",
+    "searching": "Searching…",
+    "loading": "Loading…",
+    "hideMachine": "Hide AI / machine translations",
+    "hint": "Search a subtitle for this episode.",
+    "none": "No subtitles found for this language.",
+    "noKey": "No subtitle API key set.",
+    "openSettings": "Open Settings → Subtitles",
+    "pipNote": "App subtitles are not shown in the pop-out window.",
+    "offset": "Sync offset",
+    "reset": "Reset",
+    "remove": "Remove"
   }
 }

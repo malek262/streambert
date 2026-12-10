@@ -1223,5 +1223,25 @@
     "resumedAt": "Fortgesetzt bei {{time}}",
     "skipForward": "90 Sekunden vor",
     "skipBack": "90 Sekunden zurück"
+  },
+  "playerSubtitles": {
+    "title": "Untertitel",
+    "button": "Untertitel",
+    "serverSubs": "Untertitel des Servers",
+    "on": "An",
+    "off": "Aus",
+    "language": "Untertitelsprache",
+    "search": "Suchen",
+    "searching": "Suche läuft…",
+    "loading": "Wird geladen…",
+    "hideMachine": "KI- / maschinelle Übersetzungen ausblenden",
+    "hint": "Untertitel für diese Folge suchen.",
+    "none": "Keine Untertitel für diese Sprache gefunden.",
+    "noKey": "Kein Untertitel-API-Schlüssel festgelegt.",
+    "openSettings": "Einstellungen → Untertitel öffnen",
+    "pipNote": "App-Untertitel werden im Pop-out-Fenster nicht angezeigt.",
+    "offset": "Synchronisationsversatz",
+    "reset": "Zurücksetzen",
+    "remove": "Entfernen"
   }
 }
