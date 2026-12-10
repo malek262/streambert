@@ -1109,6 +1109,10 @@ export default function TVPage({
     setPickNonce((n) => n + 1);
   }, []);
 
+  // Providers that expose several audio tracks open on the title's original
+  // language, so a Korean drama does not start on an English dub.
+  const originalAudioLang = (details || item).original_language || null;
+
   // ── Native EmbedWave: server picker ────────────────────────────────────────
   const embedwaveArgs = useCallback(
     (extra = {}) => ({
@@ -1381,10 +1385,6 @@ export default function TVPage({
   // Anime-capable sources (Vidnest) use their anime route: AniList id of the
   // selected season + episode number inside that entry + sub/dub.
   // Falls back to the regular TMDB route if no AniList data is available.
-  // Providers that expose several audio tracks open on the title's original
-  // language, so a Korean drama does not start on an English dub.
-  const originalAudioLang = (details || item).original_language || null;
-
   const playerDirectUrl = useMemo(() => {
     let url = null;
     if (isAnime && sourceSupportsAnime(playerSource)) {
