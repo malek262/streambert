@@ -1020,7 +1020,34 @@
       "cancel": "",
       "season": "第 {{number}} 季"
     },
-    "unavailable": "该服务器当前不可用"
+    "unavailable": "该服务器当前不可用",
+    "embedwave": {
+      "title": "选择服务器",
+      "hint": "为该标题返回结果的每个提供商，以及它提供的最佳文件。",
+      "sourceHint": "选择要播放的文件。应用会在开始前检查它。",
+      "loading": "正在查找服务器…",
+      "loadingSources": "正在读取该服务器的文件…",
+      "noProviders": "没有服务器为该标题返回结果。",
+      "noSources": "该服务器没有可播放的文件。",
+      "loadFailed": "无法读取该服务器的文件。",
+      "unavailable": "不可用",
+      "timedOut": "超时",
+      "skipped": "时间不足",
+      "failed": "失败",
+      "pending": "检查中…",
+      "files_one": "{{count}} 个文件",
+      "files_other": "{{count}} 个文件",
+      "latency": "{{ms}} 毫秒",
+      "pinned": "已固定",
+      "remember": "为本剧记住",
+      "back": "返回",
+      "forget": "忘记我的选择",
+      "needsProviderPlayer": "需要提供商自己的播放器",
+      "unsupportedFormat": "应用播放器无法播放的格式",
+      "embedOnly": "嵌入式播放器，不是流",
+      "stream": "流",
+      "servers": "服务器"
+    }
   },
   "detail": {
     "moreLikeThis": ""

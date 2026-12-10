@@ -1020,7 +1020,34 @@
       "cancel": "",
       "season": "Stagione {{number}}"
     },
-    "unavailable": "Questo server non è disponibile al momento"
+    "unavailable": "Questo server non è disponibile al momento",
+    "embedwave": {
+      "title": "Scegli un server",
+      "hint": "Ogni provider che ha risposto per questo titolo, con il suo file migliore.",
+      "sourceHint": "Scegli il file da riprodurre. L'app lo verifica prima di avviare.",
+      "loading": "Ricerca dei server…",
+      "loadingSources": "Lettura dei file di questo server…",
+      "noProviders": "Nessun server ha risposto per questo titolo.",
+      "noSources": "Questo server non ha file riproducibili.",
+      "loadFailed": "Impossibile leggere i file di questo server.",
+      "unavailable": "Non disponibile",
+      "timedOut": "Tempo scaduto",
+      "skipped": "Tempo esaurito",
+      "failed": "Non riuscito",
+      "pending": "Controllo…",
+      "files_one": "{{count}} file",
+      "files_other": "{{count}} file",
+      "latency": "{{ms}} ms",
+      "pinned": "Fissato",
+      "remember": "Ricorda per questa serie",
+      "back": "Indietro",
+      "forget": "Dimentica la mia scelta",
+      "needsProviderPlayer": "Richiede il player del provider",
+      "unsupportedFormat": "Un formato che il player dell'app non può riprodurre",
+      "embedOnly": "Un player incorporato, non uno stream",
+      "stream": "Stream",
+      "servers": "Server"
+    }
   },
   "detail": {
     "moreLikeThis": ""

@@ -12,7 +12,8 @@ smoke runs after the fixes.
 
 | Tier | Sources | How a title is found | Who resolves the stream | Where it plays |
 |---|---|---|---|---|
-| **Global (embed)** | BingeAPI, VidSrc, VidSrc.pk, VidLink, VixSrc, Vidfast, Aether, Vidrift, Vidnest, DeVideoSrc, Frembed, NontonGo, 2Embed, AutoEmbed, EmbedWave | No search. The app already has the TMDB id and builds the provider's embed URL from it | The provider's own player, inside the app's `<webview>` | The provider's player page |
+| **Global (embed)** | BingeAPI, VidSrc, VidSrc.pk, VidLink, VixSrc, Vidfast, Aether, Vidrift, Vidnest, DeVideoSrc, Frembed, NontonGo, 2Embed, AutoEmbed, EmbedWave (web) | No search. The app already has the TMDB id and builds the provider's embed URL from it | The provider's own player, inside the app's `<webview>` | The provider's player page |
+| **Global (native)** | EmbedWave | No search. The app asks `web.nxsha.app` for the provider catalog and the files each provider offers | The app's main process (catalog, ranking, stream verification) | The app's own local player |
 | **Anime** | HiAnime | Title search on the site, after an AniList lookup for the right season title | The app's main process (scrape, then de-obfuscate the embed config) | The app's own local player |
 | **Arabic (title-resolved)** | Cinemana, Akwam, AlooyTV, Wecima, Mycima, FaselHD, Shahid4u (Lodynet is switched off) | Title search on each site, because these sites have no TMDB id | The app's main process (search, match, map episodes, parse the stream) | The app's own local player (FaselHD: its player page in the webview, then the local player) |
 
@@ -23,6 +24,9 @@ resolves the title from the id in the URL.
 **Nothing swaps the source behind the user's back.** A resolver error, a dead
 host or a failing provider is shown as a diagnosis; a source that fails three
 times in a row is marked unavailable in the picker until its cooldown expires.
+
+**Two global sources are resolved natively.** EmbedWave has its own resolver
+(§1.6); `embedwave` keeps the provider's player as an explicit last resort.
 
 ---
 
@@ -77,10 +81,10 @@ one provider keyed by MAL (VidLink). A provider with a byte-identical mirror
 | **Vidnest** `vidnest` | `https://vidnest.fun/movie/{id}` | `https://vidnest.fun/tv/{id}/{season}/{episode}` | TMDB | none | anime route `https://vidnest.fun/anime/{anilistId}/{episode}/{sub\|dub}` |
 | **DeVideoSrc** `devideosrc` | `https://devideosrc.co/custom/movie/{id}` | `https://devideosrc.co/custom/serial/{id}/{season}/{episode}` | IMDb | `autoplay=1`, `muted=0`, `color=#<hex>` | progress is read from its own player object |
 | **Frembed** `frembed` | `https://frembed.rest/embed/movie/{id}` | `https://frembed.rest/embed/serie/{id}?sa={season}&epi={episode}` | TMDB | none | |
-| **NontonGo** `nontongo` | `https://nontongo.win/embed/movie/{id}` | `https://nontongo.win/embed/tv/{id}/{season}/{episode}` | TMDB or IMDb | none | 3 servers; anime route `/anime/{anilistId}/{episode}/play` |
+| **NontonGo** `nontongo` | `https://nontongo.win/embed/movie/{id}` | `https://nontongo.win/embed/tv/{id}/{season}/{episode}` | TMDB or IMDb | none | 1 live server of 3, and it loads VidNest; the other two answer 502/504 (2026-12-11). Anime route `/anime/{anilistId}/{episode}/play` |
 | **2Embed** `twoembed` | `https://2embed.cc/embed/{id}` | `https://2embed.cc/embedtv/{id}&s={season}&e={episode}` | TMDB | none | 4 servers; season/episode travel in the path |
 | **AutoEmbed** `autoembed` | `https://autoembed.me/movie/tmdb/{id}` | `https://autoembed.me/tv/tmdb/{id}-{season}-{episode}` | TMDB | none | shares its upstream with VidSrc |
-| **EmbedWave** `embedwave` | `https://embedwave.cc/embed/movie/{id}` | `https://embedwave.cc/embed/tv/{id}/{season}/{episode}` | TMDB | none | 3 backends, one of them dead |
+| **EmbedWave (web)** `embedwave` | `https://web.nxsha.app/embed/movie/{id}?server=awsply&disable_app_ad=true&disable_dl_button=true&autoplay=1` | `https://web.nxsha.app/embed/tv/{id}/{season}/{episode}?server=awsply&disable_app_ad=true&disable_dl_button=true&autoplay=1` | TMDB | none | last-resort fallback, never sandboxed. `embedwave.cc` is only a wrapper: it renders this iframe and forwards **no** query parameter (`server=` included), and its 4K backend `player.videasy.net` is DNS-dead. The native entry below is the real source |
 
 BingeAPI server numbers (`src/utils/sourceServers.mjs`): aldebaran 81, sirius 80,
 tarazed 94, markab 85, yildun 87, vega 86, mira 93, wezen 84, fomalhaut 82,
@@ -169,6 +173,58 @@ fullscreen, exactly as it is outside it. Esc is handled by the browser, and the
 host tells the guest's frames what happened so a player that reads
 `document.fullscreenElement` stays correct. A guest that still goes native (a
 frame the bridge did not reach) falls back to a CSS overlay.
+
+### 1.6 Native EmbedWave resolver (`web.nxsha.app`)
+
+`src/ipc/embedwave.js`, source id `embedwaveNative`. The provider's own player
+cannot be fixed from outside: its "Ready" badge mirrors a static `status`
+field, its order is a hard-coded priority, and it plays `sources[0]` after a
+language-only sort (a 360p file can win). So the app owns the source list.
+
+- **API.** `GET /api/servers` (provider catalog for a title) and
+  `GET /api/sources` (the files one provider offers). Both travel AES-256-CBC
+  encrypted in a `q` parameter (CryptoJS `Salted__` envelope, MD5 KDF, base64url
+  without padding). The key lives in the main process only; it is read from the
+  provider's bundle (with the shipped constant as a fallback) and re-read when a
+  response stops decrypting.
+- **Catalog.** Local embeds (`em-*`, third-party iframes), the cookie-gated
+  provider and disabled rows are dropped. Every other row is kept, including the
+  ones the provider marks `web_support: false`, because they return direct files
+  the app can play itself.
+- **Labels.** Resolution, file size, audio languages and release tags are parsed
+  from the free-text label (`Original Audio : 1080p - [NX]`,
+  `HubCloud | 1080p | 1.72 GB | WEB-DL`, `Purstream · pulse · 4K · VOSTFR`). A
+  segment that names a subtitle language (`Arabic sub`, `VOSTFR`) is not an audio
+  track.
+- **Ranking.** `1000 × resolution rank + 100 × audio match + 20 × best tag tier
+  + min(size, 5 GB) − min(latency, 4 s)`, tie-broken by the pinned provider, the
+  provider's own priority and the shorter label. The best tag tier counts once, so
+  a `BluRay HDR HEVC` label never outranks 4K by stacking.
+- **Health.** A per-provider EWMA of the resolve time (start 1.5 s, α = 0.3) is
+  kept in memory and mirrored to `embedwave.json` in userData. A transport
+  failure (timeout, HTTP error, unreadable payload) puts the provider in a
+  10-minute cooldown and the picker lists it as unavailable. A provider that
+  simply has nothing for this title is cached for that title only and stays
+  healthy for the next one.
+- **Sweep.** All providers are asked in parallel (6 at a time, 4 s each, 6 s for
+  the whole catalog) and the picker paints as answers arrive
+  (`embedwave-progress`).
+- **Verification.** The chosen stream is fetched with the exact headers the
+  local player will send. A refused referer is retried once with the provider
+  referer; an HTML answer means the URL is a landing page and the next candidate
+  is tried. When every candidate refuses, the resolver reports it instead of
+  starting a blank player.
+- **Not playable.** Landing pages that need the provider's own second hop
+  (`pixel.hubcloud.mov`, `hubcloud.mov/drive/…`, `pixeldrain.dev`), embedded
+  players and containers the app's player cannot demux (MKV, AVI) are returned
+  with a reason and never auto-picked.
+- **Pinning.** The picker can remember the chosen provider, resolution and audio
+  for the show (`preferredServerKey("embedwave", mediaKey)` in
+  `src/utils/sourceServerStore.js`). A pinned provider is asked first; when it
+  has no usable file the ranked list is used and the pin is kept.
+- **Headers.** `castle` needs `Referer: https://web.nxsha.app/` (403 without it,
+  403 with a foreign one); `mahalala` needs nothing. Every other provider is
+  probed, and the provider referer is applied when the first attempt is refused.
 
 ---
 
@@ -381,5 +437,6 @@ failure from a missing post.
 | Stream capture, downloads, pop-out, external player | `index.js`, `src/ipc/downloads.js`, `src/ipc/blockStats.js`, `src/ipc/player.js` |
 | HiAnime | `src/ipc/hianime.js` |
 | Source health, mirrors, availability | `src/ipc/sourceHealth.js`, `src/utils/sourceHealth.js`, `src/utils/sourceHealthState.mjs` |
+| Native EmbedWave resolver | `src/ipc/embedwave.js`, `src/utils/arabicSourceFlow.js` (`resolveSourceFlow`), `src/components/EmbedwaveSourcePicker.jsx`, `src/utils/sourceServerStore.js` |
 | Arabic tier | `src/ipc/arabicSources.js`, `arabicDomains.js`, `arabicCache.js`, `arabicHttp.js`, `arabicTitle.js`, `arabicMatch.js`, `arabicParsers.js`, `arabicHtml.js`, `arabicPlayer.js`, `src/utils/arabicSourceFlow.js`, `src/components/ArabicSourcePicker.jsx`, `src/components/ArabicSourceLoader.jsx` |
-| Endpoint evidence | `docs/SOURCES_AUDIT_REPORT.md` (2026-12-10), `docs/ARABIC_SOURCES_REPORT.md` (2026-12-03, superseded where the audit found drift) |
+| Endpoint evidence | `docs/SOURCES_AUDIT_REPORT.md` (2026-12-10), `docs/EMBEDWAVE_NXHSA_PLAN.md` (2026-12-11), `docs/ARABIC_SOURCES_REPORT.md` (2026-12-03, superseded where the audit found drift) |

@@ -24,7 +24,9 @@ import { serversParamFor } from "./sourceServers.mjs";
 //                      (mapped through SUB_LANG_MAPS)
 //   eventOrigin        origin the postMessage events are expected to come from
 //   async              URL is resolved at play time in the main process
-//   resolver           "hianime" | "arabic" (which main-process resolver)
+//   resolver           "hianime" | "arabic" | "embedwave" (which main-process
+//                      resolver; the last two are title-resolved and played in
+//                      the app's own player)
 //   noDownload         stream cannot be handed to the download manager
 //   noSubtitles        provider has no separate subtitle tracks
 //
@@ -378,19 +380,43 @@ export const PLAYER_SOURCES = [
       `https://autoembed.me/tv/tmdb/${id}-${season}-${ep}`,
   },
   {
-    id: "embedwave",
+    // Native resolver: the app asks web.nxsha.app for the provider catalog and
+    // the files each provider offers, ranks them itself and plays the best one
+    // in its own player (src/ipc/embedwave.js).
+    id: "embedwaveNative",
     group: "foreign",
     label: "EmbedWave",
     tag: null,
-    note: null,
+    note: "Quality picker",
+    resolver: "embedwave",
+    async: true,
+    supportsProgress: true,
+    skipResetGuard: true,
+    noDownload: true,
+    params: {},
+    movieUrl: () => "https://web.nxsha.app",
+    tvUrl: () => "https://web.nxsha.app",
+  },
+  {
+    // Last resort: the provider's own player. embedwave.cc only wraps this
+    // iframe and no longer forwards any query parameter, so the promo banner,
+    // the download button and the provider's inner sandbox are switched off
+    // here instead (docs/EMBEDWAVE_NXHSA_PLAN.md, Phase A).
+    id: "embedwave",
+    group: "foreign",
+    label: "EmbedWave (web)",
+    tag: null,
+    note: "Provider player",
     supportsProgress: true,
     progressViaFrames: true,
+    noSandbox: true,
     colorParam: null,
     langParam: null,
     params: {},
-    movieUrl: (id) => `https://embedwave.cc/embed/movie/${id}`,
+    movieUrl: (id) =>
+      `https://web.nxsha.app/embed/movie/${id}?server=awsply&disable_app_ad=true&disable_dl_button=true&autoplay=1`,
     tvUrl: (id, season, ep) =>
-      `https://embedwave.cc/embed/tv/${id}/${season}/${ep}`,
+      `https://web.nxsha.app/embed/tv/${id}/${season}/${ep}?server=awsply&disable_app_ad=true&disable_dl_button=true&autoplay=1`,
   },
   {
     id: "hianime",
@@ -423,6 +449,7 @@ export const NEEDS_INTERCEPT = [
   "nontongo",
   "twoembed",
   "autoembed",
+  "embedwaveNative",
   "embedwave",
   ...ARABIC_SOURCES.map((source) => source.id),
 ];
@@ -682,9 +709,16 @@ export const NON_ANIME_DEFAULT_SOURCE = "vidrift";
 export const sourceGroup = (sourceId) =>
   findSource(sourceId)?.group ?? "foreign";
 
-// Source is resolved by title in the main process (Arabic / general tier)
-export const sourceIsTitleResolved = (sourceId) =>
-  findSource(sourceId)?.resolver === "arabic";
+// Which main-process resolver a source uses ("arabic" | "embedwave" | null)
+export const sourceResolver = (sourceId) =>
+  findSource(sourceId)?.resolver ?? null;
+
+// Source is resolved in the main process and played in the app's own player
+// (Arabic tier, and the native EmbedWave resolver)
+export const sourceIsTitleResolved = (sourceId) => {
+  const resolver = sourceResolver(sourceId);
+  return resolver === "arabic" || resolver === "embedwave";
+};
 
 // Stream cannot be handed to the download manager (direct MP4/HLS with
 // per-source headers; the m3u8 interceptor never sees it)

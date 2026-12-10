@@ -189,6 +189,7 @@ export {
   sourceSkipsResetGuard,
   sourceIsAsync,
   sourceIsTitleResolved,
+  sourceResolver,
   sourceNoDownload,
   sourceNoSubtitles,
   sourceSupportsAnime,

@@ -15,9 +15,11 @@ import {
   sourceIsAsync,
   sourceIsDisabled,
   sourceIsTitleResolved,
+  sourceResolver,
   sourceNoDownload,
   sourceNoSandbox,
   sourceNoSubtitles,
+  sourceSkipsResetGuard,
   sourceProgressViaFrames,
   sourceSupportsAudioLang,
   sourceSupportsAnime,
@@ -149,13 +151,32 @@ test("adds the providers the audit verified live", () => {
     getSourceUrl("autoembed", "tv", 93405, 1, 2),
     "https://autoembed.me/tv/tmdb/93405-1-2",
   );
+  // embedwave.cc only wraps web.nxsha.app and forwards nothing, so the web
+  // fallback points at the provider itself with its promo chrome switched off
   assert.equal(
     getSourceUrl("embedwave", "tv", 93405, 1, 2),
-    "https://embedwave.cc/embed/tv/93405/1/2",
+    "https://web.nxsha.app/embed/tv/93405/1/2?server=awsply&disable_app_ad=true&disable_dl_button=true&autoplay=1",
   );
-  for (const id of ["nontongo", "twoembed", "autoembed", "embedwave"]) {
+  assert.equal(sourceNoSandbox("embedwave"), true);
+  for (const id of ["nontongo", "twoembed", "autoembed", "embedwaveNative", "embedwave"]) {
     assert.ok(NEEDS_INTERCEPT.includes(id), id);
   }
+});
+
+test("resolves EmbedWave natively instead of opening the provider's player", () => {
+  // the native entry never navigates anywhere: the main process resolves it
+  assert.equal(sourceIsAsync("embedwaveNative"), true);
+  assert.equal(sourceResolver("embedwaveNative"), "embedwave");
+  assert.equal(sourceIsTitleResolved("embedwaveNative"), true);
+  assert.equal(sourceNoDownload("embedwaveNative"), true);
+  assert.equal(sourceSupportsProgress("embedwaveNative"), true);
+  assert.equal(sourceSkipsResetGuard("embedwaveNative"), true);
+  assert.equal(sourceGroup("embedwaveNative"), "foreign");
+  assert.equal(getSourceUrl("embedwaveNative", "tv", 93405, 1, 2), "https://web.nxsha.app/");
+  // the web player stays a separate, last-resort entry
+  assert.equal(sourceIsTitleResolved("embedwave"), false);
+  assert.equal(sourceIsAsync("embedwave"), false);
+  assert.equal(sourceResolver("embedwave"), null);
 });
 
 test("falls back to a provider mirror on the same source id", () => {
@@ -220,6 +241,7 @@ test("walks the failover chain group by group without looping", () => {
   assert.equal(getNextSourceId("shahid4u", { type: "movie", isAnime: false }), "bingeapi");
   // the chain keeps walking inside the group
   assert.equal(getNextSourceId("vidrift", { type: "tv" }), "devideosrc");
+  assert.equal(getNextSourceId("autoembed", { type: "movie" }), "embedwaveNative");
   // nothing left after the last source
   assert.equal(getNextSourceId("embedwave", { type: "movie" }), null);
   // unknown ids start at the beginning of their group

@@ -1,5 +1,11 @@
 # Streambert — Independent Audit of the Source Layer (Global + Arabic)
 
+> **Follow-up (2026-12-11).** The global tier grew by one entry: EmbedWave is
+> now resolved natively (`embedwaveNative`), and the provider's own player stays
+> as an explicit last resort (`embedwave`). The picker therefore shows two
+> EmbedWave entries. Evidence and mechanisms: `docs/EMBEDWAVE_NXHSA_PLAN.md`
+> and `docs/SOURCES_REPORT.md` §1.6.
+
 Date: 2026-12-10. Branch `feat/player-sources`, working tree clean.
 **No repository file was modified.** The repo was read only; every probe ran from `/tmp/opencode/`
 and drove the app's own modules (`arabicHttp.js`, `arabicParsers.js`, `arabicMatch.js`,

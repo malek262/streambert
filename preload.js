@@ -82,6 +82,15 @@ contextBridge.exposeInMainWorld("electron", {
     ipcRenderer.invoke("set-arabic-player-video", args),
   // host-level probe of an embed provider's origin (DNS / TLS / 5xx only)
   checkSourceHealth: (url) => ipcRenderer.invoke("check-source-health", { url }),
+  // native EmbedWave resolver (provider catalog, ranked files, verified stream)
+  resolveEmbedwaveSource: (args) =>
+    ipcRenderer.invoke("resolve-embedwave-source", args),
+  // one provider answered: { type: "providers" | "provider", providers | provider }
+  onEmbedwaveProgress: (cb) => {
+    const h = (_, data) => cb(data);
+    ipcRenderer.on("embedwave-progress", h);
+    return () => ipcRenderer.removeListener("embedwave-progress", h);
+  },
   // lookup stages: "search" | "match" | "episodes" | "stream"
   onArabicProgress: (cb) => {
     const h = (_, data) => cb(data?.stage, data?.sourceId);

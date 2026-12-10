@@ -4171,6 +4171,58 @@ kbd {
     color: var(--text3);
 }
 
+/* Native EmbedWave server picker */
+.embedwave-picker__item--disabled,
+.embedwave-picker__item--disabled:hover {
+    opacity: 0.5;
+    cursor: not-allowed;
+    background: none;
+    border-color: transparent;
+    color: var(--text3);
+}
+
+.embedwave-picker__item--pinned {
+    border-color: var(--border);
+}
+
+.embedwave-picker__flag {
+    width: 28px;
+    height: 20px;
+    object-fit: cover;
+    border-radius: 4px;
+    flex-shrink: 0;
+    background: var(--surface3);
+}
+
+.embedwave-picker__flag--empty {
+    border: 1px solid var(--border);
+}
+
+.embedwave-picker__pin {
+    margin-inline-start: 8px;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--red);
+}
+
+.embedwave-picker__footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.embedwave-picker__remember {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text2);
+    cursor: pointer;
+}
+
 .player-no-progress-hint {
     position: absolute;
     bottom: 10px;

@@ -4,6 +4,11 @@
 // title. FaselHD is special: its m3u8 only exists inside a JW Player config the
 // player page builds at runtime, so the page is loaded in the webview first and
 // the config is read back from it.
+//
+// EmbedWave is resolved natively (src/ipc/embedwave.js): the main process owns
+// the provider catalog, ranks the files and verifies the stream, so the page
+// only starts the local player with what it was given.
+import { PLAYER_SOURCES } from "./playerSources.mjs";
 
 /**
  * Resolve a stream and start the local player for it.
@@ -46,6 +51,59 @@ export async function resolveArabicFlow(args, { startTime = 0 } = {}) {
     contentType: res.contentType || null,
     matched: res.matched || null,
   });
+}
+
+/**
+ * Resolve a stream for any title-resolved source and start the local player.
+ * The source's own `resolver` decides which main-process resolver is used, so
+ * the pages never have to branch on it.
+ * @param {object} args  resolver payload; `sourceId` picks the resolver
+ * @param {{startTime?: number}} [options]
+ */
+export async function resolveSourceFlow(args, options = {}) {
+  const source = PLAYER_SOURCES.find((entry) => entry.id === args?.sourceId);
+  if (source?.resolver === "embedwave") return resolveEmbedwaveFlow(args, options);
+  return resolveArabicFlow(args, options);
+}
+
+/**
+ * Resolve a stream with the native EmbedWave resolver.
+ * @param {object} args  resolve-embedwave-source payload
+ * @param {{startTime?: number}} [options]
+ */
+export async function resolveEmbedwaveFlow(args, { startTime = 0 } = {}) {
+  const api = window.electron;
+  if (!api?.resolveEmbedwaveSource) {
+    return { ok: false, error: "Resolver unavailable" };
+  }
+  const res = await api.resolveEmbedwaveSource(args);
+  if (!res) return { ok: false, error: "No response from resolver" };
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: res.error || "No stream found",
+      providers: res.providers || [],
+    };
+  }
+
+  const source = res.source;
+  const started = await startLocalPlayer({
+    url: source.url,
+    kind: source.type === "m3u8" ? "m3u8" : "mp4",
+    headers: source.headers || {},
+    followRedirects: true,
+    startTime,
+    qualities: res.qualities || null,
+    contentType: null,
+    matched: res.matched || null,
+  });
+  if (!started.ok) return { ...started, providers: res.providers || [] };
+  return {
+    ...started,
+    providers: res.providers || [],
+    provider: res.provider,
+    source,
+  };
 }
 
 async function startLocalPlayer({

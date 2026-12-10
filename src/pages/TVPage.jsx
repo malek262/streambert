@@ -38,6 +38,7 @@ import {
   CLEAN_USER_AGENT,
   sourceUsesCleanUa,
   sourceIsTitleResolved,
+  sourceResolver,
   sourceNoDownload,
   getGroupedSources,
   sourceIsDisabled,
@@ -105,14 +106,18 @@ import usePlayerSeek from "../utils/usePlayerSeek";
 import {
   getPreferredServer,
   setPreferredServer,
+  getPreferredSelection,
+  setPreferredSelection,
+  clearPreferredSelection,
 } from "../utils/sourceServerStore";
 import { usePlayerEvents } from "../utils/playerEvents";
 import { setPlayerGamepadActive } from "../utils/gamepadPlayerState";
 import HiAnimeLoader from "../components/HiAnimeLoader";
 import ArabicSourceLoader from "../components/ArabicSourceLoader";
 import ArabicSourcePicker from "../components/ArabicSourcePicker";
+import EmbedwaveSourcePicker from "../components/EmbedwaveSourcePicker";
 import {
-  resolveArabicFlow,
+  resolveSourceFlow,
   resolveWebviewStream,
 } from "../utils/arabicSourceFlow";
 
@@ -542,6 +547,10 @@ export default function TVPage({
   const pickedCandidateRef = useRef(null);
   const pendingWebviewHookRef = useRef(false);
   const expiredRetriesRef = useRef(0);
+  // Native EmbedWave: the provider catalog as it fills in, and its picker
+  const [embedwaveProviders, setEmbedwaveProviders] = useState([]);
+  const [embedwavePickerOpen, setEmbedwavePickerOpen] = useState(false);
+  const [embedwaveLoading, setEmbedwaveLoading] = useState(false);
   // Refs mirror the above so the resolve-effect can guard without stale closures
   const resolvingUrlRef = useRef(false);
   const resolvedPlayerUrlRef = useRef(null);
@@ -891,11 +900,13 @@ export default function TVPage({
     }
   }, [playerSource]);
 
-  // Resolve an async source: HiAnime, or a title-resolved Arabic provider
+  // Resolve an async source: HiAnime, or a title-resolved provider (Arabic
+  // tier, or the native EmbedWave resolver)
   useEffect(() => {
     if (!playing || !selectedEp) return;
     const epNum = selectedEp.episode_number;
     const isTitleResolved = sourceIsTitleResolved(playerSource);
+    const isEmbedwave = sourceResolver(playerSource) === "embedwave";
 
     if (!isAsync) return;
     // Use refs as guards
@@ -904,6 +915,10 @@ export default function TVPage({
     setResolvingUrl(true);
     setResolveError(null);
     setSourcePicker(null);
+    if (isEmbedwave) {
+      setEmbedwaveProviders([]);
+      setEmbedwaveLoading(true);
+    }
     const progressKey = `tv_${item.id}_s${selectedSeason}e${epNum}`;
     const startTime = storage.get("dlTime_" + progressKey) || 0;
     let mounted = true;
@@ -918,20 +933,35 @@ export default function TVPage({
     const run = async () => {
       try {
         if (isTitleResolved) {
-          const res = await resolveArabicFlow(
-            {
-              sourceId: playerSource,
-              type: "tv",
-              title,
-              originalTitle: d.original_name || null,
-              year: year || null,
-              season: selectedSeason,
-              episode: epNum,
-              candidate: pickedCandidateRef.current,
-            },
+          const res = await resolveSourceFlow(
+            isEmbedwave
+              ? {
+                  sourceId: playerSource,
+                  mode: "auto",
+                  type: "tv",
+                  tmdbId: item.id,
+                  season: selectedSeason,
+                  episode: epNum,
+                  audioLang: originalAudioLang || "original",
+                  pin: getPreferredSelection(playerSource, mediaKeyForServer),
+                }
+              : {
+                  sourceId: playerSource,
+                  type: "tv",
+                  title,
+                  originalTitle: d.original_name || null,
+                  year: year || null,
+                  season: selectedSeason,
+                  episode: epNum,
+                  candidate: pickedCandidateRef.current,
+                },
             { startTime },
           );
           if (!mounted) return;
+          if (res.providers) {
+            setEmbedwaveProviders(res.providers);
+            setEmbedwaveLoading(false);
+          }
           if (res.needsPicker) {
             setSourcePicker(res.candidates);
             return;
@@ -999,6 +1029,29 @@ export default function TVPage({
     };
   }, [playing, selectedEp, playerSource, selectedSeason, dubMode, pickNonce]);
 
+  // The native EmbedWave resolver paints its provider list as answers arrive
+  useEffect(() => {
+    if (!playing || sourceResolver(playerSource) !== "embedwave") return;
+    const off = window.electron?.onEmbedwaveProgress?.((entry) => {
+      if (!entry) return;
+      if (entry.type === "providers") {
+        setEmbedwaveProviders(entry.providers || []);
+        return;
+      }
+      const provider = entry.provider;
+      if (!provider?.id) return;
+      setEmbedwaveProviders((prev) => {
+        const next = prev.some((item) => item.id === provider.id)
+          ? prev.map((item) => (item.id === provider.id ? provider : item))
+          : [...prev, provider];
+        return next;
+      });
+    });
+    return () => {
+      if (typeof off === "function") off();
+    };
+  }, [playing, playerSource]);
+
   // Stream tokens expire (24 h / ~6 h / IP-bound): when the origin starts
   // rejecting the media request, resolve again instead of leaving a dead player.
   useEffect(() => {
@@ -1055,6 +1108,115 @@ export default function TVPage({
     setResolveError(null);
     setPickNonce((n) => n + 1);
   }, []);
+
+  // ── Native EmbedWave: server picker ────────────────────────────────────────
+  const embedwaveArgs = useCallback(
+    (extra = {}) => ({
+      sourceId: playerSource,
+      type: "tv",
+      tmdbId: item.id,
+      season: selectedSeason,
+      episode: selectedEp?.episode_number,
+      audioLang: originalAudioLang || "original",
+      ...extra,
+    }),
+    [
+      playerSource,
+      item.id,
+      selectedSeason,
+      selectedEp?.episode_number,
+      originalAudioLang,
+    ],
+  );
+
+  const handleOpenEmbedwavePicker = useCallback(async () => {
+    setShowSourceMenu(false);
+    setEmbedwavePickerOpen(true);
+    if (embedwaveProviders.length) return;
+    setEmbedwaveLoading(true);
+    try {
+      const res = await window.electron?.resolveEmbedwaveSource?.(
+        embedwaveArgs({ mode: "providers" }),
+      );
+      if (res?.ok) setEmbedwaveProviders(res.providers || []);
+    } catch {
+      // the picker shows the empty state
+    } finally {
+      setEmbedwaveLoading(false);
+    }
+  }, [embedwaveArgs, embedwaveProviders.length]);
+
+  const handleLoadEmbedwaveSources = useCallback(
+    async (provider) => {
+      const res = await window.electron?.resolveEmbedwaveSource?.(
+        embedwaveArgs({
+          mode: "sources",
+          provider: provider.id,
+          providerName: provider.name,
+        }),
+      );
+      return res || { ok: false, error: t("sources.embedwave.loadFailed") };
+    },
+    [embedwaveArgs, t],
+  );
+
+  const handlePickEmbedwaveSource = useCallback(
+    async ({ provider, source, remember }) => {
+      setEmbedwavePickerOpen(false);
+      resetPlayerState();
+      resolvingUrlRef.current = true;
+      setResolvingUrl(true);
+      const progressKey = `tv_${item.id}_s${selectedSeason}e${selectedEp?.episode_number}`;
+      const startTime = storage.get("dlTime_" + progressKey) || 0;
+      try {
+        const res = await resolveSourceFlow(
+          embedwaveArgs({
+            mode: "pick",
+            provider: provider.id,
+            providerName: provider.name,
+            url: source.url,
+          }),
+          { startTime },
+        );
+        if (!res.ok) {
+          setResolveError(res.error || t("tv.errors.notFoundOnSource"));
+          return;
+        }
+        if (remember) {
+          setPreferredSelection(playerSource, mediaKeyForServer, {
+            provider: provider.id,
+            resolution: source.resolution ?? null,
+            audio: source.audio?.[0] ?? null,
+          });
+        }
+        setMatchedSource(
+          res.matched ? { ...res.matched, source: playerSource } : null,
+        );
+        resolvedPlayerUrlRef.current = res.playerUrl;
+        setResolvedPlayerUrl(res.playerUrl);
+      } catch (e) {
+        setResolveError(e?.message || t("tv.errors.generic"));
+      } finally {
+        resolvingUrlRef.current = false;
+        setResolvingUrl(false);
+      }
+    },
+    [
+      embedwaveArgs,
+      item.id,
+      mediaKeyForServer,
+      playerSource,
+      resetPlayerState,
+      selectedEp?.episode_number,
+      selectedSeason,
+      t,
+    ],
+  );
+
+  const handleForgetEmbedwavePin = useCallback(() => {
+    clearPreferredSelection(playerSource, mediaKeyForServer);
+    setEmbedwavePickerOpen(false);
+  }, [playerSource, mediaKeyForServer]);
 
   useEffect(() => {
     if (!window.electron) return;
@@ -2323,7 +2485,7 @@ export default function TVPage({
                       borderRadius: "inherit",
                     }}
                   >
-                    {sourceIsTitleResolved(playerSource) ? (
+                    {sourceResolver(playerSource) === "arabic" ? (
                       <ArabicSourceLoader
                         playerStarting={!resolvingUrl && !!resolvedPlayerUrl}
                       />
@@ -2768,6 +2930,15 @@ export default function TVPage({
                       title={t("tv.player.toggleSubDub")}
                     >
                       {dubMode === "sub" ? t("tv.player.sub") : t("tv.player.dub")}
+                    </button>
+                  )}
+                  {sourceResolver(playerSource) === "embedwave" && (
+                    <button
+                      className="player-overlay-btn"
+                      onClick={handleOpenEmbedwavePicker}
+                      title={t("sources.embedwave.servers")}
+                    >
+                      {t("sources.embedwave.servers")}
                     </button>
                   )}
                   {matchedSource?.title && (
@@ -3241,6 +3412,18 @@ export default function TVPage({
           }
           onPick={handlePickCandidate}
           onClose={() => setSourcePicker(null)}
+        />
+      )}
+
+      {embedwavePickerOpen && (
+        <EmbedwaveSourcePicker
+          providers={embedwaveProviders}
+          loading={embedwaveLoading}
+          pin={getPreferredSelection(playerSource, mediaKeyForServer)}
+          onLoadSources={handleLoadEmbedwaveSources}
+          onPickSource={handlePickEmbedwaveSource}
+          onForget={handleForgetEmbedwavePin}
+          onClose={() => setEmbedwavePickerOpen(false)}
         />
       )}
 

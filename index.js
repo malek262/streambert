@@ -49,6 +49,7 @@ const hianimeIpc = require("./src/ipc/hianime");
 const arabicSourcesIpc = require("./src/ipc/arabicSources");
 const arabicPlayerIpc = require("./src/ipc/arabicPlayer");
 const sourceHealthIpc = require("./src/ipc/sourceHealth");
+const embedwaveIpc = require("./src/ipc/embedwave");
 const mdblistIpc = require("./src/ipc/mdblist");
 const imdbIpc = require("./src/ipc/imdb");
 const playerIpc = require("./src/ipc/player");
@@ -116,6 +117,9 @@ const BLOCKED_HOSTS = [
   "*://hubeamily.com/*",
   "*://*.hubeamily.com/*",
   "*://llvpn.com/*",
+  // nxsha's popunder (the bundle gates it behind a flag it then discards)
+  "*://hai8g.com/*",
+  "*://*.hai8g.com/*",
   "*://americanacademyofthermology.org/*",
   "*://d2pf0ys5xus6n.cloudfront.net/*",
   "*://gillyspencie.com/*",
@@ -711,6 +715,7 @@ subtitlesIpc.register({
 hianimeIpc.register();
 arabicSourcesIpc.register();
 sourceHealthIpc.register();
+embedwaveIpc.register();
 mdblistIpc.register();
 imdbIpc.register();
 arabicPlayerIpc.setExpiredHandler((payload) => {

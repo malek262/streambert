@@ -1351,7 +1351,34 @@
       "cancel": "Cancel",
       "season": "Season {{number}}"
     },
-    "unavailable": "This server is unavailable right now"
+    "unavailable": "This server is unavailable right now",
+    "embedwave": {
+      "title": "Choose a server",
+      "hint": "Every provider that answered for this title, with the best file it offers.",
+      "sourceHint": "Pick the file to play. The app checks it before it starts.",
+      "loading": "Looking for servers…",
+      "loadingSources": "Reading this server's files…",
+      "noProviders": "No server answered for this title.",
+      "noSources": "This server has no playable file.",
+      "loadFailed": "Could not read this server's files.",
+      "unavailable": "Unavailable",
+      "timedOut": "Timed out",
+      "skipped": "Out of time",
+      "failed": "Failed",
+      "pending": "Checking…",
+      "files_one": "{{count}} file",
+      "files_other": "{{count}} files",
+      "latency": "{{ms}} ms",
+      "pinned": "Pinned",
+      "remember": "Remember for this show",
+      "back": "Back",
+      "forget": "Forget my choice",
+      "needsProviderPlayer": "Needs the provider's own player",
+      "unsupportedFormat": "A format the app's player cannot play",
+      "embedOnly": "An embedded player, not a stream",
+      "stream": "Stream",
+      "servers": "Servers"
+    }
   },
   "ratings": {
     "loading": "Loading ratings…",

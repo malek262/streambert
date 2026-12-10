@@ -1020,7 +1020,34 @@
       "cancel": "",
       "season": "Saison {{number}}"
     },
-    "unavailable": "Ce serveur est indisponible pour le moment"
+    "unavailable": "Ce serveur est indisponible pour le moment",
+    "embedwave": {
+      "title": "Choisir un serveur",
+      "hint": "Chaque fournisseur qui a répondu pour ce titre, avec son meilleur fichier.",
+      "sourceHint": "Choisis le fichier à lire. L'application le vérifie avant de démarrer.",
+      "loading": "Recherche des serveurs…",
+      "loadingSources": "Lecture des fichiers de ce serveur…",
+      "noProviders": "Aucun serveur n'a répondu pour ce titre.",
+      "noSources": "Ce serveur n'a aucun fichier lisible.",
+      "loadFailed": "Impossible de lire les fichiers de ce serveur.",
+      "unavailable": "Indisponible",
+      "timedOut": "Délai dépassé",
+      "skipped": "Plus de temps",
+      "failed": "Échec",
+      "pending": "Vérification…",
+      "files_one": "{{count}} fichier",
+      "files_other": "{{count}} fichiers",
+      "latency": "{{ms}} ms",
+      "pinned": "Épinglé",
+      "remember": "Mémoriser pour cette série",
+      "back": "Retour",
+      "forget": "Oublier mon choix",
+      "needsProviderPlayer": "Nécessite le lecteur du fournisseur",
+      "unsupportedFormat": "Un format que le lecteur de l'application ne peut pas lire",
+      "embedOnly": "Un lecteur intégré, pas un flux",
+      "stream": "Flux",
+      "servers": "Serveurs"
+    }
   },
   "detail": {
     "moreLikeThis": ""

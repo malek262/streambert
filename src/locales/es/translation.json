@@ -1020,7 +1020,34 @@
       "cancel": "",
       "season": "Temporada {{number}}"
     },
-    "unavailable": "Este servidor no está disponible ahora"
+    "unavailable": "Este servidor no está disponible ahora",
+    "embedwave": {
+      "title": "Elegir un servidor",
+      "hint": "Cada proveedor que respondió para este título, con su mejor archivo.",
+      "sourceHint": "Elige el archivo para reproducir. La app lo comprueba antes de empezar.",
+      "loading": "Buscando servidores…",
+      "loadingSources": "Leyendo los archivos de este servidor…",
+      "noProviders": "Ningún servidor respondió para este título.",
+      "noSources": "Este servidor no tiene ningún archivo reproducible.",
+      "loadFailed": "No se pudieron leer los archivos de este servidor.",
+      "unavailable": "No disponible",
+      "timedOut": "Tiempo agotado",
+      "skipped": "Sin tiempo",
+      "failed": "Falló",
+      "pending": "Comprobando…",
+      "files_one": "{{count}} archivo",
+      "files_other": "{{count}} archivos",
+      "latency": "{{ms}} ms",
+      "pinned": "Fijado",
+      "remember": "Recordar para esta serie",
+      "back": "Atrás",
+      "forget": "Olvidar mi elección",
+      "needsProviderPlayer": "Necesita el reproductor del proveedor",
+      "unsupportedFormat": "Un formato que el reproductor de la app no puede reproducir",
+      "embedOnly": "Un reproductor incrustado, no un flujo",
+      "stream": "Flujo",
+      "servers": "Servidores"
+    }
   },
   "detail": {
     "moreLikeThis": ""
