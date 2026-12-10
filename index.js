@@ -41,6 +41,7 @@ const _bench = (label) =>
 const blockStats = require("./src/ipc/blockStats");
 const siteTweaks = require("./src/ipc/siteTweaks");
 const playerGuards = require("./src/ipc/playerGuards");
+const fullscreenBridge = require("./src/ipc/fullscreenBridge");
 const storageIpc = require("./src/ipc/storage");
 const downloadsIpc = require("./src/ipc/downloads");
 const subtitlesIpc = require("./src/ipc/subtitles");
@@ -642,6 +643,11 @@ function createWindow() {
         siteTweaks.attach(wc);
         // Neutralize popup-gated click shields in every frame
         playerGuards.attach(wc);
+        // Route the guest's fullscreen requests to the app, which fullscreens
+        // the player wrapper so its own overlays stay visible.
+        fullscreenBridge.attach(wc, (want) =>
+          mainWindow.webContents.send("webview-fullscreen-request", { want }),
+        );
       }
     } catch {}
 

@@ -35,7 +35,6 @@ import {
   isAnimeContent,
   ANIME_DEFAULT_SOURCE,
   NON_ANIME_DEFAULT_SOURCE,
-  NEEDS_INTERCEPT,
   CLEAN_USER_AGENT,
   sourceUsesCleanUa,
   sourceIsTitleResolved,
@@ -1983,29 +1982,71 @@ export default function TVPage({
     storage.set("downloaderFolder", folder);
   }, []);
 
-  // Intercept fullscreen requests from embedded players (vidsrc / 2embed use
-  // the native Fullscreen API which would otherwise fullscreen the entire app).
-  // Videasy and HiAnime handle fullscreen internally via CSS, skip those.
+  // ── Fullscreen ────────────────────────────────────────────────────────────
+  // The app owns fullscreen: the player wrapper is the fullscreen element, so
+  // everything the app draws over the provider's video stays visible (the Next
+  // Up prompt, the skip buttons, the subtitle layer and its panel). A provider's
+  // own fullscreen button reaches the app through the fullscreen bridge; a guest
+  // that still goes native (a frame the bridge did not reach) falls back to the
+  // CSS overlay.
   useEffect(() => {
-    if (!playing) return;
-    if (!NEEDS_INTERCEPT.includes(playerSource)) return;
-    const enterH = window.electron?.onWebviewEnterFullscreen?.(() => {
-      // requestFullscreen() is rejected when Electron is already in fullscreen -> use css overlay
-      setPlayerFullscreen(true);
-      document.documentElement.setAttribute("data-player-fullscreen", "1");
-    });
+    if (!playing) return undefined;
+    const mark = (on) => {
+      setPlayerFullscreen(on);
+      if (on) document.documentElement.setAttribute("data-player-fullscreen", "1");
+      else document.documentElement.removeAttribute("data-player-fullscreen");
+    };
+    const enterH = window.electron?.onWebviewEnterFullscreen?.(() => mark(true));
     const leaveH = window.electron?.onWebviewLeaveFullscreen?.(() => {
-      setPlayerFullscreen(false);
-      document.documentElement.removeAttribute("data-player-fullscreen");
+      mark(false);
       if (document.fullscreenElement) document.exitFullscreen?.();
+    });
+    const requestH = window.electron?.onWebviewFullscreenRequest?.(({ want }) => {
+      const wrap = playerWrapRef.current;
+      if (!wrap) return;
+      if (!want) {
+        if (document.fullscreenElement) document.exitFullscreen?.();
+        else mark(false);
+        return;
+      }
+      if (document.fullscreenElement === wrap) return;
+      if (typeof wrap.requestFullscreen !== "function") {
+        mark(true);
+        return;
+      }
+      try {
+        const result = wrap.requestFullscreen();
+        if (result && typeof result.then === "function") {
+          result.then(() => mark(true)).catch(() => mark(true));
+        } else mark(true);
+      } catch {
+        mark(true);
+      }
     });
     return () => {
       if (enterH) window.electron?.offWebviewEnterFullscreen?.(enterH);
       if (leaveH) window.electron?.offWebviewLeaveFullscreen?.(leaveH);
-      // Clean up attribute if component unmounts while fullscreen
+      if (requestH) window.electron?.offWebviewFullscreenRequest?.(requestH);
       document.documentElement.removeAttribute("data-player-fullscreen");
     };
-  }, [playing, playerSource]);
+  }, [playing]);
+
+  // Keep the app in step with the browser: Esc leaves fullscreen without the
+  // guest asking for it, and the guest's frames have to be told.
+  useEffect(() => {
+    const onChange = () => {
+      const active = !!document.fullscreenElement;
+      setPlayerFullscreen(active);
+      if (active)
+        document.documentElement.setAttribute("data-player-fullscreen", "1");
+      else document.documentElement.removeAttribute("data-player-fullscreen");
+      const id = webviewRef.current?.getWebContentsId?.() ?? null;
+      if (id != null)
+        window.electron?.syncGuestFullscreen?.({ webContentsId: id, active });
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
 
   // ── PiP pop-out: navigate main webview away so only one stream is active ──
   useEffect(() => {

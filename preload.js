@@ -122,6 +122,17 @@ contextBridge.exposeInMainWorld("electron", {
   },
   offWebviewLeaveFullscreen: (h) =>
     ipcRenderer.removeListener("webview-leave-fullscreen", h),
+  // The guest asks the app to enter / leave fullscreen (fullscreen bridge)
+  onWebviewFullscreenRequest: (cb) => {
+    const h = (_, data) => cb(data);
+    ipcRenderer.on("webview-fullscreen-request", h);
+    return h;
+  },
+  offWebviewFullscreenRequest: (h) =>
+    ipcRenderer.removeListener("webview-fullscreen-request", h),
+  // Tell the guest's frames what the host's fullscreen state is
+  syncGuestFullscreen: (args) =>
+    ipcRenderer.invoke("sync-guest-fullscreen", args),
 
   // Block stats
   onBlockedUpdate: (cb) => {

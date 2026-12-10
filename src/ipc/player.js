@@ -1149,6 +1149,51 @@ function register(getMainWindow, { writeSecretMigration }) {
     }
   });
 
+  // ── Tell the guest's frames what the host's fullscreen state is ───────────
+  // The app owns fullscreen (the player wrapper is the fullscreen element), so
+  // a player that reads document.fullscreenElement has to be told when the
+  // host entered or left it, for instance after Esc.
+  ipcMain.handle(
+    "sync-guest-fullscreen",
+    async (_, { webContentsId, active = false } = {}) => {
+      try {
+        const { webContents } = require("electron");
+        const wc = webContents.fromId(webContentsId);
+        if (!wc || wc.isDestroyed()) return { ok: false };
+        const frames = wc.mainFrame?.framesInSubtree?.length
+          ? wc.mainFrame.framesInSubtree
+          : (() => {
+              const list = [];
+              const collect = (frame) => {
+                list.push(frame);
+                for (const child of frame.frames || []) collect(child);
+              };
+              if (wc.mainFrame) collect(wc.mainFrame);
+              return list;
+            })();
+        const JS = `
+          (() => {
+            const state = window.__streambertFullscreen;
+            if (state && typeof state.sync === "function") {
+              state.sync(${active ? "true" : "false"});
+              return true;
+            }
+            return false;
+          })()
+        `;
+        for (const frame of frames) {
+          try {
+            if (frame.isDestroyed?.() || frame.detached) continue;
+            await frame.executeJavaScript(JS);
+          } catch {}
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
+    },
+  );
+
   // ── Switch the provider's own captions off / on ───────────────────────────
   // The app draws its own subtitles, so the provider's track has to go or the
   // viewer sees two sets of lines. No provider documents a "subtitles off" URL

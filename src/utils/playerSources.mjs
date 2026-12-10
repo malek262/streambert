@@ -329,8 +329,10 @@ export const PLAYER_SOURCES = [
   ...ARABIC_SOURCES,
 ];
 
-// Sources that use the native Fullscreen API and therefore need the app to
-// intercept enter/leave-html-full-screen and fullscreen the player wrapper.
+// Sources known to fullscreen through the native Fullscreen API. The app now
+// owns fullscreen for every source (src/ipc/fullscreenBridge.js routes a
+// guest's request to the host, which fullscreens the player wrapper), so this
+// list only records which providers would otherwise take the whole window.
 export const NEEDS_INTERCEPT = [
   "bingeapi",
   "vidsrc",

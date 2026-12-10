@@ -747,6 +747,28 @@ found itself.
   subtitles are not drawn there (the panel says so). Subtitles burned into the
   video cannot be switched off by anyone.
 
+**Fullscreen is owned by the app (reported 2026-12-10).** The owner reported
+that the Next Up prompt was invisible in fullscreen and reappeared only after
+leaving it. The cause: a provider that fullscreens its own `<video>` through the
+Fullscreen API puts that video in the window's top layer, and everything the
+host page draws (the prompt, the skip buttons, the subtitle layer) disappears
+behind it. The app used to react to `enter-html-full-screen` with a CSS overlay,
+and only for a hard-coded list of sources.
+
+- Every frame of a player guest now gets a **fullscreen bridge**
+  (`src/ipc/fullscreenBridge.js`): `requestFullscreen` and `exitFullscreen`
+  (plus the vendor variants) are wrapped, the request is reported to the main
+  process as a console message, and the frame's own state is kept coherent
+  (`document.fullscreenElement` and a synthetic `fullscreenchange`) so a player
+  that reads them still behaves correctly. The native API is never called.
+- The **player wrapper is the fullscreen element**, so the app's overlays are
+  drawn above the provider's video in fullscreen exactly as they are outside
+  it. Esc is handled by the browser, and the host tells the guest's frames what
+  happened (`sync-guest-fullscreen`).
+- A guest that still goes native (a frame the bridge did not reach) keeps the
+  old CSS-overlay fallback, now for every source instead of a list.
+- The subtitle button is therefore reachable in fullscreen as designed.
+
 **What remains open.** The structurally correct answer for original Korean
 audio is a title-resolved Asian site, and kisskh.co is the only live candidate
 with a real API. Its stream and subtitle endpoints are gated behind the `kkey`
