@@ -48,6 +48,7 @@ const subtitlesIpc = require("./src/ipc/subtitles");
 const hianimeIpc = require("./src/ipc/hianime");
 const arabicSourcesIpc = require("./src/ipc/arabicSources");
 const arabicPlayerIpc = require("./src/ipc/arabicPlayer");
+const sourceHealthIpc = require("./src/ipc/sourceHealth");
 const mdblistIpc = require("./src/ipc/mdblist");
 const imdbIpc = require("./src/ipc/imdb");
 const playerIpc = require("./src/ipc/player");
@@ -709,6 +710,7 @@ subtitlesIpc.register({
 });
 hianimeIpc.register();
 arabicSourcesIpc.register();
+sourceHealthIpc.register();
 mdblistIpc.register();
 imdbIpc.register();
 arabicPlayerIpc.setExpiredHandler((payload) => {

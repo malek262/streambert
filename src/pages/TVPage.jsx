@@ -40,7 +40,9 @@ import {
   sourceIsTitleResolved,
   sourceNoDownload,
   getGroupedSources,
-  getNextSourceId,
+  sourceIsDisabled,
+  sourceAltHosts,
+  urlWithHost,
 } from "../utils/api";
 import {
   BookmarkIcon,
@@ -72,10 +74,12 @@ import { useMediaRatings } from "../utils/mdblist";
 import {
   storage,
   STORAGE_KEYS,
-  getFailoverSource,
-  setFailoverSource,
-  clearFailoverSource,
 } from "../utils/storage";
+import {
+  isSourceUnavailable,
+  recordSourceFailure,
+  recordSourceSuccess,
+} from "../utils/sourceHealth";
 import { useAutoplay } from "../utils/useAutoplay";
 import { fetchAniSkipTimings } from "../utils/aniSkip";
 import {
@@ -514,7 +518,9 @@ export default function TVPage({
   // A source can disappear between releases (e.g. a dead provider domain):
   // fall back to the default instead of rendering an empty player.
   useEffect(() => {
-    if (PLAYER_SOURCES.some((s) => s.id === playerSource)) return;
+    const src = PLAYER_SOURCES.find((s) => s.id === playerSource);
+    // Unknown or switched-off sources fall back to the default one
+    if (src && !src.disabled) return;
     setPlayerSource(NON_ANIME_DEFAULT_SOURCE);
     storage.set("playerSource", NON_ANIME_DEFAULT_SOURCE);
   }, [playerSource]);
@@ -525,6 +531,10 @@ export default function TVPage({
   const [resolvedPlayerUrl, setResolvedPlayerUrl] = useState(null);
   const [resolvingUrl, setResolvingUrl] = useState(false);
   const [resolveError, setResolveError] = useState(null);
+  // A provider mirror used because the primary host failed its health check
+  const [hostOverride, setHostOverride] = useState(null);
+  // The provider's host failed its health check: nothing is loaded
+  const [unhealthyHost, setUnhealthyHost] = useState(false);
   // Title-resolved sources: disambiguation candidates + the title actually matched
   const [sourcePicker, setSourcePicker] = useState(null);
   const [matchedSource, setMatchedSource] = useState(null);
@@ -885,19 +895,7 @@ export default function TVPage({
   useEffect(() => {
     if (!playing || !selectedEp) return;
     const epNum = selectedEp.episode_number;
-    const epKey = `tv_${item.id}_s${selectedSeason}_e${epNum}_${dubMode}`;
     const isTitleResolved = sourceIsTitleResolved(playerSource);
-
-    // Auto-failover: if a previous attempt taught us this source lacks the
-    // episode, skip straight to the cached fallback source.
-    if (isAsync) {
-      const cached = getFailoverSource(epKey);
-      if (cached && cached !== playerSource) {
-        resetPlayerState();
-        setPlayerSource(cached);
-        return;
-      }
-    }
 
     if (!isAsync) return;
     // Use refs as guards
@@ -910,16 +908,11 @@ export default function TVPage({
     const startTime = storage.get("dlTime_" + progressKey) || 0;
     let mounted = true;
 
-    const failOver = (message) => {
+    // A resolver error is a diagnosis, never a reason to open another server
+    // behind the user's back: they see what went wrong and pick themselves.
+    const fail = (message) => {
       if (!mounted) return;
-      const next = getNextSourceId(playerSource, { type: "tv", isAnime });
-      if (next) {
-        setFailoverSource(epKey, next);
-        resetPlayerState();
-        setPlayerSource(next);
-      } else {
-        setResolveError(message || t("tv.errors.notFoundOnSource"));
-      }
+      setResolveError(message || t("tv.errors.notFoundOnSource"));
     };
 
     const run = async () => {
@@ -944,11 +937,10 @@ export default function TVPage({
             return;
           }
           if (!res.ok) {
-            failOver(res.error);
+            fail(res.error);
             return;
           }
           pickedCandidateRef.current = null;
-          clearFailoverSource(epKey);
           setMatchedSource(
             res.matched ? { ...res.matched, source: playerSource } : null,
           );
@@ -972,7 +964,6 @@ export default function TVPage({
         });
         if (!mounted) return;
         if (res?.ok && res.url) {
-          clearFailoverSource(epKey);
           if (res.isDirectMp4 !== undefined) {
             const player = await window.electron.setPlayerVideo({
               url: res.url,
@@ -990,7 +981,7 @@ export default function TVPage({
             setResolvedPlayerUrl(res.url);
           }
         } else {
-          failOver(res?.error || t("tv.errors.episodeNotFound"));
+          fail(res?.error || t("tv.errors.episodeNotFound"));
         }
       } catch (e) {
         if (mounted) setResolveError(e?.message || t("tv.errors.generic"));
@@ -1233,6 +1224,7 @@ export default function TVPage({
   const originalAudioLang = (details || item).original_language || null;
 
   const playerDirectUrl = useMemo(() => {
+    let url = null;
     if (isAnime && sourceSupportsAnime(playerSource)) {
       // Wait for AniList data instead of loading the wrong (TMDB) route first
       if (anilistLoading) return null;
@@ -1240,26 +1232,32 @@ export default function TVPage({
         (s) => s.seasonNum === selectedSeason,
       );
       const anilistId = seasonEntry?.id ?? (anilistData?.id || null);
-      const animeUrl = getAnimeSourceUrl(
+      url = getAnimeSourceUrl(
         playerSource,
         anilistId,
         selectedEp?.episode_number,
         dubMode,
+        {},
+        anilistData?.idMal ?? null,
       );
-      if (animeUrl) return animeUrl;
     }
-    return getSourceUrl(
-      playerSource,
-      "tv",
-      srcId.id,
-      playerEp.season,
-      playerEp.episode,
-      {},
-      playerAccentColor,
-      playerSubLang,
-      preferredServer,
-      originalAudioLang,
-    );
+    if (!url) {
+      url = getSourceUrl(
+        playerSource,
+        "tv",
+        srcId.id,
+        playerEp.season,
+        playerEp.episode,
+        {},
+        playerAccentColor,
+        playerSubLang,
+        preferredServer,
+        originalAudioLang,
+      );
+    }
+    if (!url) return null;
+    // A provider mirror that answered the health check when the primary did not
+    return hostOverride ? urlWithHost(url, hostOverride) : url;
   }, [
     isAnime,
     playerSource,
@@ -1275,6 +1273,7 @@ export default function TVPage({
     playerSubLang,
     preferredServer,
     originalAudioLang,
+    hostOverride,
   ]);
 
   // ── Memoized current season episodes ──────────────────────────────────────
@@ -1533,8 +1532,22 @@ export default function TVPage({
     const wv = webviewRef.current;
     if (!wv) return;
     const done = () => setWebviewLoading(false);
-    wv.addEventListener("did-finish-load", done);
-    wv.addEventListener("did-fail-load", done);
+    const onLoad = () => {
+      recordSourceSuccess(playerSource);
+      done();
+    };
+    const onFail = (event) => {
+      // Sub-frame and cancelled navigations say nothing about the provider.
+      if (event?.isMainFrame !== false && event?.errorCode !== -3) {
+        recordSourceFailure(
+          playerSource,
+          event?.errorDescription || `ERR ${event?.errorCode ?? "?"}`,
+        );
+      }
+      done();
+    };
+    wv.addEventListener("did-finish-load", onLoad);
+    wv.addEventListener("did-fail-load", onFail);
 
     // Poll up to 30s for video duration (metadata may load after buffering starts).
     // Only needed for AniSkip markers on async (anime) sources.
@@ -1560,11 +1573,52 @@ export default function TVPage({
         }, 1000);
 
     return () => {
-      wv.removeEventListener("did-finish-load", done);
-      wv.removeEventListener("did-fail-load", done);
+      wv.removeEventListener("did-finish-load", onLoad);
+      wv.removeEventListener("did-fail-load", onFail);
       clearInterval(pollDuration);
     };
   }, [playing, playerSource, isAsync, item.id, selectedEp?.episode_number]);
+
+  // Health-check the provider's host before loading it. These domains rotate;
+  // a dead host must show up as unavailable instead of silently swapping the
+  // user to another server. Only host-level failures count (DNS / TLS / 5xx):
+  // a bot check or a 403 means the host is alive.
+  useEffect(() => {
+    setUnhealthyHost(false);
+  }, [playerSource, playerDirectUrl]);
+
+  useEffect(() => {
+    if (!playing || isAsync || !playerDirectUrl) return;
+    if (sourceIsDisabled(playerSource)) return;
+    let cancelled = false;
+    const run = async () => {
+      const api = window.electron;
+      if (!api?.checkSourceHealth) return;
+      setResolveError(null);
+      let res = null;
+      try {
+        res = await api.checkSourceHealth(playerDirectUrl);
+      } catch {
+        res = null;
+      }
+      if (cancelled || !res) return;
+      if (res.ok) return;
+      // A byte-identical mirror of the same provider comes before giving up.
+      const mirrors = sourceAltHosts(playerSource);
+      if (mirrors.length && !hostOverride) {
+        setHostOverride(mirrors[0]);
+        return;
+      }
+      recordSourceFailure(playerSource, res.reason);
+      setUnhealthyHost(true);
+      setWebviewLoading(false);
+      setResolveError(res.reason || t("sources.unavailable"));
+    };
+    run();
+    return () => {
+      cancelled = true;
+    };
+  }, [playing, isAsync, playerDirectUrl, playerSource, hostOverride, t]);
 
   // ── AniSkip: fetch timings when episode changes ───────────────────────────
   useEffect(() => {
@@ -2293,7 +2347,7 @@ export default function TVPage({
                   </div>
                 )}
                 {/* error if lookup failed */}
-                {isAsync && resolveError && !resolvingUrl && (
+                {resolveError && !resolvingUrl && (
                   <div
                     style={{
                       position: "absolute",
@@ -2310,9 +2364,11 @@ export default function TVPage({
                   >
                     <span style={{ fontSize: 28 }}>⚠️</span>
                     <span style={{ fontSize: 14, color: "var(--text2)" }}>
-                      {sourceIsTitleResolved(playerSource)
-                        ? t("tv.errors.notFoundOnSource")
-                        : t("tv.errors.episodeNotFound")}
+                      {unhealthyHost
+                        ? t("sources.unavailable")
+                        : sourceIsTitleResolved(playerSource)
+                          ? t("tv.errors.notFoundOnSource")
+                          : t("tv.errors.episodeNotFound")}
                     </span>
                     <span style={{ fontSize: 12, color: "var(--text3)" }}>
                       {resolveError}
@@ -2610,7 +2666,9 @@ export default function TVPage({
                       ? "about:blank"
                       : isAsync
                         ? resolvedPlayerUrl || "about:blank"
-                        : playerDirectUrl || "about:blank"
+                        : unhealthyHost
+                          ? "about:blank"
+                          : playerDirectUrl || "about:blank"
                   }
                   partition="persist:player"
                   allowpopups="false"
@@ -2776,48 +2834,54 @@ export default function TVPage({
                         <div className="source-dropdown__group-label">
                           {t(`sources.groups.${group.id}`, group.label)}
                         </div>
-                        {group.sources.map((src) => (
-                        <button
-                          key={src.id}
-                          className={
-                            "source-dropdown__item" +
-                            (playerSource === src.id
-                              ? " source-dropdown__item--active"
-                              : "")
-                          }
-                          onClick={() => {
-                            setShowSourceMenu(false);
-                            if (src.id === playerSource) return;
-                            // Manual selection wins over auto-failover
-                            if (selectedEp) {
-                              clearFailoverSource(
-                                `tv_${item.id}_s${selectedSeason}_e${selectedEp.episode_number}_${dubMode}`,
-                              );
-                            }
-                            setPlayerSource(src.id);
-                            storage.set(STORAGE_KEYS.PLAYER_SOURCE, src.id);
-                            setM3u8Url(null);
-                            setInterceptedSubs([]);
-                            resolvedPlayerUrlRef.current = null;
-                            setResolvedPlayerUrl(null);
-                            resolvingUrlRef.current = false;
-                            setResolvingUrl(false);
-                            setResolveError(null);
-                          }}
-                        >
-                          <span>{src.label}</span>
-                          {src.tag && (
-                            <span className="source-dropdown__tag">
-                              {src.tag}
-                            </span>
-                          )}
-                          {src.note && (
-                            <span className="source-dropdown__note">
-                              {src.note}
-                            </span>
-                          )}
-                        </button>
-                        ))}
+                        {group.sources.map((src) => {
+                          // A source that keeps failing (or one that cannot be
+                          // resolved at all today) stays visible but cannot be
+                          // picked: no silent swap to another server.
+                          const unavailable =
+                            src.disabled || isSourceUnavailable(src.id);
+                          return (
+                            <button
+                              key={src.id}
+                              className={
+                                "source-dropdown__item" +
+                                (playerSource === src.id
+                                  ? " source-dropdown__item--active"
+                                  : "") +
+                                (unavailable
+                                  ? " source-dropdown__item--disabled"
+                                  : "")
+                              }
+                              disabled={unavailable}
+                              title={
+                                unavailable
+                                  ? t("sources.unavailable")
+                                  : undefined
+                              }
+                              onClick={() => {
+                                setShowSourceMenu(false);
+                                if (src.id === playerSource || unavailable) return;
+                                setPlayerSource(src.id);
+                                storage.set(STORAGE_KEYS.PLAYER_SOURCE, src.id);
+                                setHostOverride(null);
+                                setUnhealthyHost(false);
+                                resetPlayerState();
+                              }}
+                            >
+                              <span>{src.label}</span>
+                              {src.tag && (
+                                <span className="source-dropdown__tag">
+                                  {src.tag}
+                                </span>
+                              )}
+                              {src.note && (
+                                <span className="source-dropdown__note">
+                                  {src.note}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
                     ))}
                   </div>

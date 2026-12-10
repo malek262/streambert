@@ -1348,8 +1348,10 @@
     "picker": {
       "title": "Pick the title on {{source}}",
       "hint": "Several titles matched. Choose the right one to continue.",
-      "cancel": "Cancel"
-    }
+      "cancel": "Cancel",
+      "season": "Season {{number}}"
+    },
+    "unavailable": "This server is unavailable right now"
   },
   "ratings": {
     "loading": "Loading ratings…",

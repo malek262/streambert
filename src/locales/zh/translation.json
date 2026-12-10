@@ -1017,8 +1017,10 @@
     "picker": {
       "title": "",
       "hint": "",
-      "cancel": ""
-    }
+      "cancel": "",
+      "season": "第 {{number}} 季"
+    },
+    "unavailable": "该服务器当前不可用"
   },
   "detail": {
     "moreLikeThis": ""

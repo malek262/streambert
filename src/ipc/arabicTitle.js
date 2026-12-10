@@ -194,6 +194,9 @@ function normalizeArabicTitle(text) {
     " ",
   );
   s = s.replace(/\b(?:s|e|ep)\s*[0-9]{1,3}\b/g, " ");
+  // A title can *be* a year ("1917", "2012"): the year is only noise when
+  // something else is left after removing it.
+  const yearTokens = s.match(/\b(?:19|20)[0-9]{2}\b/g) || [];
   s = s.replace(/\b(?:19|20)[0-9]{2}\b/g, " ");
   // quality / release tags
   s = s.replace(/\b[0-9]{3,4}p\b/g, " ");
@@ -201,7 +204,9 @@ function normalizeArabicTitle(text) {
 
   for (const word of NOISE_WORDS) {
     const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    s = s.replace(new RegExp(`(^|\\s)${escaped}(?=\\s|$)`, "g"), " ");
+    // Arabic proclitics (ل و ب ف ك) and the definite article stick to the word:
+    // "لمسلسل", "المسلسل", "بفيلم" must be dropped like the bare forms.
+    s = s.replace(new RegExp(`(^|\\s)(?:ال)?[لوبفك]?${escaped}(?=\\s|$)`, "g"), " ");
   }
 
   // punctuation / separators
@@ -210,6 +215,7 @@ function normalizeArabicTitle(text) {
   // Some cards append the whole plot to the title; the name always comes first.
   const tokens = s.split(" ");
   if (tokens.length > 16) s = tokens.slice(0, 16).join(" ");
+  if (!s && yearTokens.length) return yearTokens[0];
   return s;
 }
 
@@ -333,6 +339,38 @@ function parseArabicOrdinal(phrase) {
 
 // ── Structured parsing ───────────────────────────────────────────────────────
 
+const ORDINAL_WORDS = {
+  1: "الأول",
+  2: "الثاني",
+  3: "الثالث",
+  4: "الرابع",
+  5: "الخامس",
+  6: "السادس",
+  7: "السابع",
+  8: "الثامن",
+  9: "التاسع",
+  10: "العاشر",
+  11: "الحادي عشر",
+  12: "الثاني عشر",
+  13: "الثالث عشر",
+  14: "الرابع عشر",
+  15: "الخامس عشر",
+  16: "السادس عشر",
+  17: "السابع عشر",
+  18: "الثامن عشر",
+  19: "التاسع عشر",
+};
+
+/**
+ * The Arabic ordinal these sites use for a season number. Numbers without a
+ * common ordinal form fall back to digits, which the sites also understand.
+ */
+function arabicOrdinalWord(n) {
+  const value = Number(n);
+  if (!Number.isFinite(value) || value < 1) return null;
+  return ORDINAL_WORDS[value] ?? String(Math.floor(value));
+}
+
 /**
  * Season number from a label or slug: "موسم 2", "الموسم التاسع",
  * "الموسم-الثالث-عشر", "season 3", "S02".
@@ -349,7 +387,7 @@ function parseSeasonLabel(text) {
   const numeric = norm.match(/(?:الموسم|موسم|season)\s*[-:_]*\s*(\d{1,3})/i);
   if (numeric) return Number(numeric[1]);
 
-  const sCode = norm.match(/(?:^|[\s\-_])s(\d{1,2})(?:$|[\s\-_])/i);
+  const sCode = norm.match(/(?:^|[\s\-_])s\s*(\d{1,2})(?:$|[\s\-_])/i);
   if (sCode) return Number(sCode[1]);
 
   const word = norm.match(
@@ -392,7 +430,7 @@ function parseEpisodeNumber(text) {
   const episode = norm.match(/\bepisode\s*#?\s*(\d{1,4})\b/i);
   if (episode) return Number(episode[1]);
 
-  const eCode = norm.match(/(?:^|[\s\-_])e(\d{1,3})(?:$|[\s\-_])/i);
+  const eCode = norm.match(/(?:^|[\s\-_])e\s*(\d{1,3})(?:$|[\s\-_])/i);
   if (eCode) return Number(eCode[1]);
 
   const word = norm.match(
@@ -401,6 +439,13 @@ function parseEpisodeNumber(text) {
   if (word) {
     const n = parseArabicOrdinal(word[1]);
     if (n != null) return n;
+  }
+
+  // Episode grids label their anchors with the bare number ("8"). A bare
+  // four-digit 19xx/20xx value is a release year, never an episode number.
+  const bare = norm.trim().match(/^(\d{1,4})$/);
+  if (bare && Number(bare[1]) > 0 && !/^(?:19|20)\d{2}$/.test(bare[1])) {
+    return Number(bare[1]);
   }
   return null;
 }
@@ -430,7 +475,9 @@ function parseTitleParts(text, url = null) {
   const season = parseSeasonLabel(raw) ?? (slugText ? parseSeasonLabel(slugText) : null);
   const episode =
     parseEpisodeNumber(raw) ?? (slugText ? parseEpisodeNumber(slugText) : null);
-  const year = extractYear(raw);
+  const base = normalizeArabicTitle(raw) || (lastSegment ? normalizeArabicTitle(lastSegment) : "");
+  // A title that *is* a year ("1917") carries no release year of its own.
+  const year = /^(?:19|20)\d{2}$/.test(base) ? null : extractYear(raw);
   const lowered = raw.toLowerCase();
   const isMovie = /(^|\s)فيلم(\s|$)/.test(raw) || /\bmovie\b/.test(lowered);
   const isSeries = /(^|\s)(مسلسل|انمي|انيميشن)(\s|$)/.test(raw);
@@ -438,7 +485,7 @@ function parseTitleParts(text, url = null) {
     raw,
     // Some providers show only "الحلقة 4" as the title; the series name then
     // lives in the link itself.
-    base: normalizeArabicTitle(raw) || (lastSegment ? normalizeArabicTitle(lastSegment) : ""),
+    base,
     season,
     episode,
     year,
@@ -551,6 +598,7 @@ module.exports = {
   looksLikeUrl,
   normalizeArabicTitle,
   parseArabicOrdinal,
+  arabicOrdinalWord,
   parseSeasonLabel,
   parseEpisodeNumber,
   extractYear,

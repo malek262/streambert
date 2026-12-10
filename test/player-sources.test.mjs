@@ -9,16 +9,21 @@ import {
   getNextSourceId,
   getSourceUrl,
   mapSubtitleLang,
+  sourceAltHosts,
   sourceGroup,
+  sourceHosts,
   sourceIsAsync,
+  sourceIsDisabled,
   sourceIsTitleResolved,
   sourceNoDownload,
   sourceNoSandbox,
   sourceNoSubtitles,
   sourceProgressViaFrames,
   sourceSupportsAudioLang,
+  sourceSupportsAnime,
   sourceSupportsProgress,
   sourceUsesProgressEvents,
+  urlWithHost,
 } from "../src/utils/playerSources.mjs";
 
 test("builds a BingeAPI movie URL with Arabic subtitles and app theme", () => {
@@ -100,15 +105,93 @@ test("groups every source and keeps the picker order", () => {
     grouped.map((group) => group.id),
     ["arabic", "anime", "foreign"],
   );
-  // KinoHub is movie-only, so it must not appear on the series page
-  assert.equal(
-    grouped.flatMap((group) => group.sources).some((source) => source.id === "kinohub"),
-    false,
-  );
+  // KinoHub served a shell without a player and is gone from the picker
+  assert.equal(PLAYER_SOURCES.some((source) => source.id === "kinohub"), false);
   assert.deepEqual(
     grouped[0].sources.map((source) => source.id),
     ["cinemana", "akwam", "alooytv", "wecima", "mycima", "faselhd", "lodynet", "shahid4u"],
   );
+});
+
+test("the default source is not sandboxed, as its own docs require", () => {
+  // Vidrift's docs: "a sandbox attribute on the iframe … breaks it", and it is
+  // the default source for every non-anime title.
+  assert.equal(sourceNoSandbox("vidrift"), true);
+  assert.equal(sourceNoSandbox("bingeapi"), true);
+  assert.equal(sourceNoSandbox("vidsrcpk"), true);
+  assert.equal(sourceNoSandbox("vidsrc"), false);
+});
+
+test("switches off a source nothing can be resolved from", () => {
+  // Lodynet's server list is filled in by the site's own JavaScript behind a
+  // login check, and its extractable server is gone.
+  assert.equal(sourceIsDisabled("lodynet"), true);
+  assert.equal(sourceIsDisabled("akwam"), false);
+  assert.equal(sourceIsDisabled("does-not-exist"), false);
+});
+
+test("adds the providers the audit verified live", () => {
+  assert.equal(
+    getSourceUrl("nontongo", "movie", 27205),
+    "https://nontongo.win/embed/movie/27205",
+  );
+  assert.equal(
+    getSourceUrl("nontongo", "tv", 93405, 1, 2),
+    "https://nontongo.win/embed/tv/93405/1/2",
+  );
+  // the series route carries season/episode in the path
+  assert.equal(
+    getSourceUrl("twoembed", "tv", 93405, 1, 2),
+    "https://2embed.cc/embedtv/93405&s=1&e=2",
+  );
+  assert.equal(getSourceUrl("twoembed", "movie", 27205), "https://2embed.cc/embed/27205");
+  assert.equal(
+    getSourceUrl("autoembed", "tv", 93405, 1, 2),
+    "https://autoembed.me/tv/tmdb/93405-1-2",
+  );
+  assert.equal(
+    getSourceUrl("embedwave", "tv", 93405, 1, 2),
+    "https://embedwave.cc/embed/tv/93405/1/2",
+  );
+  for (const id of ["nontongo", "twoembed", "autoembed", "embedwave"]) {
+    assert.ok(NEEDS_INTERCEPT.includes(id), id);
+  }
+});
+
+test("falls back to a provider mirror on the same source id", () => {
+  assert.deepEqual(sourceAltHosts("vidsrc"), ["https://vsembed.ru"]);
+  assert.deepEqual(sourceHosts("vidsrc"), ["https://vidsrc.sh", "https://vsembed.ru"]);
+  assert.deepEqual(sourceAltHosts("vidlink"), []);
+  assert.equal(
+    urlWithHost("https://vidsrc.sh/embed/movie/550?autoplay=1", "https://vsembed.ru"),
+    "https://vsembed.ru/embed/movie/550?autoplay=1",
+  );
+  assert.equal(urlWithHost("not a url", "https://vsembed.ru"), "not a url");
+});
+
+test("uses the anime routes the providers actually expose", () => {
+  assert.equal(
+    getAnimeSourceUrl("vidsrc", 21, 3, "sub"),
+    "https://vidsrc.sh/embed/anime/21/3?autoplay=1",
+  );
+  assert.equal(
+    getAnimeSourceUrl("vidrift", 21, 3, "sub"),
+    "https://embed.vidrift.net/embed/anilist/21/3?title=true&hide=next%2Cepisodes%2Ccast",
+  );
+  assert.equal(
+    getAnimeSourceUrl("nontongo", 21, 3, "sub"),
+    "https://nontongo.win/anime/21/3/play",
+  );
+  // VidLink's anime route is keyed by MyAnimeList, not AniList
+  assert.equal(getAnimeSourceUrl("vidlink", 21, 3, "sub"), null);
+  assert.equal(
+    getAnimeSourceUrl("vidlink", 21, 3, "dub", {}, 1234),
+    "https://vidlink.pro/anime/1234/3/dub?autoplay=true&title=false&poster=false&nextbutton=false",
+  );
+  for (const id of ["vidsrc", "vidrift", "vidlink", "nontongo", "vidnest"]) {
+    assert.equal(sourceSupportsAnime(id), true, id);
+  }
+  assert.equal(sourceSupportsAnime("bingeapi"), false);
 });
 
 test("marks the title-resolved providers and their player constraints", () => {
@@ -135,10 +218,10 @@ test("walks the failover chain group by group without looping", () => {
   assert.equal(getNextSourceId("shahid4u", { type: "movie" }), "vidnest");
   // a non-anime title never lands on the anime-only group
   assert.equal(getNextSourceId("shahid4u", { type: "movie", isAnime: false }), "bingeapi");
-  // series skip movie-only sources
+  // the chain keeps walking inside the group
   assert.equal(getNextSourceId("vidrift", { type: "tv" }), "devideosrc");
   // nothing left after the last source
-  assert.equal(getNextSourceId("kinohub", { type: "movie" }), null);
+  assert.equal(getNextSourceId("embedwave", { type: "movie" }), null);
   // unknown ids start at the beginning of their group
   assert.equal(getNextSourceId("does-not-exist", { type: "movie" }), "cinemana");
 });

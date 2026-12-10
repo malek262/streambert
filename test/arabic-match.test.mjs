@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   MATCH_THRESHOLD,
+  buildBareQueryTitles,
   buildQueryTitles,
   dedupeCandidates,
   pickBestCandidate,
@@ -190,4 +191,59 @@ test("weights word overlap over bigram noise", () => {
   assert.equal(tokenDice("باب الحاره", "باب الحاره"), 1);
   assert.equal(tokenDice("باب الحاره", "جزيره الضباب"), 0);
   assert.ok(tokenDice("institute", "اجنبي institute") > 0.6);
+});
+
+// ── Audit fixes ─────────────────────────────────────────────────────────────
+
+test("a season/episode-qualified query is an addition, never a replacement", () => {
+  assert.deepEqual(
+    buildQueryTitles({
+      title: "Breaking Bad",
+      originalTitle: "Breaking Bad",
+      year: 2008,
+      season: 1,
+      episode: 1,
+    }),
+    [
+      "Breaking Bad",
+      "Breaking Bad 2008",
+      "Breaking Bad الموسم الأول الحلقة 1",
+    ],
+  );
+  // movies never get one
+  assert.deepEqual(buildQueryTitles({ title: "Oppenheimer", year: 2023 }), [
+    "Oppenheimer",
+    "Oppenheimer 2023",
+  ]);
+  // AND-style providers receive the bare titles only
+  assert.deepEqual(
+    buildBareQueryTitles({
+      title: "الهيبة",
+      originalTitle: "Al Hayba",
+      year: 2017,
+      season: 4,
+      episode: 1,
+    }),
+    ["Al Hayba", "الهيبة"],
+  );
+});
+
+test("a year-only title is scored, not rejected", () => {
+  const result = scoreCandidate("1917", { title: "فيلم 1917" }, { type: "movie" });
+  assert.equal(result.rejected, undefined);
+  assert.ok(result.score >= MATCH_THRESHOLD, `score ${result.score}`);
+});
+
+test("the provider's own year field counts when the title carries none", () => {
+  const withField = scoreCandidate(
+    "Oppenheimer",
+    { title: "مشاهدة فيلم Oppenheimer مترجم", year: 2023 },
+    { type: "movie", year: 2023 },
+  );
+  const wrongField = scoreCandidate(
+    "Oppenheimer",
+    { title: "مشاهدة فيلم Oppenheimer مترجم", year: 2019 },
+    { type: "movie", year: 2023 },
+  );
+  assert.ok(withField.score > wrongField.score);
 });

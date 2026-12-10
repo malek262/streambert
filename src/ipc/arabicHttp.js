@@ -122,6 +122,7 @@ function requestOnce(urlStr, options) {
     body = null,
     timeoutMs = DEFAULT_TIMEOUT,
     maxBytes = MAX_TEXT_BYTES,
+    discardBody = false,
   } = options;
 
   return new Promise((resolve, reject) => {
@@ -143,6 +144,17 @@ function requestOnce(urlStr, options) {
         agent: lib === https ? agents.https : agents.http,
       },
       (res) => {
+        // Health / domain probes only need the status line and the headers
+        // (including Set-Cookie, so the probe still warms the session).
+        if (discardBody) {
+          res.resume();
+          resolve({
+            status: res.statusCode || 0,
+            headers: res.headers,
+            body: Buffer.alloc(0),
+          });
+          return;
+        }
         const chunks = [];
         let size = 0;
         res.on("data", (chunk) => {
@@ -204,6 +216,7 @@ async function request(urlStr, options = {}) {
     maxBytes = MAX_TEXT_BYTES,
     headers: extraHeaders = {},
     body: initialBody = null,
+    discardBody = false,
   } = options;
 
   let url = urlStr;
@@ -221,7 +234,14 @@ async function request(urlStr, options = {}) {
     const cookie = cookieHeader(jar, url);
     if (cookie) headers.Cookie = cookie;
 
-    const res = await requestOnce(url, { method, headers, body, timeoutMs, maxBytes });
+    const res = await requestOnce(url, {
+      method,
+      headers,
+      body,
+      timeoutMs,
+      maxBytes,
+      discardBody,
+    });
     storeCookies(jar, url, res.headers["set-cookie"]);
 
     const isRedirect =
@@ -249,7 +269,10 @@ async function request(urlStr, options = {}) {
 async function getText(url, options = {}) {
   const res = await request(url, options);
   if (res.status < 200 || res.status >= 300) {
-    throw new Error(`HTTP ${res.status} from ${url}`);
+    const error = new Error(`HTTP ${res.status} from ${url}`);
+    error.status = res.status;
+    error.url = res.url;
+    throw error;
   }
   return res.body;
 }

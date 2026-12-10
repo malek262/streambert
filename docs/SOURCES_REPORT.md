@@ -1,10 +1,10 @@
 # Streambert — streaming sources: how each one is reached and played
 
-Date: 2026-12-10. Scope: every source in the picker, what request the app makes,
-how the player or the stream link is obtained, and what happens afterwards.
-Code references are file paths; the Arabic endpoint shapes were verified live
-(see `docs/ARABIC_SOURCES_REPORT.md`), the embed URL shapes come from the
-providers' own documentation and from live checks of the embed pages.
+Date: 2026-12-10 (updated after the audit in `docs/SOURCES_AUDIT_REPORT.md`).
+Scope: every source in the picker, what request the app makes, how the player or
+the stream link is obtained, and what happens afterwards. Code references are
+file paths; the endpoint shapes were verified live, both by the audit and by the
+smoke runs after the fixes.
 
 ---
 
@@ -12,13 +12,17 @@ providers' own documentation and from live checks of the embed pages.
 
 | Tier | Sources | How a title is found | Who resolves the stream | Where it plays |
 |---|---|---|---|---|
-| **Global (embed)** | BingeAPI, VidSrc, VidSrc.pk, VidLink, VixSrc, Vidfast, Aether, Vidrift, Vidnest, DeVideoSrc, Frembed, KinoHub | No search. The app already has the TMDB id and builds the provider's embed URL from it | The provider's own player, inside the app's `<webview>` | The provider's player page |
+| **Global (embed)** | BingeAPI, VidSrc, VidSrc.pk, VidLink, VixSrc, Vidfast, Aether, Vidrift, Vidnest, DeVideoSrc, Frembed, NontonGo, 2Embed, AutoEmbed, EmbedWave | No search. The app already has the TMDB id and builds the provider's embed URL from it | The provider's own player, inside the app's `<webview>` | The provider's player page |
 | **Anime** | HiAnime | Title search on the site, after an AniList lookup for the right season title | The app's main process (scrape, then de-obfuscate the embed config) | The app's own local player |
-| **Arabic (title-resolved)** | Cinemana, Akwam, AlooyTV, Wecima, Mycima, FaselHD, Lodynet, Shahid4u | Title search on each site, because these sites have no TMDB id | The app's main process (search, match, map episodes, parse the stream) | The app's own local player (FaselHD: its player page in the webview, then the local player) |
+| **Arabic (title-resolved)** | Cinemana, Akwam, AlooyTV, Wecima, Mycima, FaselHD, Shahid4u (Lodynet is switched off) | Title search on each site, because these sites have no TMDB id | The app's main process (search, match, map episodes, parse the stream) | The app's own local player (FaselHD: its player page in the webview, then the local player) |
 
 Discovery (what the user searches and browses) is always TMDB, plus IMDb and
 MDBList rows. No provider is ever searched for a global source: the provider
 resolves the title from the id in the URL.
+
+**Nothing swaps the source behind the user's back.** A resolver error, a dead
+host or a failing provider is shown as a diagnosis; a source that fails three
+times in a row is marked unavailable in the picker until its cooldown expires.
 
 ---
 
@@ -32,9 +36,9 @@ resolves the title from the id in the URL.
 - **IMDb id** (`tt…`) — DeVideoSrc. Fetched from TMDB
   `GET /3/{movie|tv}/{id}/external_ids` (`fetchImdbId` in `src/utils/api.js`),
   cached per session; the player URL stays empty until it arrives.
-- **Kinopoisk id** — KinoHub. Resolved through a Wikidata SPARQL query
-  (`https://query.wikidata.org/sparql`, property `P2603`), first by TMDB id
-  (`P4947` movie / `P4983` series), then by IMDb id (`P345`) as a fallback.
+
+A Kinopoisk id resolver (`fetchKinopoiskId`, Wikidata `P2603`) still exists in
+`src/utils/api.js`; no source in the picker needs it since KinoHub was dropped.
 
 ### 1.2 How the player URL is built
 
@@ -54,36 +58,54 @@ order:
 
 It returns `null` when the id is not resolved yet, or when a movie-only source
 is asked for a series. `getAnimeSourceUrl()` builds the anime route of a source
-that has one (AniList id + episode + `sub`/`dub`).
+that has one: AniList id + episode + `sub`/`dub`, or the MyAnimeList id for the
+one provider keyed by MAL (VidLink). A provider with a byte-identical mirror
+(`altHosts`) can be loaded from that origin instead (`urlWithHost`).
 
 ### 1.3 The sources
 
 | Source | Movie URL | Series URL | Id | Parameters the app adds | Notes |
 |---|---|---|---|---|---|
-| **BingeAPI** `bingeapi` | `https://bingeapi.st/embed/movie/{id}` | `https://bingeapi.st/embed/tv/{id}/{season}/{episode}` | TMDB | `autoplay=1`, `title=0`, `episodes=0`, `next=0`, `autonext=0`, `right_click=0`, `sub_os=1`, `color=<hex>`, `sub_lang=<639-2>`, `servers=<n>` | 12 named servers; posts playback events and accepts a `seek` command; breaks inside a sandboxed frame |
-| **VidSrc** `vidsrc` | `https://vidsrc.sh/embed/movie/{id}` | `https://vidsrc.sh/embed/tv/{id}/{season}/{episode}` | TMDB | `autoplay=1`, `ds_lang=<lang>` | `ds_lang` is the subtitle language |
+| **BingeAPI** `bingeapi` | `https://bingeapi.st/embed/movie/{id}` | `https://bingeapi.st/embed/tv/{id}/{season}/{episode}` | TMDB | `autoplay=1`, `title=0`, `episodes=0`, `next=0`, `autonext=0`, `right_click=0`, `sub_os=1`, `color=<hex>`, `sub_lang=<639-2>`, `servers=<n>` | 13 named servers; posts playback events and accepts a `seek` command; breaks inside a sandboxed frame |
+| **VidSrc** `vidsrc` | `https://vidsrc.sh/embed/movie/{id}` | `https://vidsrc.sh/embed/tv/{id}/{season}/{episode}` | TMDB | `autoplay=1`, `ds_lang=<lang>` | `ds_lang` is the subtitle language; mirror `https://vsembed.ru`; anime route `/embed/anime/{anilistId}/{episode}` |
 | **VidSrc.pk** `vidsrcpk` | `https://embed.vidsrc.pk/movies/{id}` | `https://embed.vidsrc.pk/tv/{id}/{season}/{episode}` | TMDB or IMDb | none | source menu and audio tracks in its own player; refuses to run sandboxed |
-| **VidLink** `vidlink` | `https://vidlink.pro/movie/{id}` | `https://vidlink.pro/tv/{id}/{season}/{episode}` | TMDB | `autoplay=true`, `title=false`, `poster=false`, `nextbutton=false`, `primaryColor=<hex>` | posts `PLAYER_EVENT` |
+| **VidLink** `vidlink` | `https://vidlink.pro/movie/{id}` | `https://vidlink.pro/tv/{id}/{season}/{episode}` | TMDB | `autoplay=true`, `title=false`, `poster=false`, `nextbutton=false`, `primaryColor=<hex>` | posts `PLAYER_EVENT`; anime route `/anime/{malId}/{episode}/{sub\|dub}` |
 | **VixSrc** `vixsrc` | `https://vixsrc.to/movie/{id}` | `https://vixsrc.to/tv/{id}/{season}/{episode}` | TMDB | `autoplay=true`, `primaryColor=<hex>`, `lang=<original language>` | `lang` selects the **audio** track |
 | **Vidfast** `vidfast` | `https://vidfast.vc/movie/{id}` | `https://vidfast.vc/tv/{id}/{season}/{episode}` | TMDB | `autoPlay=true`, `poster=true`, `title=true`, `pip=hide`, `theme=<hex>`, `sub=<lang>` | loaded with a cleaned User-Agent |
 | **Aether** `aether` | `https://aether.ist/media/tmdb-movie-{id}` | `https://aether.ist/media/tmdb-tv-{id}/{season}/{episode}` | TMDB | none | page trimmed by injected CSS |
-| **Vidrift** `vidrift` (default) | `https://embed.vidrift.net/embed/movie/{id}` | `https://embed.vidrift.net/embed/tv/{id}/{season}/{episode}` | TMDB | `title=true`, `hide=next,episodes,cast`, `brandColor=<hex>`, `sub=<lang>` | |
+| **Vidrift** `vidrift` (default) | `https://embed.vidrift.net/embed/movie/{id}` | `https://embed.vidrift.net/embed/tv/{id}/{season}/{episode}` | TMDB | `title=true`, `hide=next,episodes,cast`, `brandColor=<hex>`, `sub=<lang>` | never sandboxed (its docs: a `sandbox` attribute breaks it); anime route `/embed/anilist/{anilistId}/{episode}` |
 | **Vidnest** `vidnest` | `https://vidnest.fun/movie/{id}` | `https://vidnest.fun/tv/{id}/{season}/{episode}` | TMDB | none | anime route `https://vidnest.fun/anime/{anilistId}/{episode}/{sub\|dub}` |
 | **DeVideoSrc** `devideosrc` | `https://devideosrc.co/custom/movie/{id}` | `https://devideosrc.co/custom/serial/{id}/{season}/{episode}` | IMDb | `autoplay=1`, `muted=0`, `color=#<hex>` | progress is read from its own player object |
 | **Frembed** `frembed` | `https://frembed.rest/embed/movie/{id}` | `https://frembed.rest/embed/serie/{id}?sa={season}&epi={episode}` | TMDB | none | |
-| **KinoHub** `kinohub` | `https://on.kinohub.vip/movie/{id}` | — (movies only) | Kinopoisk | none | page trimmed to the player by injected CSS |
+| **NontonGo** `nontongo` | `https://nontongo.win/embed/movie/{id}` | `https://nontongo.win/embed/tv/{id}/{season}/{episode}` | TMDB or IMDb | none | 3 servers; anime route `/anime/{anilistId}/{episode}/play` |
+| **2Embed** `twoembed` | `https://2embed.cc/embed/{id}` | `https://2embed.cc/embedtv/{id}&s={season}&e={episode}` | TMDB | none | 4 servers; season/episode travel in the path |
+| **AutoEmbed** `autoembed` | `https://autoembed.me/movie/tmdb/{id}` | `https://autoembed.me/tv/tmdb/{id}-{season}-{episode}` | TMDB | none | shares its upstream with VidSrc |
+| **EmbedWave** `embedwave` | `https://embedwave.cc/embed/movie/{id}` | `https://embedwave.cc/embed/tv/{id}/{season}/{episode}` | TMDB | none | 3 backends, one of them dead |
 
 BingeAPI server numbers (`src/utils/sourceServers.mjs`): aldebaran 81, sirius 80,
 tarazed 94, markab 85, yildun 87, vega 86, mira 93, wezen 84, fomalhaut 82,
-nashira 88, botein 92, ogma 91. The provider reports the active server through a
-`serverchange` event; the app remembers it per source and title and sends it back
-as `servers=<n>` on the next episode.
+nashira 88, botein 92, ogma 91, regulus 95. The provider reports the active
+server through a `serverchange` event; the app remembers it per source and title
+and sends it back as `servers=<n>` on the next episode.
+
+**Health and availability.** Before a global source is loaded, the main process
+probes its origin (`check-source-health`, `src/ipc/sourceHealth.js`) with
+browser-like headers and reports only host-level failures (DNS, TLS, connection,
+5xx): a bot check or a 403 means the host is alive. A source with a mirror is
+retried on the mirror; otherwise the failure is recorded
+(`src/utils/sourceHealth.js`, three consecutive failures → unavailable for 30
+minutes) and shown, and the source appears greyed out in the picker until the
+cooldown expires. Loads that fail inside the guest (`did-fail-load`, main frame,
+not a cancelled navigation) count as failures; a finished load clears the streak.
+A source that cannot be resolved at all today (Lodynet) is listed with
+`disabled` and cannot be picked.
 
 ### 1.4 What the app does once the URL is loaded
 
 - **The guest.** A `<webview>` in the player partition (`persist:player`), with
   `allowpopups="false"`, `allowfullscreen="true"`, and a sandbox attribute that
-  is omitted for the sources that break inside one (BingeAPI, VidSrc.pk).
+  is omitted for the sources that break inside one (BingeAPI, VidSrc.pk,
+  Vidrift).
   `src/ipc/webviewGuard.js` validates the URL (http/https only, never a private
   host), strips every dangerous preference (`nodeIntegration`, `webSecurity`,
   `preload`, …), restricts the partition, and denies every permission except
@@ -95,7 +117,7 @@ as `servers=<n>` on the next episode.
   shield up until a popup "succeeds". `src/ipc/fullscreenBridge.js` wraps the
   Fullscreen API so a fullscreen request goes to the app instead of the window's
   top layer (section 1.5). `src/ipc/siteTweaks.js` injects per-host CSS that
-  strips a site down to its player (KinoHub, Aether).
+  strips a site down to its player (Aether).
 - **Playback position.** Two mechanisms, combined:
   - the main process walks every frame of the guest
     (`query-video-progress` in `src/ipc/player.js`) and reads the `<video>` it
@@ -129,10 +151,9 @@ as `servers=<n>` on the next episode.
   Arabic tier) never reach this path.
 - **External player.** `open-stream-external` launches mpv, then VLC, with the
   remembered `Referer`, `User-Agent` and `Origin` and any captured subtitle URLs.
-- **Failover.** When a source fails, `getNextSourceId()` picks the next source in
-  the same group, then the following groups, never wrapping around; the choice
-  is remembered per title (`SOURCE_FAILOVER_CACHE`) until the user picks a
-  source by hand.
+- **No silent failover.** A failing source is reported, not replaced. The old
+  chain helper (`getNextSourceId`) still exists and skips switched-off sources,
+  but the player pages no longer use it.
 - **Pop-out.** The player URL can be opened in a separate window
   (`open-pip-window`); the main webview is parked on `about:blank` so only one
   stream plays, and progress is read from the pop-out's WebContents.
@@ -185,73 +206,94 @@ fallback. The sequence for one episode:
 
 `src/ipc/arabicSources.js` plus the pure modules `arabicTitle.js` (title
 normalisation and parsing), `arabicMatch.js` (scoring), `arabicParsers.js` (one
-parser per site shape) and `arabicHtml.js`. These sites have no TMDB id, so the
-app searches them **by title**. They are offered for every title, because they
-carry foreign films and series with Arabic subtitles or dubs as well as Arabic
-content.
+parser per site shape), `arabicHtml.js`, `arabicDomains.js` (seed → origin) and
+`arabicCache.js` (persisted origins and the Akwam index). These sites have no
+TMDB id, so the app searches them **by title**. They are offered for every
+title, because they carry foreign films and series with Arabic subtitles or dubs
+as well as Arabic content.
 
 ### 3.1 The pipeline, for every provider
 
 1. **Queries** — `buildQueryTitles()`: the TMDB original title, then the
-   localised title, then both with the year appended. The first query that
-   returns hits is used.
-2. **Domain** — each provider has a list of domains; `withBase()` tries them in
-   order, remembers the one that worked and marks a failing domain dead for ten
-   minutes.
-3. **Search** — one request per site (table 3.2), parsed into candidates
-   `{id, title, url, image}`.
-4. **Match** — duplicates are removed, then `pickBestCandidate()` scores every
-   candidate against every query:
+   localised title, then both with the year appended, then (series only) the
+   season/episode-qualified form `«title» الموسم «ordinal» الحلقة «n»`. The
+   qualified query is an **addition**, never a replacement: these search engines
+   treat the extra tokens as OR terms and re-rank. Wecima's live search is
+   AND-style and receives the bare titles only (`buildBareQueryTitles`).
+2. **Domain** — every provider keeps a short list of **stable seeds**
+   (`arabicDomains.js`): hosts that only redirect, never a versioned host as the
+   fixed base. On a resolve the app fetches a seed with redirects followed and
+   adopts the origin of the final response for the whole run; any later answer
+   from our own base that ends on another origin moves the base again (these
+   sites rotate while the app is running). The last-known-good origin is
+   persisted per provider and health-checked before it is trusted; when it
+   fails the seeds are re-probed. Only a host-level failure (DNS, TLS,
+   connection, 5xx) marks a host dead for ten minutes — a 404 on one post, a
+   403 from a bare POST or a 429 rate limit never does. The seed probe is also
+   the session warm-up (FaselHD's `admin-ajax` answers 403 cold).
+3. **Search** — every query runs and the results are merged once
+   (`searchAll`); a query that fails does not hide the others, and a host-level
+   failure with nothing found moves to the next seed. Providers that page walk
+   their pages (Cinemana 48/page, Shahid4u and Lodynet `/search/<q>/page/<n>/`).
+4. **Match** — duplicates are removed, rows without an absolute URL and rows
+   whose only label is their own link are dropped, then `pickBestCandidate()`
+   scores every candidate against every query:
    - hard rejects: a movie result for a series (and the reverse), and a result
      whose season or episode number contradicts the request;
    - score = 0.6 × word-level Dice + 0.4 × bigram Dice, + 0.12 when one title
      contains the other, + 0.06 for a shared prefix, + 0.18 for the year
-     (− 0.4 for a different year), + 0.1 for a matching season, + 0.1 for a
-     matching episode;
+     (− 0.4 for a different year; the provider's own `year` field counts when
+     the title carries none), + 0.1 for a matching season, + 0.1 for a matching
+     episode;
    - below **0.5** the candidate is refused; when a different title is within
      **0.07** of the best one the app does not guess: it returns `needsPicker`
-     and the renderer shows the candidates (title, year, poster) in
-     `ArabicSourcePicker`.
+     and the renderer shows the candidates (title, year, kind, season, poster)
+     in `ArabicSourcePicker`. A per-episode provider whose best match is a post
+     for another episode falls back to the base-title match and reaches the
+     episode through the site's own index or episode list.
 5. **Season and episode** — the site's own labels are read, never arithmetic on
-   internal ids (table 3.3).
+   internal ids (table 3.3). A season block that names another season is never
+   played; an unmarked single season is.
 6. **Stream** — a parser turns the watch page into a direct MP4 or HLS URL
    (table 3.3).
 7. **Verification** — `verifyStream()` confirms the stream is fetchable from
-   this machine: `HEAD`, then a ranged `GET` for MP4; the master playlist and its
-   first variant for HLS. Several sites hand out tokens that are time-bound or
-   bound to another IP, and a dead stream must fail over rather than leave a
-   broken player on screen. If the first quality is dead, the other qualities the
-   page offered are tried.
+   this machine: `HEAD`, then a ranged `GET` for MP4 (a 3xx is followed when the
+   source allows redirects and is dead when the player would refuse it); for HLS
+   the master playlist, its first variant **and that variant's first segment**
+   (an IP-bound CDN answers 200 for manifests and 403 for media). If the first
+   quality is dead, the other qualities the page offered are tried.
 8. **Retry** — if nothing verified, the next best candidate of the same provider
-   is tried (at most three), and only if it clears the threshold and does not
-   contradict the requested season or episode.
-9. **Playback** — see 3.5.
+   is tried (at most three). The queue is built once, from the first ranking,
+   and only keeps candidates that clear the threshold and do not contradict the
+   requested season or episode.
+9. **Playback** — see 3.5. A resolver error is shown to the user; nothing
+   switches to another server on its own.
 
 ### 3.2 The search request, per site
 
-| Provider | Domains (first reachable wins) | Search request | Response → candidates |
+| Provider | Seeds (first reachable wins) | Search request | Response → candidates |
 |---|---|---|---|
-| **Cinemana** | `cinamana.online`, `cinamana.cc`, `cinemana.cc`, `cinamana.vip` | `POST {base}/wp-admin/admin-ajax.php`, form `action=typesense_search&q=<query>&page=1` (`Referer`, `X-Requested-With`) | JSON hits (Typesense) → `parseCinemanaSearch` |
-| **Akwam** | `akwam.ss`, `akwam.us` | `GET {base}/search?q=<query>` | HTML → `parseAkwamSearch` |
-| **AlooyTV** | `bt.alooy-tv.xyz` | `GET {base}/?s=<query>` (`Referer: {base}/`) | HTML → `parseAlooySearch` |
-| **Wecima** | `wecima.sbs` | `GET {base}/ajax/search-api.php?q=<query>` | JSON array → `parseWecimaSearch` |
-| **Mycima** | `mycima.house`, `mycima.living`, `mycima.tours` | `GET {base}/` to read the live-search endpoint, then `POST <endpoint>` form `search=<query>` | HTML fragment → `parseMycimaSearch` |
-| **FaselHD** | `web12318x.faselhdx.life`, `faselhd.pro`, `faselhd.club` | `POST {base}/wp-admin/admin-ajax.php`, form `action=dtc_live&trsearch=<query>` | HTML fragment → `parseFaselSearch` |
-| **Lodynet** | `lodynet.watch` | `GET {base}/wp-content/themes/Lodynet2020/Api/RequestSearch.php?value=<query>` | JSON → `parseLodynetSearch` |
-| **Shahid4u** | `shahied-4u.net`, `shahed4u.im` | `GET {base}/search?s=<query>` | HTML → `parseShahidSearch` |
+| **Cinemana** | `cinamana.online`, `cinamana.cc`, `cinemana.cc` | `POST {base}/wp-admin/admin-ajax.php`, form `action=typesense_search&q=<query>&page=<n>` (`Referer`, `X-Requested-With`), up to 3 pages while a page is full | JSON hits (Typesense, `found` tells the total) → `parseCinemanaSearch` |
+| **Akwam** | `akwam.ss` | **no search**: `GET {base}/sitemap.xml` → the `series-N` / `movies-N` child sitemaps → `<loc>` + `<image:title>` → `parseAkwamSitemap`, cached for a day (`arabic-index.json` in userData). `GET {base}/search?q=` only stands in when the index cannot be fetched | sitemap entries → candidates with kind, id, exact title and season |
+| **AlooyTV** | `bt.alooy-tv.xyz` | `GET {base}/search?q=<query>` (`Referer: {base}/`); `/?s=` is ignored by the site and answers with its homepage | HTML → `parseAlooySearch` |
+| **Wecima** | `wecima.digital`, `wecima.energy` | `GET {base}/` for `var WecimaPro = {ajax, nonce}`, then `POST <ajax>` form `action=wecima_live_search&nonce=<nonce>&q=<query>`; bare titles only, cap 8, no paging | `{"success":true,"data":{"items":[{id,title,url,image,year,quality}]}}` → `parseWecimaSearch` |
+| **Mycima** | `mycima.directory`, `mycima.house` | `POST {base}/filtering/` form `keywords=<query>` (`Referer`, `Origin`, `X-Requested-With`); GET on that path is Cloudflare-403 | HTML `#MainFiltar` block → `parseMycimaSearch` |
+| **FaselHD** | `faselhd.pro` (redirects to the current `webNNNNNx` host) | homepage warm-up, then `POST {base}/wp-admin/admin-ajax.php` form `action=dtc_live&trsearch=<query>` at ~1 request/s with a 429 retry | HTML fragment → `parseFaselSearch` |
+| **Lodynet** (switched off) | `lodynet.watch` | `GET {base}/?s=<query>` → `/search/<query>/` (+ `/page/<n>/`) | HTML → `parseLodynetSearchPage` |
+| **Shahid4u** | `shahid4u.top`, `shhed4u.net`, `shahied-4u.net` | `GET {base}/?s=<query>` → `/search/<query>/` (+ `/page/<n>/`) | HTML `.holdposts` → `parseShahidSearch` |
 
 ### 3.3 Episode mapping and stream extraction, per site
 
 | Provider | Series → episode | Stream |
 |---|---|---|
-| **Cinemana** | Every episode is its own post, and every episode page renders the whole series index: `parseCinemanaSeasons` reads the season buttons and the `watch=<id>` anchors. Long seasons are paged with `POST admin-ajax.php action=load_more_episodes&season_id&page&current_post_id`; older posts without an index fall back to searching the exact episode title | `POST {base}/wp-content/themes/EEE/Inc/Ajax/Single/Server.php` form `post_id=<id>` → player HTML → `parseCinemanaServer` (direct URL, HLS, an `acm.php` embed that is fetched and parsed again, a legacy PHP dump). A plain `RE_RENDER_NOW` means no stream |
-| **Akwam** | Series page → `parseAkwamEpisodes` (`الحلقة-N` links) → episode page → `parseAkwamWatchLink` → watch page | JSON-LD `contentUrl` (`parseAkwamContentUrl`) plus `parseAkwamQualities` for the quality menu. `downet.net` / `dl365s.com` are requested over plain `http` (invalid TLS) |
-| **AlooyTV** | Watch page → `parseAlooyWatch` (season blocks and episode links); the chosen episode's page is fetched | `<video><source src>` from that page; truncated URLs are skipped. The MP4 host answers 302 to a decoy video unless `Referer: {base}/` is sent, so the Referer is always sent and **redirects are not followed** |
-| **Wecima** | Series page → `parseWecimaSeasons` → season page → `parseWecimaEpisodes` | Episode page → `parseWecimaServers` → the `okstream.online` server (the visible labels are shuffled) → its embed HTML → `parseOkstreamEmbed` (packed JW config) → master `.m3u8` and any subtitle tracks. That host refuses any `Referer`, so none is sent |
-| **Mycima** | Only per-episode pages exist; the chosen candidate must carry exactly the requested season and episode (`matchesEpisode`) | Watch page → `parseMycimaWatch` (`?edn_player=` URL) → player page (`Referer` = watch page) → `parseMycimaPlayer` (`const videoUrl`) |
-| **FaselHD** | Seasons entry → `parseFaselSeasons` → season page → `parseFaselEpisodes` | Episode page → `parseFaselPlayerUrls` (`video_player?player_token=…`). The stream is **not** in the HTML: the resolver returns `kind: "webview"`, the renderer loads that page in the webview, reads `jwplayer().getPlaylistItem().file` (`extractJwFile` in `src/utils/arabicSourceFlow.js`) and plays it in the local player. The URL is IP- and time-bound |
-| **Lodynet** | Search results are per-episode posts; the candidate must match the requested season and episode | Page → `parseLodynetServers` (base64 embeds in `PostData.ServersWatch`) → the `vinovo` server → the Vinovo chain (3.4) |
-| **Shahid4u** | Entry page → `parseShahidWatchLink` → watch page → `parseShahidWatchMeta` (key, CSRF token, resolve URL, servers, honeypot tokens) | `POST {resolveUrl}` JSON `{key, token, human_signal: null}` with `X-CSRF-TOKEN`, `X-Requested-With`, `X-FP-Event-ID`, `Origin`, `Referer` and the session cookie → `{ok, url}` → wrapper page → `parseShahidWrapper` (iframe) → the Vinovo chain. A `data-honeytoken` token is never used |
+| **Cinemana** | Every episode is its own post, and every episode page renders the whole series index: `parseCinemanaSeasons` reads the season buttons and the `watch=<id>` anchors. Long seasons are paged with `POST admin-ajax.php action=load_more_episodes&season_id&page&current_post_id`; older posts without an index fall back to searching the exact episode title | `POST {base}/wp-content/themes/EEE/Inc/Ajax/Single/Server.php` form `post_id=<id>` → player HTML → `parseCinemanaServer` (direct URL, HLS, an `acm.php` embed that is fetched and parsed again, a legacy PHP dump). A plain `RE_RENDER_NOW` means no stream. An HLS URL is played through the site's own proxy `{base}/cinema-stream?url=<encoded>`: the raw CDN URL carries the site's egress IP in its path and answers 403 from the app, while the proxy rewrites master, variants and segments |
+| **Akwam** | Series page → `parseAkwamEpisodes` (`الحلقة-N` links) → episode page → `parseAkwamWatchLink` → watch page | JSON-LD `contentUrl` (`parseAkwamContentUrl`) plus `parseAkwamQualities` for the quality menu, over `https` |
+| **AlooyTV** | Watch page → `parseAlooyWatch` (season blocks labelled `s12` / `s 13` and episode links); the chosen episode's page is fetched | `<video><source src>` from that page; truncated URLs are skipped. The file is a real MP4 served as `image/jpeg` with a `.jpg` name, so the site `Referer` is always sent, **redirects are never followed** (the host 302s to an archive.org decoy without it) and the local player forces `Content-Type: video/mp4` |
+| **Wecima** | Series page → `parseWecimaSeasons` → season page → `parseWecimaEpisodes` | Episode page → `parseWecimaServers` → the `okstream.online` server (the visible labels are shuffled) → its embed HTML → `parseOkstreamEmbed` (packed JW config) → master `.m3u8` and any subtitle tracks. That host refuses any `Referer`, so none is sent. Its current player host answers 522, so the stream step fails and is reported |
+| **Mycima** | Only per-episode pages exist; the chosen candidate must carry exactly the requested season and episode (`matchesEpisode`) | Watch page → `parseMycimaWatch` (`?edn_player=` URL, else the first `data-watch`) → player page (`Referer` = watch page) → `parseMycimaPlayer` (`const videoUrl`). The current player is a JavaScript shell, so the stream step fails and is reported |
+| **FaselHD** | `/seasons/<slug>` renders the episodes directly (`parseFaselDirectEpisodes`, season in the slug), so the `/series/<name>-الموسم-…` hop is only used when it does not | Episode page → `parseFaselPlayerUrls` (`video_player?player_token=…`). The stream is **not** in the HTML: the resolver returns `kind: "webview"`, the renderer loads that page in the webview, reads `jwplayer().getPlaylistItem().file` (`extractJwFile` in `src/utils/arabicSourceFlow.js`) and plays it in the local player. The URL is IP- and time-bound |
+| **Lodynet** (switched off) | Search results would be per-episode posts; the candidate must match the requested season and episode | Page → `parseLodynetServers` (base64 embeds in `PostData.ServersWatch`) → the `vinovo` server → the Vinovo chain (3.4). `ServersWatch` is now empty in the HTML and filled in by the site's own JavaScript behind a login check, and Vinovo is gone from the server list, so the source is switched off in the picker |
+| **Shahid4u** | Post page → `parseShahidEpisodes` (`ul.episodes-list`, `aria-label="الحلقة N"`) reaches the requested episode even when the search returned another one → `parseShahidWatchLink` → watch page → `parseShahidWatchMeta` (key, CSRF token, resolve URL, servers, honeypot tokens) | `POST {resolveUrl}` JSON `{key, token, human_signal: null}` with `X-CSRF-TOKEN`, `X-Requested-With`, `X-FP-Event-ID`, `Origin`, `Referer` and the session cookie → `{ok, url}` → wrapper page → `parseShahidWrapper` (iframe) → the Vinovo chain. A `data-honeytoken` token is never used. The server list is now empty and `admin-ajax` sits behind a Cloudflare interstitial, so the stream step fails and is reported |
 
 ### 3.4 The shared Vinovo chain (Lodynet and Shahid4u)
 
@@ -272,8 +314,8 @@ per-session token and serves:
   menu for the direct MP4 variants a provider offered, and an optional subtitle
   `<track>`;
 - `/proxy?t=<token>&url=<encoded>` — every media request, with exactly the
-  headers the provider needs and the redirect policy it requires (AlooyTV:
-  none);
+  headers the provider needs, the redirect policy it requires (AlooyTV: none)
+  and the media type the resolver declared (AlooyTV: `video/mp4`);
 - `/hls.js?t=<token>` — the bundled player library.
 
 Hardening: loopback only, `Host` check, an SSRF guard on every proxied target,
@@ -296,10 +338,13 @@ instead of leaving a dead player on screen.
 
 `src/ipc/arabicHttp.js`: plain Node `http`/`https` with a browser User-Agent,
 `Accept-Encoding: identity`, keep-alive agents, a cookie jar shared across one
-resolve run (per host), a 20 s timeout, a 6 MB response cap, and an SSRF guard
-that resolves the host and refuses private or loopback addresses. Header values
-with non-ASCII characters (Arabic slugs in `Referer` / `Origin`) are
-percent-encoded. Redirects are followed unless a provider forbids it.
+resolve run (per host), a 20 s timeout, a 6 MB response cap (16 MB for a sitemap
+file), a header-only mode (`discardBody`) for the domain and health probes, and
+an SSRF guard that resolves the host and refuses private or loopback addresses.
+Header values with non-ASCII characters (Arabic slugs in `Referer` / `Origin`)
+are percent-encoded. Redirects are followed unless a provider forbids it, and a
+non-2xx answer from `getText` carries its status so the caller can tell a host
+failure from a missing post.
 
 ---
 
@@ -313,9 +358,12 @@ percent-encoded. Redirects are followed unless a provider forbids it.
   stream itself belongs to the provider's player.
 - It never caches a stream URL for the title-resolved sources: tokens expire
   (about 24 h on downet/dl365s, about 6 h on Vinovo, per request and IP-bound on
-  FaselHD), so every play resolves again.
+  FaselHD), so every play resolves again. What it does cache is Akwam's title
+  index and each provider's last-known-good origin.
 - It never follows AlooyTV's MP4 redirect, never sends a `Referer` to
   `okstream.online`, and never uses a honeypot token on Shahid4u.
+- It never swaps the source behind the user's back, and never plays a season
+  block that names a different season than the one requested.
 
 ---
 
@@ -332,5 +380,6 @@ percent-encoded. Redirects are followed unless a provider forbids it.
 | App subtitle layer | `src/utils/useAppSubtitles.js`, `src/utils/subtitleCues.mjs`, `src/utils/subtitleRank.mjs`, `src/components/PlayerSubtitleOverlay.jsx`, `src/components/PlayerSubtitleMenu.jsx`, `src/ipc/subtitles.js`, `src/ipc/subtitleArchive.js` |
 | Stream capture, downloads, pop-out, external player | `index.js`, `src/ipc/downloads.js`, `src/ipc/blockStats.js`, `src/ipc/player.js` |
 | HiAnime | `src/ipc/hianime.js` |
-| Arabic tier | `src/ipc/arabicSources.js`, `arabicHttp.js`, `arabicTitle.js`, `arabicMatch.js`, `arabicParsers.js`, `arabicHtml.js`, `arabicPlayer.js`, `src/utils/arabicSourceFlow.js`, `src/components/ArabicSourcePicker.jsx`, `src/components/ArabicSourceLoader.jsx` |
-| Verified endpoint shapes for the Arabic tier | `docs/ARABIC_SOURCES_REPORT.md` |
+| Source health, mirrors, availability | `src/ipc/sourceHealth.js`, `src/utils/sourceHealth.js`, `src/utils/sourceHealthState.mjs` |
+| Arabic tier | `src/ipc/arabicSources.js`, `arabicDomains.js`, `arabicCache.js`, `arabicHttp.js`, `arabicTitle.js`, `arabicMatch.js`, `arabicParsers.js`, `arabicHtml.js`, `arabicPlayer.js`, `src/utils/arabicSourceFlow.js`, `src/components/ArabicSourcePicker.jsx`, `src/components/ArabicSourceLoader.jsx` |
+| Endpoint evidence | `docs/SOURCES_AUDIT_REPORT.md` (2026-12-10), `docs/ARABIC_SOURCES_REPORT.md` (2026-12-03, superseded where the audit found drift) |

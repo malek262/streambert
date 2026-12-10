@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  arabicOrdinalWord,
   decodeMaybeBase64,
   diceScore,
   extractYear,
@@ -134,4 +135,65 @@ test("reads season and episode from a URL slug", () => {
   const plain = parseTitleParts("باب الحارة الموسم الثالث عشر", "https://akwam.ss/series/4136/x");
   assert.equal(plain.season, 13);
   assert.equal(plain.episode, null);
+});
+
+// ── Audit fixes ─────────────────────────────────────────────────────────────
+
+test("a title that is only a year keeps its digits", () => {
+  // M1: "1917" used to normalise to "" and was hard-rejected by the matcher
+  assert.equal(normalizeArabicTitle("1917"), "1917");
+  assert.equal(normalizeArabicTitle("2012"), "2012");
+  assert.equal(normalizeArabicTitle("1984"), "1984");
+  assert.equal(normalizeArabicTitle("2046"), "2046");
+  assert.equal(normalizeArabicTitle("فيلم 1917"), "1917");
+  // a year next to a real title is still noise
+  assert.equal(normalizeArabicTitle("فيلم Oppenheimer 2023 مترجم"), "oppenheimer");
+
+  const parts = parseTitleParts("فيلم 1917");
+  assert.equal(parts.base, "1917");
+  // the number is the title, not a release year
+  assert.equal(parts.year, null);
+});
+
+test("an episode number can be a bare number", () => {
+  // M2: episode-grid anchors are labelled "8" and used to be dropped
+  assert.equal(parseEpisodeNumber("8"), 8);
+  assert.equal(parseEpisodeNumber("31"), 31);
+  assert.equal(parseEpisodeNumber(" 12 "), 12);
+  // a bare four-digit 19xx/20xx value is a year, not an episode
+  assert.equal(parseEpisodeNumber("2023"), null);
+  assert.equal(parseEpisodeNumber("1999"), null);
+  // the explicit forms keep working
+  assert.equal(parseEpisodeNumber("الحلقة 31"), 31);
+  assert.equal(parseEpisodeNumber("EP 8"), 8);
+  assert.equal(parseEpisodeNumber("nothing here"), null);
+});
+
+test("proclitics and the definite article on noise words are stripped", () => {
+  // M8: "لمسلسل Modern Love Hyderabad" used to survive normalisation
+  assert.equal(
+    normalizeArabicTitle("مشاهدة لمسلسل Modern Love Hyderabad"),
+    "modern love hyderabad",
+  );
+  assert.equal(normalizeArabicTitle("المسلسل الكبير"), "الكبير");
+  assert.equal(normalizeArabicTitle("بفيلم Oppenheimer"), "oppenheimer");
+});
+
+test("reads a season or episode code written with a space", () => {
+  // AlooyTV labels its season blocks "s12" and "s 13"
+  assert.equal(parseSeasonLabel("s12"), 12);
+  assert.equal(parseSeasonLabel("s 13"), 13);
+  assert.equal(parseSeasonLabel("S 02"), 2);
+  assert.equal(parseEpisodeNumber("e 5"), 5);
+  assert.equal(parseEpisodeNumber("E05"), 5);
+});
+
+test("writes the Arabic ordinal a season query needs", () => {
+  assert.equal(arabicOrdinalWord(1), "الأول");
+  assert.equal(arabicOrdinalWord(4), "الرابع");
+  assert.equal(arabicOrdinalWord(10), "العاشر");
+  assert.equal(arabicOrdinalWord(13), "الثالث عشر");
+  assert.equal(arabicOrdinalWord(25), "25");
+  assert.equal(arabicOrdinalWord(0), null);
+  assert.equal(arabicOrdinalWord("x"), null);
 });

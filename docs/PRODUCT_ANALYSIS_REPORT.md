@@ -769,6 +769,38 @@ and only for a hard-coded list of sources.
   old CSS-overlay fallback, now for every source instead of a list.
 - The subtitle button is therefore reachable in fullscreen as designed.
 
+**Source layer audited and corrected (2026-12-10).** An independent audit of
+every source (global and Arabic) found the endpoint and domain layer rotted in
+five places and the search layer discarding the right answer. All of it is
+implemented; `docs/SOURCES_AUDIT_REPORT.md` holds the evidence and
+`docs/SOURCES_REPORT.md` the resulting mechanisms.
+
+| Finding | Fix |
+|---|---|
+| Five providers had moved domain or search API (Wecima, Mycima, FaselHD, Shahid4u, AlooyTV's URL) | Seeds + redirect adoption replace the static domain lists; each provider now uses the endpoint that answers today |
+| A host that rotates mid-run produced a 403 and a silent failover | The resolver keeps stable seeds, fetches one with redirects followed, adopts the final origin for the whole run, persists the last-known-good origin and health-checks it; only DNS/TLS/connection/5xx marks a host dead, never a 404 on one post or a 403 from a bare POST |
+| Search stopped at the first query with hits, and Cinemana read page 1 only | Every query runs and the results are merged once; Cinemana pages (48/page), Shahid4u and Lodynet page `/search/<q>/page/<n>/`; the season/episode-qualified query is an addition, never a replacement |
+| Cinemana's CDN is IP-bound (403 from the app) | The resolved HLS URL is played through the site's own `/cinema-stream?url=` proxy, which rewrites master, variants and segments |
+| Akwam's `/search?q=` is newest-first, not relevance | Matching runs against the sitemap title index (5 722 series, exact titles, season in the slug), cached for a day; relevance search only stands in when the index cannot be fetched |
+| AlooyTV served a real MP4 labelled `image/jpeg` | The Referer is kept, redirects are never followed, and the local player forces `video/mp4` |
+| Wecima's documented endpoint was 404 | Homepage nonce + `wecima_live_search`; it is AND-style, so it only ever receives the bare titles |
+| Mycima's live-search object was gone | `POST /filtering/` with `keywords` (GET on that path is Cloudflare-403) |
+| FaselHD answered 403 cold and 429 in bursts | The seed probe warms the session with a homepage GET, calls are throttled to ~1/s and a 429 is retried; `/seasons/<slug>` now renders episodes directly, so the `/series/…` hop is skipped |
+| Shahid4u's `/search?s=` was 404 | `/?s=` → `/search/<q>/`; the post page's `ul.episodes-list` is used to reach the requested episode |
+| Lodynet's server list is filled in by the site's own JavaScript behind a login check, and its extractable server is gone | The source is switched off in the picker (visible, not selectable) instead of failing silently |
+| Matcher defects | A title that is only a year (`1917`) is no longer normalised to nothing; a bare number is an episode number; proclitics on noise words (`لمسلسل`) are stripped; a 3xx is not proof of a dead stream; the picker keeps the provider kind and season; the retry queue is built once |
+| Every resolver error silently opened another server | The error is shown. Nothing swaps the source behind the user's back |
+| The default source (Vidrift) was loaded sandboxed, which its own docs say breaks it | `noSandbox` for Vidrift |
+| BingeAPI has 13 servers | Regulus (95) added, note corrected |
+| Anime routes existed but were unused | VidSrc, VidLink (MAL id) and Vidrift now expose their anime route; NontonGo and 2Embed added; `vsembed.ru` is a VidSrc mirror tried when the primary host fails a health check |
+| KinoHub served a shell without a player | Dropped from the picker |
+
+Live verification after the change (real network, the app's own resolver):
+Cinemana series and films, Akwam series and films, AlooyTV and FaselHD resolve
+end to end; the FaselHD seed resolved to a newer host than the audit recorded,
+which is the rotation case working. Wecima, Mycima and Shahid4u now find the
+title and report the dead stream step as a diagnosis.
+
 **What remains open.** The structurally correct answer for original Korean
 audio is a title-resolved Asian site, and kisskh.co is the only live candidate
 with a real API. Its stream and subtitle endpoints are gated behind the `kkey`

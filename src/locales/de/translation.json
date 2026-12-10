@@ -1188,8 +1188,10 @@
     "picker": {
       "title": "",
       "hint": "",
-      "cancel": ""
-    }
+      "cancel": "",
+      "season": "Staffel {{number}}"
+    },
+    "unavailable": "Dieser Server ist derzeit nicht verfügbar"
   },
   "detail": {
     "moreLikeThis": "",

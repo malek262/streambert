@@ -10,6 +10,9 @@ import { getSourceUrl } from "../src/utils/playerSources.mjs";
 
 test("documented BingeAPI server names map to their numbers", () => {
   assert.equal(BINGEAPI_SERVERS.yildun, 87);
+  // the 13th server the provider added (HLS, 4K, multi-audio)
+  assert.equal(BINGEAPI_SERVERS.regulus, 95);
+  assert.equal(Object.keys(BINGEAPI_SERVERS).length, 13);
   assert.equal(serverNumberFor("bingeapi", "Yildun"), 87);
   assert.equal(serverNumberFor("bingeapi", " vega "), 86);
   assert.equal(serverNumberFor("bingeapi", "unknown"), null);

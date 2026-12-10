@@ -43,6 +43,7 @@ export async function resolveArabicFlow(args, { startTime = 0 } = {}) {
     followRedirects: res.followRedirects !== false,
     startTime,
     qualities: res.qualities || null,
+    contentType: res.contentType || null,
     matched: res.matched || null,
   });
 }
@@ -54,6 +55,7 @@ async function startLocalPlayer({
   followRedirects,
   startTime,
   qualities,
+  contentType,
   matched,
 }) {
   const player = await window.electron.setArabicPlayerVideo({
@@ -63,6 +65,7 @@ async function startLocalPlayer({
     followRedirects,
     startTime,
     qualities,
+    contentType,
   });
   if (!player?.playerUrl) {
     return { ok: false, error: player?.error || "Failed to start local player" };
@@ -84,6 +87,7 @@ export async function resolveWebviewStream(webview, { startTime = 0, timeoutMs =
     headers: {},
     followRedirects: true,
     startTime,
+    contentType: null,
     matched: null,
   });
 }

@@ -63,11 +63,14 @@ export default function ArabicSourcePicker({
                 <span className="arabic-picker__sub">
                   {[
                     candidate.year,
-                    candidate.kind === "tv"
+                    candidate.type === "tv"
                       ? t("common.tv")
-                      : candidate.kind === "movie"
+                      : candidate.type === "movie"
                         ? t("common.movie")
                         : null,
+                    candidate.season != null
+                      ? t("sources.picker.season", { number: candidate.season })
+                      : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}

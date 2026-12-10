@@ -1017,8 +1017,10 @@
     "picker": {
       "title": "",
       "hint": "",
-      "cancel": ""
-    }
+      "cancel": "",
+      "season": "Stagione {{number}}"
+    },
+    "unavailable": "Questo server non è disponibile al momento"
   },
   "detail": {
     "moreLikeThis": ""

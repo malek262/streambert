@@ -5,6 +5,7 @@
 // when the result is a different kind of item / a different episode.
 
 const {
+  arabicOrdinalWord,
   diceScore,
   looksLikeUrl,
   normalizeArabicTitle,
@@ -20,9 +21,25 @@ const AMBIGUOUS_DELTA = 0.07;
 /**
  * Ordered query candidates for a title-only provider search.
  * Original title first (Arabic content is indexed under its Arabic name),
- * then the localised/English title, then year-suffixed variants.
+ * then the localised/English title, then year-suffixed variants, then the
+ * season/episode-qualified form for a series.
+ *
+ * The qualified query is an *addition*, never a replacement: providers treat
+ * the extra tokens as OR terms and re-rank, so it finds the exact episode post
+ * when the site titles it that way and hurts when it does not. Every query's
+ * results are merged and scored once.
+ *
+ * @param {{title?: string, originalTitle?: string, year?: number|string|null,
+ *          season?: number|null, episode?: number|null, qualified?: boolean}} [input]
  */
-function buildQueryTitles({ title, originalTitle, year } = {}) {
+function buildQueryTitles({
+  title,
+  originalTitle,
+  year,
+  season,
+  episode,
+  qualified = true,
+} = {}) {
   const base = [];
   const push = (value) => {
     const text = String(value ?? "").trim();
@@ -38,8 +55,24 @@ function buildQueryTitles({ title, originalTitle, year } = {}) {
       if (!out.includes(withYear)) out.push(withYear);
     }
   }
+  if (qualified && season != null && episode != null) {
+    const ordinal = arabicOrdinalWord(season);
+    for (const text of base) {
+      const withSeason = `${text} الموسم ${ordinal} الحلقة ${episode}`;
+      if (!out.includes(withSeason)) out.push(withSeason);
+    }
+  }
   return out;
 }
+
+/**
+ * Only the bare titles. Providers whose search is AND-style (Wecima) return
+ * nothing for a year- or season-qualified query, so they must never receive one.
+ */
+function buildBareQueryTitles({ title, originalTitle } = {}) {
+  return buildQueryTitles({ title, originalTitle, qualified: false });
+}
+
 
 /**
  * Word-level Sørensen–Dice on the normalised titles.
@@ -106,10 +139,15 @@ function scoreCandidate(query, candidate, opts = {}) {
     if (parts.base.startsWith(q) || q.startsWith(parts.base)) score += 0.06;
   }
 
-  if (year && parts.year) {
-    score += Number(parts.year) === Number(year) ? 0.18 : -0.4;
+  // Some providers return the release year as its own field (Wecima's live
+  // search); the title only carries it when the site writes it there.
+  const candidateYear =
+    candidate?.year != null && Number.isFinite(Number(candidate.year))
+      ? Number(candidate.year)
+      : parts.year;
+  if (year && candidateYear) {
+    score += Number(candidateYear) === Number(year) ? 0.18 : -0.4;
   }
-
   if (type === "tv") {
     if (season != null && parts.season != null && Number(parts.season) === Number(season)) {
       score += 0.1;
@@ -212,6 +250,7 @@ function dedupeCandidates(candidates) {
 
 module.exports = {
   buildQueryTitles,
+  buildBareQueryTitles,
   scoreCandidate,
   tokenDice,
   pickBestCandidate,

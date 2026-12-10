@@ -8,14 +8,19 @@ import {
   parseAlooySearch,
   parseAlooyWatch,
   parseCinemanaEpisodeAnchors,
+  parseCinemanaFound,
   parseCinemanaSearch,
   parseCinemanaSeasons,
   parseCinemanaServer,
+  parseFaselDirectEpisodes,
   parseFaselEpisodes,
   parseFaselPlayerUrls,
   parseFaselSearch,
   parseFaselSeasons,
+  parseSitemapIndex,
+  parseAkwamSitemap,
   parseLodynetSearch,
+  parseLodynetSearchPage,
   parseLodynetServers,
   parseMycimaEndpoint,
   parseMycimaPlayer,
@@ -23,6 +28,7 @@ import {
   parseMycimaWatch,
   parseOkstreamEmbed,
   parseShahidSearch,
+  parseShahidEpisodes,
   parseShahidWatchLink,
   parseShahidWatchMeta,
   parseShahidWrapper,
@@ -30,6 +36,7 @@ import {
   parseVinovoEmbed,
   parseVinovoToken,
   parseWecimaEpisodes,
+  parseWecimaNonce,
   parseWecimaSearch,
   parseWecimaSeasons,
   parseWecimaServers,
@@ -329,12 +336,35 @@ test("parses Lodynet search API and base64 server list", () => {
 
 // ── Shahid4u ────────────────────────────────────────────────────────────────
 
-test("parses Shahid4u search, watch metadata (incl. honeypot) and wrapper", () => {
+test("parses Shahid4u search, episode list, watch metadata (incl. honeypot) and wrapper", () => {
+  // `/?s=` → `/search/<query>/`: root-level post URLs inside .holdposts
   const results = parseShahidSearch(
-    `<a href="https://shahied-4u.net/film/فيلم-spider" class="show-card"><img alt="فيلم Spider Man 2018 مترجم"></a>`,
+    `<div class="holdposts"><div class="row MediaGrid">
+       <div class="box-5x1 col-6 media-block"><div class="content-box">
+         <a href="https://shahid4u.top/%d9%85%d8%b3%d9%84%d8%b3%d9%84-tulsa-king-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-6/"
+            class="fullClick" aria-label="مسلسل Tulsa King الحلقة 6 السادسة مترجم HD"></a>
+         <a href="https://shahid4u.top/%d9%85%d8%b3%d9%84%d8%b3%d9%84-tulsa-king-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-6/"
+            class="image"><img alt=""></a>
+       </div></div>
+       <a href="https://shahid4u.top/category/hd-مسلسلات-تركية/">HD مسلسلات تركية</a>
+       <a href="https://www.facebook.com/sharer/sharer.php?u=x">share</a>
+     </div></div>`,
   );
   assert.equal(results.length, 1);
-  assert.match(results[0].title, /Spider Man/);
+  assert.match(results[0].title, /Tulsa King/);
+  assert.match(results[0].url, /tulsa-king/);
+
+  const episodes = parseShahidEpisodes(
+    `<ul class="episodes-list">
+       <li class="active"><a href="https://shahid4u.top/مسلسل-tulsa-king-الحلقة-6/" aria-label="الحلقة 6"><h5>الحلقة <span>6</span></h5></a></li>
+       <li><a href="https://shahid4u.top/مسلسل-tulsa-king-الحلقة-1/" aria-label="الحلقة 1"><h5>الحلقة <span>1</span></h5></a></li>
+     </ul>`,
+  );
+  assert.deepEqual(
+    episodes.map((episode) => episode.number),
+    [6, 1],
+  );
+  assert.deepEqual(parseShahidEpisodes("<div>no list</div>"), []);
 
   assert.equal(
     parseShahidWatchLink(
@@ -396,4 +426,122 @@ test("parses Akwam movie quality links", () => {
     "https://akwam.ss/watch/151614/9286/oppenheimer",
   ]);
   assert.deepEqual(parseAkwamWatchLinks("<div>nothing</div>"), []);
+});
+
+// ── Audit fixes ─────────────────────────────────────────────────────────────
+
+test("parses Akwam's sitemap index and title index", () => {
+  const children = parseSitemapIndex(
+    `<sitemapindex>
+       <sitemap><loc>https://akwam.ss/sitemap/series-0.xml</loc></sitemap>
+       <sitemap><loc>https://akwam.ss/sitemap/movies-0.xml</loc></sitemap>
+       <sitemap><loc>https://akwam.ss/sitemap/episodes-0.xml</loc></sitemap>
+     </sitemapindex>`,
+  );
+  assert.deepEqual(children, [
+    "https://akwam.ss/sitemap/series-0.xml",
+    "https://akwam.ss/sitemap/movies-0.xml",
+    "https://akwam.ss/sitemap/episodes-0.xml",
+  ]);
+
+  const entries = parseAkwamSitemap(
+    `<urlset>
+       <url><loc>https://akwam.ss/series/59/breaking-bad-الموسم-الاول</loc>
+         <image:image><image:title>Breaking Bad الموسم الاول</image:title></image:image></url>
+       <url><loc>https://akwam.ss/movie/227/الفيل-الأزرق-3</loc>
+         <image:image><image:title>الفيل الأزرق</image:title></image:image></url>
+       <url><loc>https://akwam.ss/episode/501/breaking-bad</loc></url>
+     </urlset>`,
+  );
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].kind, "series");
+  assert.equal(entries[0].id, "59");
+  assert.equal(entries[0].season, 1);
+  assert.equal(entries[0].title, "Breaking Bad الموسم الاول");
+  assert.equal(entries[1].kind, "movie");
+  assert.equal(entries[1].title, "الفيل الأزرق");
+  assert.equal(entries[1].season, null);
+});
+
+test("reads Wecima's live-search nonce and its new payload", () => {
+  const nonce = parseWecimaNonce(
+    `var WecimaPro = {"ajax":"https://wecima.energy/wp-admin/admin-ajax.php","nonce":"64793ae399","home":"https://wecima.energy/"};`,
+  );
+  assert.deepEqual(nonce, {
+    ajax: "https://wecima.energy/wp-admin/admin-ajax.php",
+    nonce: "64793ae399",
+  });
+  assert.equal(parseWecimaNonce("<html></html>"), null);
+
+  const items = parseWecimaSearch(
+    JSON.stringify({
+      success: true,
+      data: {
+        items: [
+          {
+            id: 1288004,
+            title: "مشاهدة مسلسل باب الحارة 13 الموسم 13 الحلقة 30",
+            url: "https://wecima.energy/باب-الحارة/",
+            image: "https://wecima.energy/img.jpg",
+            year: "2023",
+            quality: "720p WEB-DL",
+          },
+          { id: 2, title: "no url", url: null },
+        ],
+      },
+    }),
+  );
+  assert.equal(items.length, 1);
+  assert.equal(items[0].year, 2023);
+  assert.equal(items[0].id, "1288004");
+});
+
+test("reads Mycima's /filtering/ results and ignores its navigation", () => {
+  const results = parseMycimaSearch(
+    `<header><a href="https://mycima.directory/movies/">افلام</a></header>
+     <div class="BlocksHolder" id="MainFiltar">
+       <div class="GridItem"><div class="Thumb--GridItem">
+         <a href="https://mycima.directory/مسلسل-باب-الحارة-13-الحلقة-31/"
+            title="مسلسل باب الحارة 13 الحلقة 31"><strong>مسلسل باب الحارة 13 الحلقة 31</strong></a>
+       </div></div>
+       <a href="/production/netflix/">Netflix</a>
+       <a href="https://mycima.directory/category/arabic/">مسلسلات عربية</a>
+     </div>`,
+  );
+  assert.equal(results.length, 1);
+  assert.match(results[0].title, /الحلقة 31/);
+  assert.match(results[0].url, /الحلقة-31/);
+});
+
+test("reads the episodes a FaselHD seasons page renders directly", () => {
+  const episodes = parseFaselDirectEpisodes(
+    `<a href="https://web121012x.faselhdx.life/episodes/مسلسل-tulsa-king-الموسم-الرابع-الحلقة-1">الحلقة 1</a>
+     <a href="https://web121012x.faselhdx.life/episodes/مسلسل-tulsa-king-الموسم-الرابع-الحلقة-2">الحلقة 2</a>
+     <a href="https://web121012x.faselhdx.life/seasons/مسلسل-tulsa-king">المواسم</a>`,
+    "https://web121012x.faselhdx.life",
+  );
+  assert.deepEqual(
+    episodes.map((episode) => [episode.season, episode.number]),
+    [
+      [4, 1],
+      [4, 2],
+    ],
+  );
+});
+
+test("reads Lodynet's server-rendered search page and skips its marquee", () => {
+  const results = parseLodynetSearchPage(
+    `<a class="SuggestionsItems" href="https://lodynet.watch/latest/">أحدث الحلقات</a>
+     <a href="https://lodynet.watch/مسلسل-قيود-القلب-مترجم-حلقة-243/">مسلسل قيود القلب مترجم حلقة 243</a>
+     <a href="https://lodynet.watch/category/مسلسلات-هندية/">مسلسلات هندية</a>
+     <a href="https://lodynet.watch/wp-content/uploads/x.jpg">صورة</a>`,
+  );
+  assert.equal(results.length, 1);
+  assert.match(results[0].title, /قيود القلب/);
+});
+
+test("reads how many hits a Cinemana query holds", () => {
+  assert.equal(parseCinemanaFound('{"found":102,"hits":[]}'), 102);
+  assert.equal(parseCinemanaFound("{}"), null);
+  assert.equal(parseCinemanaFound("not json"), null);
 });

@@ -21,6 +21,7 @@ export const CACHE_KEYS = [
   "mdblistRatingsCache",
   "trendingCache",
   "sourceFailoverCache",
+  "sourceHealthCache",
   "homeRowCache",
   "seasonCountsCache",
   "discoverTaxonomyCache",

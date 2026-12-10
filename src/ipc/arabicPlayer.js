@@ -36,6 +36,7 @@ let _current = {
   startTime: 0,
   subtitle: null,
   qualities: [],
+  contentType: null,
 };
 
 const agents = {
@@ -332,6 +333,9 @@ async function proxyRequest(target, req, res, hops = 0) {
       ]) {
         if (proxyRes.headers[name]) passHeaders[name] = proxyRes.headers[name];
       }
+      // Some hosts label a real MP4 as image/jpeg; Chromium refuses that inside
+      // <video>, so the resolved content type wins over the origin's.
+      if (_current.contentType) passHeaders["content-type"] = _current.contentType;
       passHeaders["Cache-Control"] = "no-store";
       passHeaders["X-Content-Type-Options"] = "nosniff";
       // Never forward Content-Disposition: the player session blocks downloads
@@ -456,6 +460,10 @@ async function setPlayerVideo(args = {}) {
   const subtitle = asString(args.subtitle) || null;
   if (subtitle) await assertPublicUrl(subtitle);
 
+  // Only media types are ever forced; anything else is ignored.
+  const rawType = asString(args.contentType, 80);
+  const contentType = /^(?:video|audio)\/[a-z0-9.+-]+$/i.test(rawType) ? rawType : null;
+
   const qualities = [];
   for (const entry of Array.isArray(args.qualities) ? args.qualities.slice(0, 8) : []) {
     const entryUrl = asString(entry?.url);
@@ -478,6 +486,7 @@ async function setPlayerVideo(args = {}) {
       : 0,
     subtitle,
     qualities,
+    contentType,
   };
 
   const server = await getServer();

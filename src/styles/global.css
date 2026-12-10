@@ -3993,6 +3993,15 @@ kbd {
     flex-shrink: 0;
 }
 
+/* A source that keeps failing, or one that cannot be resolved at all today */
+.source-dropdown__item--disabled,
+.source-dropdown__item--disabled:hover {
+    color: var(--text3);
+    opacity: 0.55;
+    cursor: not-allowed;
+    background: none;
+}
+
 .source-dropdown__tag {
     margin-left: auto;
     font-size: 9px;

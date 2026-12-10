@@ -30,7 +30,9 @@ import {
   sourceIsTitleResolved,
   sourceNoDownload,
   getGroupedSources,
-  getNextSourceId,
+  sourceIsDisabled,
+  sourceAltHosts,
+  urlWithHost,
 } from "../utils/api";
 import {
   PlayIcon,
@@ -63,10 +65,12 @@ import { useMediaRatings } from "../utils/mdblist";
 import {
   storage,
   STORAGE_KEYS,
-  getFailoverSource,
-  setFailoverSource,
-  clearFailoverSource,
 } from "../utils/storage";
+import {
+  isSourceUnavailable,
+  recordSourceFailure,
+  recordSourceSuccess,
+} from "../utils/sourceHealth";
 import {
   fetchMovieRating,
   isRestricted,
@@ -166,7 +170,9 @@ export default function MoviePage({
   // A source can disappear between releases (e.g. a dead provider domain):
   // fall back to the default instead of rendering an empty player.
   useEffect(() => {
-    if (PLAYER_SOURCES.some((s) => s.id === playerSource)) return;
+    const src = PLAYER_SOURCES.find((s) => s.id === playerSource);
+    // Unknown or switched-off sources fall back to the default one
+    if (src && !src.disabled) return;
     setPlayerSource(NON_ANIME_DEFAULT_SOURCE);
     storage.set("playerSource", NON_ANIME_DEFAULT_SOURCE);
   }, [playerSource]);
@@ -191,6 +197,10 @@ export default function MoviePage({
   const [resolvedPlayerUrl, setResolvedPlayerUrl] = useState(null);
   const [resolvingUrl, setResolvingUrl] = useState(false);
   const [resolveError, setResolveError] = useState(null);
+  // A provider mirror used because the primary host failed its health check
+  const [hostOverride, setHostOverride] = useState(null);
+  // The provider's host failed its health check: nothing is loaded
+  const [unhealthyHost, setUnhealthyHost] = useState(false);
   // Title-resolved sources: disambiguation candidates + the title actually matched
   const [sourcePicker, setSourcePicker] = useState(null);
   const [matchedSource, setMatchedSource] = useState(null);
@@ -256,27 +266,34 @@ export default function MoviePage({
   // anime route (AniList id + episode 1 + sub/dub) when AniList data exists;
   // otherwise the regular TMDB movie route is used.
   const playerDirectUrl = useMemo(() => {
+    let url = null;
     if (isAnime && sourceSupportsAnime(playerSource) && anilistData?.id) {
-      const animeUrl = getAnimeSourceUrl(
+      url = getAnimeSourceUrl(
         playerSource,
         anilistData.id,
         1,
         dubMode,
+        {},
+        anilistData?.idMal ?? null,
       );
-      if (animeUrl) return animeUrl;
     }
-    return getSourceUrl(
-      playerSource,
-      "movie",
-      srcId.id,
-      null,
-      null,
-      {},
-      playerAccentColor,
-      playerSubLang,
-      preferredServer,
-      originalAudioLang,
-    );
+    if (!url) {
+      url = getSourceUrl(
+        playerSource,
+        "movie",
+        srcId.id,
+        null,
+        null,
+        {},
+        playerAccentColor,
+        playerSubLang,
+        preferredServer,
+        originalAudioLang,
+      );
+    }
+    if (!url) return null;
+    // A provider mirror that answered the health check when the primary did not
+    return hostOverride ? urlWithHost(url, hostOverride) : url;
   }, [
     isAnime,
     playerSource,
@@ -287,6 +304,7 @@ export default function MoviePage({
     playerSubLang,
     preferredServer,
     originalAudioLang,
+    hostOverride,
   ]);
   const [downloaderFolder, setDownloaderFolder] = useState(
     () => storage.get("downloaderFolder") || "",
@@ -533,19 +551,7 @@ export default function MoviePage({
   // Resolve an async source: HiAnime, or a title-resolved Arabic provider
   useEffect(() => {
     if (!playing) return;
-    const epKey = `movie_${item.id}_${dubMode}`;
     const isTitleResolved = sourceIsTitleResolved(playerSource);
-
-    // Auto-failover: if a previous attempt taught us this source lacks the
-    // title, skip straight to the cached fallback source.
-    if (sourceIsAsync(playerSource)) {
-      const cached = getFailoverSource(epKey);
-      if (cached && cached !== playerSource) {
-        resetPlayerState();
-        setPlayerSource(cached);
-        return;
-      }
-    }
 
     if (!sourceIsAsync(playerSource)) return;
     // Use refs as guards
@@ -557,16 +563,11 @@ export default function MoviePage({
     const startTime = storage.get("dlTime_" + progressKey) || 0;
     let mounted = true;
 
-    const failOver = (message) => {
+    // A resolver error is a diagnosis, never a reason to open another server
+    // behind the user's back: they see what went wrong and pick themselves.
+    const fail = (message) => {
       if (!mounted) return;
-      const next = getNextSourceId(playerSource, { type: "movie", isAnime });
-      if (next) {
-        setFailoverSource(epKey, next);
-        resetPlayerState();
-        setPlayerSource(next);
-      } else {
-        setResolveError(message || i18n.t("movie.notFoundOnSource"));
-      }
+      setResolveError(message || i18n.t("movie.notFoundOnSource"));
     };
 
     const run = async () => {
@@ -591,11 +592,10 @@ export default function MoviePage({
             return;
           }
           if (!res.ok) {
-            failOver(res.error);
+            fail(res.error);
             return;
           }
           pickedCandidateRef.current = null;
-          clearFailoverSource(epKey);
           setMatchedSource(
             res.matched ? { ...res.matched, source: playerSource } : null,
           );
@@ -620,7 +620,6 @@ export default function MoviePage({
         });
         if (!mounted) return;
         if (res?.ok && res.url) {
-          clearFailoverSource(epKey);
           if (res.isDirectMp4 !== undefined) {
             const player = await window.electron.setPlayerVideo({
               url: res.url,
@@ -637,7 +636,7 @@ export default function MoviePage({
             setResolvedPlayerUrl(res.url);
           }
         } else {
-          failOver(res?.error || i18n.t("movie.notFoundOnHiAnime"));
+          fail(res?.error || i18n.t("movie.notFoundOnHiAnime"));
         }
       } catch (e) {
         if (mounted) setResolveError(e?.message || i18n.t("movie.genericError"));
@@ -856,13 +855,66 @@ export default function MoviePage({
     const wv = webviewRef.current;
     if (!wv) return;
     const done = () => setWebviewLoading(false);
-    wv.addEventListener("did-finish-load", done);
-    wv.addEventListener("did-fail-load", done);
+    const onLoad = () => {
+      recordSourceSuccess(playerSource);
+      done();
+    };
+    const onFail = (event) => {
+      // Sub-frame and cancelled navigations say nothing about the provider.
+      if (event?.isMainFrame !== false && event?.errorCode !== -3) {
+        recordSourceFailure(
+          playerSource,
+          event?.errorDescription || `ERR ${event?.errorCode ?? "?"}`,
+        );
+      }
+      done();
+    };
+    wv.addEventListener("did-finish-load", onLoad);
+    wv.addEventListener("did-fail-load", onFail);
     return () => {
-      wv.removeEventListener("did-finish-load", done);
-      wv.removeEventListener("did-fail-load", done);
+      wv.removeEventListener("did-finish-load", onLoad);
+      wv.removeEventListener("did-fail-load", onFail);
     };
   }, [playing, playerSource, item.id]);
+
+  // Health-check the provider's host before loading it. These domains rotate;
+  // a dead host must show up as unavailable instead of silently swapping the
+  // user to another server. Only host-level failures count (DNS / TLS / 5xx).
+  useEffect(() => {
+    setUnhealthyHost(false);
+  }, [playerSource, playerDirectUrl]);
+
+  useEffect(() => {
+    if (!playing || sourceIsAsync(playerSource) || !playerDirectUrl) return;
+    if (sourceIsDisabled(playerSource)) return;
+    let cancelled = false;
+    const run = async () => {
+      const api = window.electron;
+      if (!api?.checkSourceHealth) return;
+      setResolveError(null);
+      let res = null;
+      try {
+        res = await api.checkSourceHealth(playerDirectUrl);
+      } catch {
+        res = null;
+      }
+      if (cancelled || !res) return;
+      if (res.ok) return;
+      const mirrors = sourceAltHosts(playerSource);
+      if (mirrors.length && !hostOverride) {
+        setHostOverride(mirrors[0]);
+        return;
+      }
+      recordSourceFailure(playerSource, res.reason);
+      setUnhealthyHost(true);
+      setWebviewLoading(false);
+      setResolveError(res.reason || i18n.t("sources.unavailable"));
+    };
+    run();
+    return () => {
+      cancelled = true;
+    };
+  }, [playing, playerDirectUrl, playerSource, hostOverride]);
 
   // ── Auto-track progress + auto-watched every 5s ──────────────────────────
   useEffect(() => {
@@ -1363,8 +1415,8 @@ export default function MoviePage({
                 )}
               </div>
             )}
-            {/* HiAnime: error if lookup failed */}
-            {sourceIsAsync(playerSource) && resolveError && !resolvingUrl && (
+            {/* error if lookup failed */}
+            {resolveError && !resolvingUrl && (
               <div
                 style={{
                   position: "absolute",
@@ -1381,9 +1433,11 @@ export default function MoviePage({
               >
                 <span style={{ fontSize: 28 }}>⚠️</span>
                 <span style={{ fontSize: 14, color: "var(--text2)" }}>
-                  {sourceIsTitleResolved(playerSource)
-                    ? t("movie.notFoundOnSource")
-                    : t("movie.notFoundOnHiAnime")}
+                  {unhealthyHost
+                    ? t("sources.unavailable")
+                    : sourceIsTitleResolved(playerSource)
+                      ? t("movie.notFoundOnSource")
+                      : t("movie.notFoundOnHiAnime")}
                 </span>
                 <span style={{ fontSize: 12, color: "var(--text3)" }}>
                   {resolveError}
@@ -1476,7 +1530,9 @@ export default function MoviePage({
                   ? "about:blank"
                   : sourceIsAsync(playerSource)
                     ? resolvedPlayerUrl || "about:blank"
-                    : playerDirectUrl || "about:blank"
+                    : unhealthyHost
+                      ? "about:blank"
+                      : playerDirectUrl || "about:blank"
               }
               partition="persist:player"
               allowpopups="false"
@@ -1639,40 +1695,48 @@ export default function MoviePage({
                     <div className="source-dropdown__group-label">
                       {t(`sources.groups.${group.id}`, group.label)}
                     </div>
-                    {group.sources.map((src) => (
-                  <button
-                    key={src.id}
-                    className={
-                      "source-dropdown__item" +
-                      (playerSource === src.id
-                        ? " source-dropdown__item--active"
-                        : "")
-                    }
-                    onClick={() => {
-                      setShowSourceMenu(false);
-                      if (src.id === playerSource) return;
-                      // Manual selection wins over auto-failover
-                      clearFailoverSource(`movie_${item.id}_${dubMode}`);
-                      setPlayerSource(src.id);
-                      storage.set(STORAGE_KEYS.PLAYER_SOURCE, src.id);
-                      setM3u8Url(null);
-                      setInterceptedSubs([]);
-                      resolvedPlayerUrlRef.current = null;
-                      setResolvedPlayerUrl(null);
-                      resolvingUrlRef.current = false;
-                      setResolvingUrl(false);
-                      setResolveError(null);
-                    }}
-                  >
-                    <span>{src.label}</span>
-                    {src.tag && (
-                      <span className="source-dropdown__tag">{src.tag}</span>
-                    )}
-                    {src.note && (
-                      <span className="source-dropdown__note">{src.note}</span>
-                    )}
-                  </button>
-                    ))}
+                    {group.sources.map((src) => {
+                      // A source that keeps failing (or one that cannot be
+                      // resolved at all today) stays visible but cannot be
+                      // picked: no silent swap to another server.
+                      const unavailable =
+                        src.disabled || isSourceUnavailable(src.id);
+                      return (
+                        <button
+                          key={src.id}
+                          className={
+                            "source-dropdown__item" +
+                            (playerSource === src.id
+                              ? " source-dropdown__item--active"
+                              : "") +
+                            (unavailable ? " source-dropdown__item--disabled" : "")
+                          }
+                          disabled={unavailable}
+                          title={
+                            unavailable ? t("sources.unavailable") : undefined
+                          }
+                          onClick={() => {
+                            setShowSourceMenu(false);
+                            if (src.id === playerSource || unavailable) return;
+                            setPlayerSource(src.id);
+                            storage.set(STORAGE_KEYS.PLAYER_SOURCE, src.id);
+                            setHostOverride(null);
+                            setUnhealthyHost(false);
+                            resetPlayerState();
+                          }}
+                        >
+                          <span>{src.label}</span>
+                          {src.tag && (
+                            <span className="source-dropdown__tag">{src.tag}</span>
+                          )}
+                          {src.note && (
+                            <span className="source-dropdown__note">
+                              {src.note}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 ))}
               </div>

@@ -54,7 +54,8 @@ export const SOURCE_GROUPS = [
 // Shared shape for the title-resolved providers. They are resolved in the main
 // process (src/ipc/arabicSources.js) and played in the app's own player, so
 // they never navigate the webview to a stream and have no download pipeline.
-const arabicSource = ({ id, label, note, home }) => ({
+// `home` is only metadata: the resolver finds the live origin from its seeds.
+const arabicSource = ({ id, label, note, home, disabled = false }) => ({
   id,
   label,
   tag: null,
@@ -66,6 +67,7 @@ const arabicSource = ({ id, label, note, home }) => ({
   skipResetGuard: true,
   noDownload: true,
   noSubtitles: true,
+  disabled,
   params: {},
   movieUrl: () => home,
   tvUrl: () => home,
@@ -75,11 +77,19 @@ const ARABIC_SOURCES = [
   arabicSource({ id: "cinemana", label: "Cinemana", note: "AR", home: "https://cinamana.online" }),
   arabicSource({ id: "akwam", label: "Akwam", note: "AR", home: "https://akwam.ss" }),
   arabicSource({ id: "alooytv", label: "AlooyTV", note: "AR", home: "https://bt.alooy-tv.xyz" }),
-  arabicSource({ id: "wecima", label: "Wecima", note: "AR", home: "https://wecima.sbs" }),
-  arabicSource({ id: "mycima", label: "Mycima", note: "AR", home: "https://mycima.house" }),
-  arabicSource({ id: "faselhd", label: "FaselHD", note: "AR", home: "https://web12318x.faselhdx.life" }),
-  arabicSource({ id: "lodynet", label: "Lodynet", note: "AR", home: "https://lodynet.watch" }),
-  arabicSource({ id: "shahid4u", label: "Shahid4u", note: "AR", home: "https://shahied-4u.net" }),
+  arabicSource({ id: "wecima", label: "Wecima", note: "AR", home: "https://wecima.energy" }),
+  arabicSource({ id: "mycima", label: "Mycima", note: "AR", home: "https://mycima.directory" }),
+  arabicSource({ id: "faselhd", label: "FaselHD", note: "AR", home: "https://faselhd.pro" }),
+  // Its server list is filled in by the site's own JavaScript behind a login
+  // check and the old extractable server is gone, so nothing can be resolved.
+  arabicSource({
+    id: "lodynet",
+    label: "Lodynet",
+    note: "Unavailable",
+    home: "https://lodynet.watch",
+    disabled: true,
+  }),
+  arabicSource({ id: "shahid4u", label: "Shahid4u", note: "AR", home: "https://shahid4u.top" }),
 ];
 
 export const PLAYER_SOURCES = [
@@ -88,7 +98,7 @@ export const PLAYER_SOURCES = [
     group: "foreign",
     label: "BingeAPI",
     tag: null,
-    note: "12 servers, no ads",
+    note: "13 servers, no ads",
     supportsProgress: true,
     progressEvents: true,
     progressViaFrames: true,
@@ -125,12 +135,17 @@ export const PLAYER_SOURCES = [
     progressViaFrames: true, // video is in a nested iframe, needs main-process frame query
     colorParam: null, // vidsrc doesn't support color param
     langParam: "ds_lang", // ISO 639-1 (or 639-2) code, comma list allowed
+    // Byte-identical mirror, used when the primary host fails a health check.
+    altHosts: ["https://vsembed.ru"],
     params: {
       autoplay: "1",
     },
     movieUrl: (id) => `https://vidsrc.sh/embed/movie/${id}`,
     tvUrl: (id, season, ep) =>
       `https://vidsrc.sh/embed/tv/${id}/${season}/${ep}`,
+    // Anime route: AniList id + episode
+    animeUrl: (anilistId, ep) => `https://vidsrc.sh/embed/anime/${anilistId}/${ep}`,
+    supportsAnime: true,
   },
   {
     id: "vidsrcpk",
@@ -172,6 +187,11 @@ export const PLAYER_SOURCES = [
     },
     movieUrl: (id) => `https://vidlink.pro/movie/${id}`,
     tvUrl: (id, season, ep) => `https://vidlink.pro/tv/${id}/${season}/${ep}`,
+    // Anime route: MyAnimeList id (not AniList) + episode + sub|dub
+    animeId: "mal",
+    animeUrl: (_anilistId, ep, lang, malId) =>
+      `https://vidlink.pro/anime/${malId}/${ep}/${lang}`,
+    supportsAnime: true,
   },
   {
     id: "vixsrc",
@@ -232,8 +252,11 @@ export const PLAYER_SOURCES = [
     group: "foreign",
     label: "Vidrift",
     tag: null,
-    note: "Multi Lang, Anime ✓", // Has Anime sub/dub and multi language support but not with anilistId
+    note: "Multi Lang, Anime ✓", // anime route takes the AniList id
     supportsProgress: true,
+    // Its own docs: "a sandbox attribute on the iframe … breaks it", and this
+    // is the default source for every non-anime title.
+    noSandbox: true,
     colorParam: "brandColor",
     langParam: "sub",
     params: {
@@ -243,6 +266,10 @@ export const PLAYER_SOURCES = [
     movieUrl: (id) => `https://embed.vidrift.net/embed/movie/${id}`,
     tvUrl: (id, season, ep) =>
       `https://embed.vidrift.net/embed/tv/${id}/${season}/${ep}`,
+    // Anime route: AniList id + episode
+    animeUrl: (anilistId, ep) =>
+      `https://embed.vidrift.net/embed/anilist/${anilistId}/${ep}`,
+    supportsAnime: true,
   },
   {
     id: "vidnest",
@@ -300,19 +327,70 @@ export const PLAYER_SOURCES = [
       `https://frembed.rest/embed/serie/${id}?sa=${season}&epi=${ep}`,
   },
   {
-    id: "kinohub",
+    id: "nontongo",
     group: "foreign",
-    label: "KinoHub",
+    label: "NontonGo",
     tag: null,
-    note: "🇷🇺",
+    note: "3 servers",
     supportsProgress: true,
-    progressViaFrames: true, // player may sit in a nested provider iframe -> main-process frame query
-    idType: "kinopoisk", // needs a Kinopoisk ID (resolved via Wikidata)
-    movieOnly: true, // series support not implemented yet
+    progressViaFrames: true, // its player sits in a nested frame
     colorParam: null,
     langParam: null,
     params: {},
-    movieUrl: (id) => `https://on.kinohub.vip/movie/${id}`,
+    // TMDB and IMDb ids are both accepted; the app passes TMDB.
+    movieUrl: (id) => `https://nontongo.win/embed/movie/${id}`,
+    tvUrl: (id, season, ep) =>
+      `https://nontongo.win/embed/tv/${id}/${season}/${ep}`,
+    // Anime route: AniList id + episode
+    animeUrl: (anilistId, ep) =>
+      `https://nontongo.win/anime/${anilistId}/${ep}/play`,
+    supportsAnime: true,
+  },
+  {
+    id: "twoembed",
+    group: "foreign",
+    label: "2Embed",
+    tag: null,
+    note: "4 servers",
+    supportsProgress: true,
+    progressViaFrames: true,
+    colorParam: null,
+    langParam: null,
+    params: {},
+    movieUrl: (id) => `https://2embed.cc/embed/${id}`,
+    // The series route carries season/episode in the path, not the query.
+    tvUrl: (id, season, ep) =>
+      `https://2embed.cc/embedtv/${id}&s=${season}&e=${ep}`,
+  },
+  {
+    id: "autoembed",
+    group: "foreign",
+    label: "AutoEmbed",
+    tag: null,
+    note: null,
+    supportsProgress: true,
+    progressViaFrames: true,
+    colorParam: null,
+    langParam: null,
+    params: {},
+    movieUrl: (id) => `https://autoembed.me/movie/tmdb/${id}`,
+    tvUrl: (id, season, ep) =>
+      `https://autoembed.me/tv/tmdb/${id}-${season}-${ep}`,
+  },
+  {
+    id: "embedwave",
+    group: "foreign",
+    label: "EmbedWave",
+    tag: null,
+    note: null,
+    supportsProgress: true,
+    progressViaFrames: true,
+    colorParam: null,
+    langParam: null,
+    params: {},
+    movieUrl: (id) => `https://embedwave.cc/embed/movie/${id}`,
+    tvUrl: (id, season, ep) =>
+      `https://embedwave.cc/embed/tv/${id}/${season}/${ep}`,
   },
   {
     id: "hianime",
@@ -342,7 +420,10 @@ export const NEEDS_INTERCEPT = [
   "vidfast",
   "devideosrc",
   "frembed",
-  "kinohub",
+  "nontongo",
+  "twoembed",
+  "autoembed",
+  "embedwave",
   ...ARABIC_SOURCES.map((source) => source.id),
 ];
 
@@ -456,6 +537,9 @@ export const getSourceUrl = (
  * @param {number|string} anilistId AniList media id of the season/movie
  * @param {number|string} episode   episode number inside that AniList entry
  * @param {"sub"|"dub"} dubMode
+ * @param {object} [extraParams]
+ * @param {number|string|null} [malId] MyAnimeList id, for sources whose anime
+ *   route is keyed by MAL (VidLink)
  * @returns {string|null} null if the source has no anime route or id is missing
  */
 export const getAnimeSourceUrl = (
@@ -464,11 +548,14 @@ export const getAnimeSourceUrl = (
   episode,
   dubMode = "sub",
   extraParams = {},
+  malId = null,
 ) => {
   const src = PLAYER_SOURCES.find((s) => s.id === sourceId);
-  if (!src?.animeUrl || !anilistId || !episode) return null;
+  if (!src?.animeUrl || !episode) return null;
+  const id = src.animeId === "mal" ? malId : anilistId;
+  if (!id) return null;
   const url = new URL(
-    src.animeUrl(anilistId, episode, dubMode === "dub" ? "dub" : "sub"),
+    src.animeUrl(id, episode, dubMode === "dub" ? "dub" : "sub", malId),
   );
   Object.entries(src.params || {}).forEach(([k, v]) =>
     url.searchParams.set(k, v),
@@ -477,6 +564,44 @@ export const getAnimeSourceUrl = (
     if (v != null) url.searchParams.set(k, v);
   });
   return url.toString();
+};
+
+// ── Host failover ───────────────────────────────────────────────────────────
+// Some providers answer from a byte-identical mirror when the primary host is
+// unreachable. The source keeps one id; only the origin of the embed URL moves.
+
+const strictSource = (sourceId) =>
+  PLAYER_SOURCES.find((s) => s.id === sourceId) ?? null;
+
+/** Alternative origins for a source, in the order they should be tried. */
+export const sourceAltHosts = (sourceId) => [
+  ...(strictSource(sourceId)?.altHosts ?? []),
+];
+
+/** Every origin a source can be loaded from, primary first. */
+export const sourceHosts = (sourceId) => {
+  const src = strictSource(sourceId);
+  if (!src) return [];
+  let primary = null;
+  try {
+    primary = new URL(src.movieUrl("1")).origin;
+  } catch {
+    primary = null;
+  }
+  return [primary, ...sourceAltHosts(sourceId)].filter(Boolean);
+};
+
+/** The same URL on another origin. */
+export const urlWithHost = (url, host) => {
+  try {
+    const parsed = new URL(url);
+    const next = new URL(host);
+    parsed.protocol = next.protocol;
+    parsed.host = next.host;
+    return parsed.toString();
+  } catch {
+    return url;
+  }
 };
 
 // Return the next non-async source after `currentId` in PLAYER_SOURCES order
@@ -568,6 +693,9 @@ export const sourceNoDownload = (sourceId) => flag(sourceId, "noDownload");
 // Provider has no separate subtitle tracks (Arabic is burned in / dubbed)
 export const sourceNoSubtitles = (sourceId) => flag(sourceId, "noSubtitles");
 
+// Source is switched off in the picker (nothing can be resolved from it today)
+export const sourceIsDisabled = (sourceId) => !!strictSource(sourceId)?.disabled;
+
 /**
  * Sources grouped for the picker, in SOURCE_GROUPS order.
  * @param {{movieOnly?: boolean}} [options] movieOnly: hide series-only-unusable
@@ -592,7 +720,7 @@ export const getGroupedSources = ({ type = "movie" } = {}) =>
  */
 export const getNextSourceId = (currentId, { type = "movie", isAnime } = {}) => {
   const usable = PLAYER_SOURCES.filter(
-    (source) => !(type === "tv" && source.movieOnly),
+    (source) => !(type === "tv" && source.movieOnly) && !source.disabled,
   );
   const known = PLAYER_SOURCES.some((source) => source.id === currentId);
   const startIndex = known

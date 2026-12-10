@@ -80,6 +80,8 @@ contextBridge.exposeInMainWorld("electron", {
     ipcRenderer.invoke("list-arabic-episodes", args),
   setArabicPlayerVideo: (args) =>
     ipcRenderer.invoke("set-arabic-player-video", args),
+  // host-level probe of an embed provider's origin (DNS / TLS / 5xx only)
+  checkSourceHealth: (url) => ipcRenderer.invoke("check-source-health", { url }),
   // lookup stages: "search" | "match" | "episodes" | "stream"
   onArabicProgress: (cb) => {
     const h = (_, data) => cb(data?.stage, data?.sourceId);

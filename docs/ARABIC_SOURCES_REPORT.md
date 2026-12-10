@@ -1,5 +1,13 @@
 # Streambert — Arabic + General Source Tier: Implementation Report
 
+> **Superseded in part (2026-12-10).** The endpoint and domain layer below was
+> verified on 2026-12-03 and has since drifted: five providers moved domain or
+> changed their search API, Akwam's relevance search was replaced by its sitemap
+> index, and Cinemana's stream now plays through the site's own proxy. The
+> current mechanisms are in `docs/SOURCES_REPORT.md`; the evidence for the drift
+> is in `docs/SOURCES_AUDIT_REPORT.md`. The site-shape knowledge here is still
+> accurate for the parsers.
+
 Date: 2026-12-03. Everything marked **VERIFIED** was checked live from this machine
 (curl / real Chromium) in this session — either by me or by the research passes, both noted.
 No application code was changed for this report. YouTube is deliberately excluded.

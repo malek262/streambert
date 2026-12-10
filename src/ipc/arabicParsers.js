@@ -6,6 +6,7 @@
 
 const {
   cleanText,
+  decodeEntities,
   decodeMaybeBase64,
   parseEpisodeNumber,
   parseSeasonLabel,
@@ -34,21 +35,29 @@ const streamResult = (url) => ({
 // ── Cinemana (cinamana.online) ───────────────────────────────────────────────
 
 /** Typesense search payload → [{ id, title, url, image }] */
-function parseCinemanaSearch(body) {
+function parseCinemanaSearch(body, base = null) {
   const json = safeJsonParse(body);
   const hits = json?.hits;
   if (!Array.isArray(hits)) return [];
   return hits
     .map((hit) => {
       const doc = hit?.document || {};
+      const id = doc.id != null ? String(doc.id) : null;
       return {
-        id: doc.id != null ? String(doc.id) : null,
+        id,
         title: cleanText(doc.title),
-        url: doc.url || null,
+        // Every post lives at /watch=<id>/; build it when the index omits it.
+        url: doc.url || (base && id ? `${base}/watch=${id}/` : null),
         image: doc.image || null,
       };
     })
     .filter((item) => item.id && item.title);
+}
+
+/** Typesense search payload → how many hits the index holds for the query. */
+function parseCinemanaFound(body) {
+  const json = safeJsonParse(body);
+  return Number.isFinite(Number(json?.found)) ? Number(json.found) : null;
 }
 
 /**
@@ -153,6 +162,42 @@ function parseCinemanaSeasons(html) {
 
 // ── Akwam (akwam.ss) ─────────────────────────────────────────────────────────
 
+/** sitemap.xml → the child sitemap URLs. */
+function parseSitemapIndex(xml) {
+  return [...String(xml ?? "").matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map((m) =>
+    decodeEntities(m[1]),
+  );
+}
+
+/**
+ * One child sitemap → Akwam candidates in the same shape as the search parser.
+ * The index carries the exact title (`<image:title>`) and the season ordinal in
+ * the slug, so matching needs no relevance ranking at all.
+ */
+function parseAkwamSitemap(xml, base = "https://akwam.ss") {
+  const out = [];
+  const re = /<url>([\s\S]*?)<\/url>/g;
+  let m;
+  while ((m = re.exec(String(xml ?? "")))) {
+    const block = m[1];
+    const loc = block.match(/<loc>\s*([^<]+?)\s*<\/loc>/)?.[1];
+    if (!loc) continue;
+    const url = absoluteUrl(base, decodeEntities(loc));
+    const match = url.match(/\/(series|movie)\/(\d+)\/([^/?#]+)/);
+    if (!match) continue;
+    const imageTitle = block.match(/<image:title>\s*([\s\S]*?)\s*<\/image:title>/)?.[1];
+    const slug = match[3];
+    out.push({
+      url,
+      id: match[2],
+      kind: match[1] === "movie" ? "movie" : "series",
+      title: cleanText(decodeEntities(imageTitle || slugToText(slug))),
+      season: parseSeasonLabel(slugToText(slug)),
+    });
+  }
+  return out;
+}
+
 /** Search results → [{ url, title, kind, season }] */
 function parseAkwamSearch(html, base = "https://akwam.ss") {
   const out = [];
@@ -251,7 +296,7 @@ function parseAkwamWatchLinks(html, base = "https://akwam.ss") {
   return out;
 }
 
-// ── Mycima (mycima.house) ────────────────────────────────────────────────────
+// ── Mycima (mycima.directory) ────────────────────────────────────────────────
 
 /** Homepage → the live-search endpoint the theme exposes. */
 function parseMycimaEndpoint(html) {
@@ -261,14 +306,35 @@ function parseMycimaEndpoint(html) {
   return json?.endpoint ? String(json.endpoint) : null;
 }
 
-/** Live-search fragment → [{ url, title }] */
-function parseMycimaSearch(html, base = "https://mycima.house") {
+const NAV_PATH = /^\/(?:production|category|tag|author|page|feed|comments|filtering|movies|series|wp-content|wp-json)(?:\/|$)/i;
+
+/**
+ * POST /filtering/ page → [{ url, title }].
+ * The results live in the filter block; everything else on the page is
+ * navigation (production dropdowns, categories, feeds).
+ */
+function parseMycimaSearch(html, base = "https://mycima.directory") {
+  const text = String(html ?? "");
+  const scope = text.match(/<div[^>]+id=["']MainFiltar["'][\s\S]*$/i)?.[0] ?? text;
   const out = [];
-  for (const anchor of collectAnchors(html)) {
+  const seen = new Set();
+  for (const anchor of collectAnchors(scope)) {
     if (!anchor.href) continue;
     const url = absoluteUrl(base, anchor.href);
-    if (!/^https?:\/\//i.test(url)) continue;
-    out.push({ url, title: anchorTitle(anchor) || slugToText(anchor.href) });
+    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    let pathname = "";
+    try {
+      pathname = new URL(url).pathname;
+    } catch {
+      continue;
+    }
+    if (NAV_PATH.test(pathname)) continue;
+    const strong = anchor.inner.match(/<strong[^>]*>([\s\S]*?)<\/strong>/i)?.[1] ?? null;
+    const title =
+      cleanText(anchor.titleAttr) || cleanText(strong) || anchorTitle(anchor);
+    if (!title) continue;
+    seen.add(url);
+    out.push({ url, title });
   }
   return out;
 }
@@ -348,17 +414,37 @@ function parseAlooyWatch(html) {
   return { sources, seasons };
 }
 
-// ── Wecima (wecima.sbs) ──────────────────────────────────────────────────────
+// ── Wecima (wecima.energy) ───────────────────────────────────────────────────
 
-/** /ajax/search-api.php → [{ url, title, poster }] */
+/** Homepage → the admin-ajax endpoint and the nonce its live search needs. */
+function parseWecimaNonce(html) {
+  const m = String(html ?? "").match(/WecimaPro\s*=\s*(\{[\s\S]*?\})\s*;/);
+  if (!m) return null;
+  const json = safeJsonParse(m[1]);
+  if (!json?.ajax || !json?.nonce) return null;
+  return { ajax: String(json.ajax), nonce: String(json.nonce) };
+}
+
+/**
+ * admin-ajax `wecima_live_search` payload → [{ id, url, title, image, year }].
+ * The old `/ajax/search-api.php` array shape is still accepted.
+ */
 function parseWecimaSearch(body) {
   const json = safeJsonParse(body);
-  if (!Array.isArray(json)) return [];
-  return json
+  const items = Array.isArray(json)
+    ? json
+    : Array.isArray(json?.data?.items)
+      ? json.data.items
+      : Array.isArray(json?.items)
+        ? json.items
+        : [];
+  return items
     .map((item) => ({
+      id: item?.id != null ? String(item.id) : null,
       url: item?.url || null,
-      title: cleanText(item?.text),
-      poster: item?.poster || null,
+      title: cleanText(item?.title ?? item?.text),
+      image: item?.image || item?.poster || null,
+      year: /^\d{4}$/.test(String(item?.year ?? "")) ? Number(item.year) : null,
     }))
     .filter((item) => /^https?:\/\//i.test(String(item.url)) && item.title);
 }
@@ -565,6 +651,31 @@ function parseFaselEpisodes(html, base) {
   return out;
 }
 
+/**
+ * /seasons/<slug> → the episode links it renders directly.
+ * The season ordinal lives in the slug ("…-الموسم-الرابع-الحلقة-1"), so the
+ * `/series/<name>-الموسم-…` hop is no longer needed when these are present.
+ */
+function parseFaselDirectEpisodes(html, base) {
+  const out = [];
+  const seen = new Set();
+  for (const anchor of collectAnchors(html)) {
+    const href = anchor.href;
+    if (!href || !/\/episodes\//.test(href)) continue;
+    const url = absoluteUrl(base, href);
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const slug = slugToText(href);
+    out.push({
+      url,
+      season: parseSeasonLabel(slug) ?? parseSeasonLabel(anchor.text),
+      number: parseEpisodeNumber(anchor.text) ?? parseEpisodeNumber(slug),
+      title: anchorTitle(anchor) || slug,
+    });
+  }
+  return out;
+}
+
 // ── Lodynet (lodynet.watch) ──────────────────────────────────────────────────
 
 /** RequestSearch.php payload → [{ url, title, category, image }] */
@@ -580,6 +691,53 @@ function parseLodynetSearch(body, base = "https://lodynet.watch") {
       image: item?.Cover || null,
     }))
     .filter((item) => item.url && item.title);
+}
+
+/**
+ * `/?s=<query>` (→ `/search/<query>/`) page → server-rendered results.
+ * The "حصريات" marquee and the header's autocomplete template carry the
+ * `SuggestionsItems` / `SearchResultItems` classes and are not search hits.
+ */
+function parseLodynetSearchPage(html, base = "https://lodynet.watch") {
+  let origin;
+  try {
+    origin = new URL(base).hostname;
+  } catch {
+    return [];
+  }
+  const out = [];
+  const seen = new Set();
+  for (const anchor of collectAnchors(html)) {
+    if (!anchor.href) continue;
+    if (/class=["'][^"']*(?:SuggestionsItems|SearchResultItems)/i.test(anchor.attrs)) {
+      continue;
+    }
+    const url = absoluteUrl(base, anchor.href);
+    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      continue;
+    }
+    if (parsed.hostname !== origin) continue;
+    if (parsed.pathname === "/" || parsed.pathname === "") continue;
+    if (
+      /\/(?:category|tag|release-year|author|page|feed|wp-content|wp-json|xmlrpc)(?:\/|$)/i.test(
+        parsed.pathname,
+      )
+    ) {
+      continue;
+    }
+    if (/\.(?:css|js|png|jpe?g|webp|svg|ico|woff2?|webmanifest)$/i.test(parsed.pathname)) {
+      continue;
+    }
+    const title = anchorTitle(anchor);
+    if (!title) continue;
+    seen.add(url);
+    out.push({ url, title });
+  }
+  return out;
 }
 
 /** Watch page → servers with decoded embed URLs. */
@@ -600,17 +758,72 @@ function parseLodynetServers(html) {
   return out;
 }
 
-// ── Shahid4u (shahied-4u.net) ────────────────────────────────────────────────
+// ── Shahid4u (shahid4u.top) ──────────────────────────────────────────────────
 
-/** Search page → [{ url, title }] */
-function parseShahidSearch(html, base = "https://shahied-4u.net") {
+/**
+ * `/?s=<query>` (→ `/search/<query>/`) page → [{ url, title }].
+ * Results are root-level post URLs inside `.holdposts`; categories, pagination
+ * and share links are navigation.
+ */
+function parseShahidSearch(html, base = "https://shahid4u.top") {
+  let origin;
+  try {
+    origin = new URL(base).hostname;
+  } catch {
+    return [];
+  }
+  const text = String(html ?? "");
+  const scope =
+    text.match(/<div[^>]+class=["'][^"']*holdposts[^"']*["'][\s\S]*$/i)?.[0] ?? text;
   const out = [];
-  for (const anchor of collectAnchors(html)) {
-    const href = anchor.href;
-    if (!href || !/\/(film|series|show|episode)\//.test(href)) continue;
+  const seen = new Set();
+  for (const anchor of collectAnchors(scope)) {
+    if (!anchor.href) continue;
+    const url = absoluteUrl(base, anchor.href);
+    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      continue;
+    }
+    if (parsed.hostname !== origin) continue;
+    if (/\/(?:category|tag|page|author|feed|search)(?:\/|$)/i.test(parsed.pathname)) {
+      continue;
+    }
+    if (/\.(?:css|js|png|jpe?g|webp|svg|ico)$/i.test(parsed.pathname)) continue;
+    if (parsed.pathname === "/" || parsed.pathname === "") continue;
+    const label = cleanText(
+      anchor.attrs.match(/aria-label\s*=\s*"([^"]*)"/i)?.[1] ?? "",
+    );
+    const title = label || anchorTitle(anchor);
+    if (!title) continue;
+    seen.add(url);
+    out.push({ url, title });
+  }
+  return out;
+}
+
+/** Post page → every episode of the series [{ url, number, title }]. */
+function parseShahidEpisodes(html, base = "https://shahid4u.top") {
+  const text = String(html ?? "");
+  const block = text.match(
+    /<ul[^>]+class=["'][^"']*episodes-list[^"']*["'][^>]*>([\s\S]*?)<\/ul>/i,
+  );
+  if (!block) return [];
+  const out = [];
+  const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(block[1]))) {
+    const href = attr(m[1], "href");
+    if (!href) continue;
+    const label =
+      cleanText(m[1].match(/aria-label\s*=\s*"([^"]*)"/i)?.[1] ?? "") ||
+      cleanText(m[2]);
     out.push({
       url: absoluteUrl(base, href),
-      title: anchorTitle(anchor) || slugToText(href),
+      number: parseEpisodeNumber(label) ?? parseEpisodeNumber(slugToText(href)),
+      title: label || slugToText(href),
     });
   }
   return out;
@@ -689,9 +902,12 @@ function parseVinovoCode(url) {
 
 module.exports = {
   parseCinemanaSearch,
+  parseCinemanaFound,
   parseCinemanaServer,
   parseCinemanaEpisodeAnchors,
   parseCinemanaSeasons,
+  parseSitemapIndex,
+  parseAkwamSitemap,
   parseAkwamSearch,
   parseAkwamEpisodes,
   parseAkwamContentUrl,
@@ -704,6 +920,7 @@ module.exports = {
   parseMycimaPlayer,
   parseAlooySearch,
   parseAlooyWatch,
+  parseWecimaNonce,
   parseWecimaSearch,
   parseWecimaServers,
   parseWecimaSeasons,
@@ -715,9 +932,12 @@ module.exports = {
   parseFaselPlayerUrls,
   parseFaselSeasons,
   parseFaselEpisodes,
+  parseFaselDirectEpisodes,
   parseLodynetSearch,
+  parseLodynetSearchPage,
   parseLodynetServers,
   parseShahidSearch,
+  parseShahidEpisodes,
   parseShahidWatchLink,
   parseShahidWatchMeta,
   parseShahidWrapper,

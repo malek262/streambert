@@ -25,6 +25,7 @@ export const BINGEAPI_SERVERS = Object.freeze({
   nashira: 88,
   botein: 92,
   ogma: 91,
+  regulus: 95,
 });
 
 const SERVER_NUMBERS = {
