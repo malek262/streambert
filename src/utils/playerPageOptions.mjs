@@ -23,6 +23,9 @@ export const PLAYER_LABEL_KEYS = [
   "auto",
   "seek",
   "volume",
+  "subtitles",
+  "off",
+  "textSize",
 ];
 
 /** @returns {{accent: string, language: string, labels: Record<string, string>}} */

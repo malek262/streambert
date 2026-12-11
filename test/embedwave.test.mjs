@@ -679,3 +679,68 @@ test("no renderer file can reach the crypto", () => {
   }
   assert.deepEqual(offenders, []);
 });
+
+// ── the provider's own subtitle list ─────────────────────────────────────────
+
+test("the provider's subtitle list is normalized, deduplicated and cached", async () => {
+  const rows = [
+    { id: "239385-tv-0", title: "English", language: "en", uri: "https://dl.opensubtitles.org/a/file/1" },
+    { id: "239385-tv-1", title: "Arabic", language: "ar", uri: "https://dl.opensubtitles.org/a/file/2" },
+    { id: "239385-tv-0b", title: "English", language: "en", uri: "https://dl.opensubtitles.org/a/file/1" },
+    { id: "bad", title: "Ftp", language: "en", uri: "ftp://example.org/x" },
+    { id: "no-lang", title: "Broken", language: "", uri: "https://dl.opensubtitles.org/a/file/3" },
+  ];
+  let now = 0;
+  const fetchImpl = makeFetch((url) => {
+    if (!url.startsWith(`${BASE}/api/subtitles`)) return new Response("not found", { status: 404 });
+    return hashed({ subtitles: rows, _req_ts: 1, _req_salt: "x" });
+  });
+  const resolver = layer({ fetchImpl, now: () => now });
+
+  const first = await resolver.listSubtitles(baseArgs);
+  assert.equal(first.ok, true);
+  assert.deepEqual(
+    first.subtitles.map((row) => [row.label, row.lang, row.url]),
+    [
+      ["English", "en", "https://dl.opensubtitles.org/a/file/1"],
+      ["Arabic", "ar", "https://dl.opensubtitles.org/a/file/2"],
+    ],
+  );
+
+  now += 60_000;
+  const second = await resolver.listSubtitles(baseArgs);
+  assert.deepEqual(second, first);
+  assert.equal(
+    fetchImpl.calls.filter((call) => call.url.startsWith(`${BASE}/api/subtitles`)).length,
+    1,
+    "a second resolve reuses the list",
+  );
+
+  // a failed lookup is not an error for playback
+  const failing = layer({
+    fetchImpl: makeFetch(() => new Response("nope", { status: 500 })),
+  });
+  assert.deepEqual(await failing.listSubtitles(baseArgs), { ok: false, subtitles: [] });
+});
+
+test("a resolved stream carries the provider's subtitle tracks", async () => {
+  const fetchImpl = autoFixture();
+  const original = fetchImpl;
+  const withSubtitles = makeFetch((url, opts) => {
+    if (url.startsWith(`${BASE}/api/subtitles`)) {
+      return hashed({
+        subtitles: [
+          { id: "sub-0", title: "Arabic", language: "ar", uri: "https://dl.opensubtitles.org/a/file/9" },
+        ],
+        _req_ts: 1,
+        _req_salt: "x",
+      });
+    }
+    return original(url, opts);
+  });
+  const res = await layer({ fetchImpl: withSubtitles }).resolve(baseArgs);
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.subtitles, [
+    { url: "https://dl.opensubtitles.org/a/file/9", lang: "ar", label: "Arabic" },
+  ]);
+});

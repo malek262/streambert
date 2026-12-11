@@ -236,6 +236,13 @@ language-only sort (a 360p file can win). So the app owns the source list.
 - **Headers.** `castle` needs `Referer: https://web.nxsha.app/` (403 without it,
   403 with a foreign one); `mahalala` needs nothing. Every other provider is
   probed, and the provider referer is applied when the first attempt is refused.
+- **The provider's own subtitles.** `GET /api/subtitles` (same encrypted
+  envelope) returns one OpenSubtitles file per language for the episode — the
+  exact list the provider's own player shows in its subtitle menu. The resolver
+  fetches it alongside the sweep (a 2 s budget, cached 30 minutes, never a
+  reason to delay playback) and hands the tracks to the player, which lists them
+  in its subtitle menu. The URI is a public `dl.opensubtitles.org` link; the
+  local proxy follows its redirect and serves the file as WebVTT.
 - **Playback rejection.** A media-origin rejection after resolution does not
   trigger another EmbedWave sweep or a server switch. The viewer can retry the
   current stream or choose a different server or file.
@@ -383,9 +390,9 @@ per-session token and serves:
 - `/player?t=<token>` — the shared page (`src/ipc/playerPage.js`) with
   `hls.js`, one `<video>` and every subtitle track the source ships. Its
   app-owned controls use the default red accent: play/pause, seek with buffered
-  progress, volume, the elapsed and total time, fullscreen, and a quality
-  button in the same bar that opens upwards when there is a choice (HLS
-  Auto/renditions or multiple MP4 variants).
+  progress, volume, the elapsed and total time, fullscreen, a subtitle menu
+  (each track, Off, text size) and a quality button in the same bar; both menus
+  open upwards over the picture.
 - `/proxy?t=<token>&url=<encoded>` — every media request, with exactly the
   headers the provider needs, the redirect policy it requires (AlooyTV: none)
   and the media type the resolver declared (AlooyTV: `video/mp4`);
@@ -494,6 +501,11 @@ failure from a missing post.
   apply.
 - **Favourites.** Any channel can be starred. The favourites list keeps its own
   copy of the row, so it spans every playlist and answers the same filters
-  (search, language, category, country, playback status) as the guide. An isolated hidden-window Electron run played one public documentary
+  (search, language, category, country, playback status) as the guide.
+- **Subtitle delivery.** The `/proxy` route treats a subtitle as data, not as
+  the stream: it drops the stream's headers, always follows the OpenSubtitles
+  redirect even when the stream itself must not be redirected, never raises the
+  expiry handler, buffers the file (≤2 MB) and answers it as WebVTT, so an SRT
+  from any provider renders in the page's track list. An isolated hidden-window Electron run played one public documentary
   embed through the same guest policy (`readyState 4`, unpaused, matching name
   plate); the assembled app UI and other channels were not part of that run.

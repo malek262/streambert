@@ -78,6 +78,24 @@ function buildPlayerHtml(config, nonce, token = _latestToken) {
   );
 }
 
+const MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
+
+/** SRT (and any cue list without a WebVTT header) → WebVTT, which is what a
+ *  <track> element is guaranteed to render. */
+function toWebVtt(text) {
+  const body = text.replace(/^\uFEFF/, "");
+  if (/^\s*WEBVTT/i.test(body)) return body;
+  return (
+    "WEBVTT\n\n" +
+    body
+      .replace(/\r\n|\r/g, "\n")
+      .replace(
+        /(\d{1,3}:\d{2}:\d{2}),(\d{1,3})/g,
+        (_, clock, millis) => `${clock}.${millis.padEnd(3, "0")}`,
+      )
+  );
+}
+
 async function proxyRequest(target, req, res, config, hops = 0) {
   let targetUrl;
   try {
@@ -88,19 +106,24 @@ async function proxyRequest(target, req, res, config, hops = 0) {
     return;
   }
 
+  // A subtitle is not the stream: it lives on another host, it is small, and it
+  // must never carry the stream's headers or trigger the expiry handler.
+  const isSubtitle = config.subtitleUrls?.has(target) === true;
   const lib = targetUrl.protocol === "https:" ? https : http;
-  const headers = {
-    "User-Agent": USER_AGENT,
-    Accept: "*/*",
-    "Accept-Encoding": "identity",
-    ...config.headers,
-  };
+  const headers = isSubtitle
+    ? { "User-Agent": USER_AGENT, Accept: "*/*", "Accept-Encoding": "identity" }
+    : {
+        "User-Agent": USER_AGENT,
+        Accept: "*/*",
+        "Accept-Encoding": "identity",
+        ...config.headers,
+      };
   // A provider that forbids the Referer must never receive one.
-  if (!("Referer" in config.headers) && !("referer" in config.headers)) {
+  if (!isSubtitle && !("Referer" in config.headers) && !("referer" in config.headers)) {
     delete headers.Referer;
     delete headers.referer;
   }
-  if (req.headers.range) headers.Range = req.headers.range;
+  if (req.headers.range && !isSubtitle) headers.Range = req.headers.range;
 
   const proxyReq = lib.request(
     {
@@ -116,7 +139,7 @@ async function proxyRequest(target, req, res, config, hops = 0) {
 
       if (status >= 300 && status < 400 && proxyRes.headers.location) {
         proxyRes.resume();
-        if (!config.followRedirects) {
+        if (!config.followRedirects && !isSubtitle) {
           // Never follow: AlooyTV redirects to a decoy video.
           res.writeHead(502, { "Content-Type": "text/plain" });
           res.end("redirect blocked");
@@ -134,7 +157,7 @@ async function proxyRequest(target, req, res, config, hops = 0) {
         }
       }
 
-      if ((status === 401 || status === 403) && hops === 0 && _onExpired) {
+      if (!isSubtitle && (status === 401 || status === 403) && hops === 0 && _onExpired) {
         if (_lastExpiredUrl !== target) {
           _lastExpiredUrl = target;
           try {
@@ -184,6 +207,37 @@ async function proxyRequest(target, req, res, config, hops = 0) {
             "X-Content-Type-Options": "nosniff",
           });
           res.end(out);
+        });
+        proxyRes.on("error", () => {
+          if (!res.headersSent) res.writeHead(502);
+          res.end();
+        });
+        return;
+      }
+
+      if (isSubtitle && status === 200) {
+        const chunks = [];
+        let size = 0;
+        proxyRes.on("data", (chunk) => {
+          size += chunk.length;
+          if (size > MAX_SUBTITLE_BYTES) {
+            proxyReq.destroy();
+            return;
+          }
+          chunks.push(chunk);
+        });
+        proxyRes.on("end", () => {
+          if (size > MAX_SUBTITLE_BYTES) {
+            res.writeHead(502, { "Content-Type": "text/plain" });
+            res.end("subtitle too large");
+            return;
+          }
+          res.writeHead(200, {
+            "Content-Type": "text/vtt; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          });
+          res.end(toWebVtt(Buffer.concat(chunks).toString("utf8")));
         });
         proxyRes.on("error", () => {
           if (!res.headersSent) res.writeHead(502);
@@ -338,7 +392,7 @@ async function setPlayerVideo(args = {}) {
   // The source's own subtitle tracks: they are timed for this exact file, so
   // they are offered next to the app's searched subtitles.
   const subtitles = [];
-  for (const entry of Array.isArray(args.subtitles) ? args.subtitles.slice(0, 12) : []) {
+  for (const entry of Array.isArray(args.subtitles) ? args.subtitles.slice(0, 40) : []) {
     const entryUrl = asString(entry?.url ?? entry);
     if (!entryUrl || entryUrl === subtitle) continue;
     try {
@@ -388,6 +442,9 @@ async function setPlayerVideo(args = {}) {
       : 0,
     subtitle,
     subtitles,
+    subtitleUrls: new Set(
+      [subtitle, ...subtitles.map((entry) => entry.url)].filter(Boolean),
+    ),
     qualities,
     contentType,
     // The renderer translates the player page and selects its accent; unknown

@@ -1558,6 +1558,9 @@
     "quality": "Quality",
     "auto": "Auto",
     "seek": "Seek",
-    "volume": "Volume"
+    "volume": "Volume",
+    "subtitles": "Subtitles",
+    "off": "Off",
+    "textSize": "Text size"
   }
 }

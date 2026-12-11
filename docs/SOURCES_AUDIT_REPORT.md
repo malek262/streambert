@@ -26,6 +26,14 @@
 > is not a full app-UI run and says nothing about other channels; catalog
 > entries do not guarantee playback, and language metadata may be incomplete.
 >
+> **Where the provider's own subtitles come from (2026-12-11, VERIFIED live).**
+> `/api/subtitles?q=AES({tmdbId, type, season, episode})` answers with one
+> OpenSubtitles file per language (23 for `239385` S1E8, e.g.
+> `https://dl.opensubtitles.org/en/download/src-api/vrf-…/file/…`), which is
+> the list the provider's player shows. The app now fetches that list with the
+> resolve and passes the tracks to its player; the download works without
+> cookies, a key or a referer, and the file is a normal SRT.
+>
 > **Subtitles (2026-12-11).** The app's searched subtitles were ranked by
 > provider match, human translation and downloads only; the release they were
 > made for was never compared with the file on screen, which is what a

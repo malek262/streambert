@@ -550,3 +550,64 @@ test("every subtitle the source ships becomes a track of the single video", () =
   const [first] = [...own.matchAll(/<track\b([^>]*)>/g)].map(([, attrs]) => attributes(attrs));
   assert.ok("default" in first);
 });
+
+test("the player's own subtitle menu lists the source tracks, turns them off and scales the text", () => {
+  const { get, video } = openPlayer({
+    subtitles: [
+      { url: "https://cdn.example/en.srt", lang: "en", label: "English" },
+      { url: "https://cdn.example/ar.srt", lang: "ar", label: "Arabic" },
+    ],
+  });
+  // The tracks the browser built from the source's list.
+  video.textTracks = Object.assign(
+    [
+      { label: "English", language: "en", mode: "showing" },
+      { label: "Arabic", language: "ar", mode: "disabled" },
+    ],
+    { addEventListener() {} },
+  );
+
+  const button = get("swrap");
+  assert.equal(button.hidden, false, "a source with tracks shows the button");
+  const items = () => {
+    const menu = get("smenu");
+    const sizes = menu.children.find((child) => child.classList.contains("sub-sizes"));
+    return [
+      ...menu.children.filter((item) => item.classList.contains("qitem")),
+      ...(sizes ? sizes.children.filter((item) => item.classList.contains("qitem")) : []),
+    ];
+  };
+
+  get("sbtn").emit("click");
+  assert.equal(get("smenu").hidden, false);
+  assert.deepEqual(
+    items().map((item) => item.textContent),
+    ["Off", "English", "Arabic", "S", "M", "L", "XL"],
+  );
+  // The track that is showing is the one marked.
+  assert.deepEqual(
+    items().filter((item) => item.classList.contains("qitem--active")).map((item) => item.textContent),
+    ["English", "M"],
+  );
+
+  items()[2].emit("click"); // Arabic
+  assert.equal(video.textTracks[1].mode, "showing");
+  assert.equal(video.textTracks[0].mode, "disabled");
+  assert.equal(get("slabel").textContent, "Arabic");
+  assert.ok(get("smenu").hidden, "picking closes the menu");
+
+  get("sbtn").emit("click");
+  items().find((item) => item.textContent === "L").emit("click");
+  assert.equal(video.style["--cue-size"], "1.3em");
+  // re-open: the size the viewer chose is the marked one
+  get("sbtn").emit("click");
+  assert.deepEqual(
+    items().filter((item) => item.classList.contains("qitem--active")).map((item) => item.textContent),
+    ["Arabic", "L"],
+  );
+
+  items()[0].emit("click"); // Off
+  assert.equal(video.textTracks[0].mode, "disabled");
+  assert.equal(video.textTracks[1].mode, "disabled");
+  assert.equal(get("slabel").textContent, "Off");
+});

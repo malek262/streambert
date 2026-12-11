@@ -47,6 +47,8 @@ const EWMA_START_MS = 1500;
 const MAX_QUALITIES = 8;
 /** Candidates verified per round; the best-ranked one that passes wins. */
 const VERIFY_ROUNDS = [3, 2];
+/** A subtitle list that is slower than this cannot delay playback. */
+const SUBTITLE_BUDGET_MS = 2000;
 const MAX_MISS_ENTRIES = 400;
 
 /** Per-provider stream headers. Everything else is probed at resolve time. */
@@ -713,6 +715,69 @@ function createLayer({
     return { ok: true, provider, status: "ok", sources, latencyMs };
   }
 
+  // Resolve with the value if it arrives inside the budget, otherwise with [].
+  function withBudget(promise, ms) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve([]), ms);
+      promise.then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        () => {
+          clearTimeout(timer);
+          resolve([]);
+        },
+      );
+    });
+  }
+
+  // ── the provider's own subtitle list ───────────────────────────────────────
+  // The provider's player shows one OpenSubtitles file per language for the
+  // episode. Those are the tracks the viewer sees in its subtitle menu, so the
+  // app offers the same list instead of only what the stream happens to carry.
+  const SUBTITLE_CACHE_MS = 30 * 60 * 1000;
+
+  function normalizeSubtitles(rows) {
+    const seen = new Set();
+    const list = [];
+    for (const row of Array.isArray(rows) ? rows.slice(0, 40) : []) {
+      const url = String(row?.uri ?? "").slice(0, 2048);
+      if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+      const language = String(row?.language ?? "")
+        .toLowerCase()
+        .replace(/[^a-z]/g, "")
+        .slice(0, 3);
+      const label = String(row?.title ?? "").replace(/\p{Cc}/gu, " ").trim().slice(0, 40);
+      if (!language || !label) continue;
+      seen.add(url);
+      list.push({ url, lang: language, label });
+    }
+    return list;
+  }
+
+  async function listSubtitles(args) {
+    const key = `subs:${args.mediaKey}`;
+    const cached = load(key);
+    if (cached && now() - cached.at < SUBTITLE_CACHE_MS) {
+      return { ok: true, subtitles: cached.subtitles || [] };
+    }
+    const res = await callApi(
+      "/api/subtitles",
+      {
+        tmdbId: args.tmdbId,
+        type: args.type,
+        season: args.season,
+        episode: args.episode,
+      },
+      { timeoutMs: CATALOG_TIMEOUT_MS },
+    );
+    if (!res.ok) return { ok: false, subtitles: [] };
+    const subtitles = normalizeSubtitles(res.data?.subtitles);
+    save(key, { at: now(), subtitles });
+    return { ok: true, subtitles };
+  }
+
   // ── stream probe ───────────────────────────────────────────────────────────
   /**
    * Fetch the first bytes of a stream with exactly the headers the local
@@ -1105,16 +1170,29 @@ function createLayer({
     const mode = ["providers", "sources", "pick"].includes(args.mode)
       ? args.mode
       : "auto";
-    if (mode === "providers") return resolveProviders(clean, context);
-    if (mode === "sources") return resolveSources(clean, context);
-    if (mode === "pick") return resolvePick(clean, context);
-    return resolveAuto(clean, context);
+    // The subtitle list is fetched alongside the sweep, never in front of it.
+    // A slow subtitle service may only cost a short budget, not playback.
+    const subtitles = listSubtitles(clean).then(
+      (res) => res.subtitles || [],
+      () => [],
+    );
+    const res =
+      mode === "providers"
+        ? await resolveProviders(clean, context)
+        : mode === "sources"
+          ? await resolveSources(clean, context)
+          : mode === "pick"
+            ? await resolvePick(clean, context)
+            : await resolveAuto(clean, context);
+    if (!res?.ok || !res.source) return res;
+    return { ...res, subtitles: await withBudget(subtitles, SUBTITLE_BUDGET_MS) };
   }
 
   return {
     resolve,
     listProviders,
     listSources,
+    listSubtitles,
     probe,
     getKey,
     // exposed for tests and for the IPC layer

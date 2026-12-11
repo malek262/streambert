@@ -112,6 +112,8 @@ export async function resolveEmbedwaveFlow(args, { startTime = 0, isCurrent = nu
     followRedirects: true,
     startTime,
     qualities: res.qualities || null,
+    // The provider's own subtitle list for this episode.
+    subtitles: res.subtitles || null,
     contentType: null,
     matched: res.matched || null,
     isCurrent,

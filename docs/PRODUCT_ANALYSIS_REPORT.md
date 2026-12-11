@@ -845,7 +845,10 @@ state instead of a black rectangle, and give the player the app's own look.
   playing (source family, resolution, cut), because a subtitle timed for another
   release is off by however much those two releases differ; the list says which
   rows match. The tracks a source ships for its own file are offered in the same
-  panel and are in sync by construction.
+  panel and are in sync by construction. For native EmbedWave the provider's
+  own list (`/api/subtitles`, one OpenSubtitles file per language) is passed to
+  the player and appears in the player bar's own subtitle menu, with Off and a
+  text size choice.
 - **Live TV favourites.** A channel can be starred; the favourites list keeps
   its own copy of the row, spans every playlist and answers the same filters as
   the guide.

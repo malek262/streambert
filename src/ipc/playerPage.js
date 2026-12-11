@@ -33,6 +33,9 @@ const DEFAULT_LABELS = {
   auto: "Auto",
   seek: "Seek",
   volume: "Volume",
+  subtitles: "Subtitles",
+  off: "Off",
+  textSize: "Text size",
 };
 
 const LABEL_KEYS = Object.keys(DEFAULT_LABELS);
@@ -136,6 +139,7 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;
 #stage{position:fixed;inset:0;background:#000;user-select:none;-webkit-user-select:none}
 #stage.idle{cursor:none}
 video{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+video::cue{font-size:var(--cue-size,1em)}
 
 .overlay{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;
   align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;
@@ -217,6 +221,9 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
   border-radius:6px;cursor:pointer;overflow-wrap:anywhere}
 .qitem:hover{background:rgba(255,255,255,.1);color:#fff}
 .qitem--active{color:#fff;background:var(--red-dim)}
+.sub-sizes{display:flex;align-items:center;gap:4px;padding:6px 8px 2px;border-top:1px solid var(--line);margin-top:4px}
+.sub-sizes span{font-size:11px;color:var(--text3);margin-right:auto}
+.sub-sizes .qitem{padding:4px 8px;text-align:center}
 @media(max-width:360px){.controls{padding:12px 10px 6px}.row{gap:4px}#vol{width:44px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
@@ -262,6 +269,10 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
       </div>
       <span id="time" class="time"><b id="timeCur">0:00</b><span>/</span><span id="timeDur">0:00</span></span>
       <span class="spacer"></span>
+      <div id="swrap" class="qwrap"${tracks.length ? "" : " hidden"}>
+        <button id="sbtn" class="qbtn" type="button" title="${escapeHtmlAttr(labels.subtitles)}" aria-expanded="false"><span id="slabel">${escapeHtmlAttr(labels.off)}</span></button>
+        <div id="smenu" class="qmenu" hidden></div>
+      </div>
       <div id="qwrap" class="qwrap" hidden>
         <button id="qbtn" class="qbtn" type="button" title="${escapeHtmlAttr(labels.quality)}" aria-expanded="false"><span id="qlabel">${escapeHtmlAttr(labels.auto)}</span></button>
         <div id="qmenu" class="qmenu" hidden></div>
@@ -306,11 +317,19 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
   var qualities = ${jsonForScript(qualities)};
   var labels = ${jsonForScript(labels)};
   var QUALITY_SIGNAL = ${jsonForScript(QUALITY_SIGNAL)};
+  var hasConfiguredTracks = ${jsonForScript(tracks.length > 0)};
 
   var qwrap = document.getElementById('qwrap');
   var qbtn = document.getElementById('qbtn');
   var qmenu = document.getElementById('qmenu');
   var qlabel = document.getElementById('qlabel');
+
+  var swrap = document.getElementById('swrap');
+  var sbtn = document.getElementById('sbtn');
+  var smenu = document.getElementById('smenu');
+  var slabel = document.getElementById('slabel');
+  var subChoice = -1;
+  var subSize = 1;
 
   var hls = null;
   var hideTimer = null;
@@ -335,7 +354,7 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
   function showControls() {
     stage.classList.remove('idle');
     clearTimeout(hideTimer);
-    if (video.paused || !qmenu.hidden) return;
+    if (video.paused || !qmenu.hidden || !smenu.hidden) return;
     hideTimer = setTimeout(function () { stage.classList.add('idle'); }, 2600);
   }
 
@@ -476,6 +495,183 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
     qbtn.setAttribute('aria-expanded', 'false');
   }
 
+  // ── subtitles ─────────────────────────────────────────────────────────────
+  // Every track of the single media element: the source's own tracks, the ones
+  // hls.js builds from the manifest, and the app's default. The menu works on
+  // the browser's own list, so whatever renders on screen is what it shows.
+  function trackList() {
+    try { return Array.prototype.slice.call(video.textTracks || []); } catch (e) { return []; }
+  }
+
+  function hlsIndexOf(track) {
+    if (!hls || !Array.isArray(hls.subtitleTracks)) return -1;
+    for (var i = 0; i < hls.subtitleTracks.length; i++) {
+      var entry = hls.subtitleTracks[i];
+      if ((entry.name || '') === (track.label || '') && (entry.lang || '') === (track.language || '')) return i;
+    }
+    return -1;
+  }
+
+  function hostCaptionLock() {
+    return !!(window.__streambertCaptions && window.__streambertCaptions.off);
+  }
+
+  function stopHostCaptionLock() {
+    // The app switches provider captions off with a loop; a choice made here
+    // has to end that loop or it would undo it a second later.
+    var state = window.__streambertCaptions;
+    if (!state) return;
+    state.off = false;
+    state.scheduled = false;
+    if (state.timer) { clearInterval(state.timer); state.timer = null; }
+    if (state.observer) { try { state.observer.disconnect(); } catch (e) {} state.observer = null; }
+    if (state.sheet) {
+      try {
+        document.adoptedStyleSheets = document.adoptedStyleSheets
+          .filter(function (sheet) { return sheet !== state.sheet; });
+      } catch (e) {}
+      state.sheet = null;
+    }
+  }
+
+  function applySubs() {
+    var list = trackList();
+    for (var i = 0; i < list.length; i++) {
+      var mode = i === subChoice ? 'showing' : 'disabled';
+      if (list[i].mode !== mode) { try { list[i].mode = mode; } catch (e) {} }
+    }
+    if (hls) {
+      try {
+        var index = subChoice >= 0 && list[subChoice] ? hlsIndexOf(list[subChoice]) : -1;
+        if (index >= 0) { hls.subtitleTrack = index; hls.subtitleDisplay = true; }
+        else {
+          if ('subtitleTrack' in hls) hls.subtitleTrack = -1;
+          if ('subtitleDisplay' in hls) hls.subtitleDisplay = false;
+        }
+      } catch (e) {}
+    }
+    var active = subChoice >= 0 ? list[subChoice] : null;
+    slabel.textContent = active ? (active.label || active.language || labels.subtitles) : labels.off;
+  }
+
+  // hls.js re-enables the rendition it manages and a quality switch rebuilds
+  // the track list; a deliberate choice is re-asserted when that happens.
+  function assertChoice() {
+    // The app's own subtitle layer owns the tracks while it switches the
+    // provider's captions off; the page must not undo that behind its back.
+    if (subChoice < 0 || hostCaptionLock()) return;
+    var list = trackList();
+    var showing = 0;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].mode === 'showing') showing += 1;
+    }
+    if (!list[subChoice] || list[subChoice].mode !== 'showing' || showing > 1) applySubs();
+  }
+
+  function readChoice() {
+    var list = trackList();
+    subChoice = -1;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].mode === 'showing') { subChoice = i; break; }
+    }
+  }
+
+  function buildSubMenu() {
+    smenu.innerHTML = '';
+    var list = trackList();
+    var add = function (text, active, onPick) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'qitem' + (active ? ' qitem--active' : '');
+      button.textContent = text;
+      button.addEventListener('click', onPick);
+      smenu.appendChild(button);
+    };
+    add(labels.off, subChoice < 0, function () {
+      subChoice = -1;
+      applySubs();
+      closeSubMenu();
+      showControls();
+    });
+    list.forEach(function (track, index) {
+      add(track.label || track.language || (labels.subtitles + ' ' + (index + 1)), index === subChoice, function () {
+        subChoice = index;
+        stopHostCaptionLock();
+        applySubs();
+        closeSubMenu();
+        showControls();
+      });
+    });
+    var sizes = document.createElement('div');
+    sizes.className = 'sub-sizes';
+    var title = document.createElement('span');
+    title.textContent = labels.textSize;
+    sizes.appendChild(title);
+    [[0.85, 'S'], [1, 'M'], [1.3, 'L'], [1.6, 'XL']].forEach(function (entry) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'qitem' + (subSize === entry[0] ? ' qitem--active' : '');
+      button.textContent = entry[1];
+      button.addEventListener('click', function () {
+        subSize = entry[0];
+        video.style.setProperty('--cue-size', subSize + 'em');
+        buildSubMenu();
+      });
+      sizes.appendChild(button);
+    });
+    smenu.appendChild(sizes);
+    swrap.hidden = list.length < 1;
+  }
+
+  function closeSubMenu() {
+    smenu.hidden = true;
+    sbtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function refreshSubButton() {
+    var list = trackList();
+    // A source that ships tracks keeps the button even before the browser has
+    // materialized them.
+    swrap.hidden = list.length < 1 && !hasConfiguredTracks;
+    if (swrap.hidden) return;
+    if (hostCaptionLock()) {
+      subChoice = -1;
+      slabel.textContent = labels.off;
+      return;
+    }
+    readChoice();
+    var active = subChoice >= 0 ? list[subChoice] : null;
+    slabel.textContent = active ? (active.label || active.language || labels.subtitles) : labels.off;
+  }
+
+  sbtn.addEventListener('click', function () {
+    if (smenu.hidden) { readChoice(); buildSubMenu(); }
+    smenu.hidden = !smenu.hidden;
+    sbtn.setAttribute('aria-expanded', String(!smenu.hidden));
+    showControls();
+  });
+  document.addEventListener('click', function (event) {
+    if (!swrap.contains(event.target)) closeSubMenu();
+  });
+  try {
+    video.textTracks.addEventListener('addtrack', function () {
+      refreshSubButton();
+      if (!smenu.hidden) buildSubMenu();
+    });
+    video.textTracks.addEventListener('change', function () {
+      assertChoice();
+      refreshSubButton();
+      if (!smenu.hidden) { readChoice(); buildSubMenu(); }
+    });
+  } catch (e) {}
+  ['playing', 'loadedmetadata', 'canplay'].forEach(function (type) {
+    video.addEventListener(type, function () {
+      assertChoice();
+      refreshSubButton();
+    });
+  });
+  refreshSubButton();
+
   qbtn.addEventListener('click', function () {
     qmenu.hidden = !qmenu.hidden;
     qbtn.setAttribute('aria-expanded', String(!qmenu.hidden));
@@ -601,6 +797,8 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
 
   if (isHls && window.Hls && Hls.isSupported()) {
     hls = new Hls({ autoStartLoad: false });
+    // The app's caption scripts look for the instance on the window.
+    window.hls = hls;
     hls.loadSource(src);
     hls.attachMedia(video);
     hls.on(Hls.Events.MANIFEST_PARSED, function () {
@@ -623,12 +821,16 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
       });
     });
     hls.on(Hls.Events.LEVEL_SWITCHED, function (_event, data) {
+      assertChoice();
       if (hls.autoLevelEnabled) {
         qlabel.textContent = labels.auto;
         return;
       }
       var level = hls.levels[data.level];
       qlabel.textContent = level && level.height ? level.height + 'p' : labels.auto;
+    });
+    hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH || 'hlsSubtitleTrackSwitch', function () {
+      assertChoice();
     });
     hls.on(Hls.Events.ERROR, function (_event, data) {
       if (!data || !data.fatal) return;
