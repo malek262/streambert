@@ -1,14 +1,14 @@
 # Streambert (fork) — Product, Architecture & Competitive Analysis
 
-**Date:** 2026-12-07
-**Scope:** branch `feat/player-sources`, working tree clean, 102 files / +22,755 lines versus `origin/main` (upstream `truelockmc/streambert`).
+**Original review:** 2026-12-07. **Latest follow-up:** 2026-12-11 (§11.12).
+**Original scope:** branch `feat/player-sources`, working tree clean, 102 files / +22,755 lines versus `origin/main` (upstream `truelockmc/streambert`). Sections 1–10 and the appendices describe that baseline unless noted; §11 records subsequent changes.
 **Method:** static read of the full renderer, main process, preload bridges, IPC modules, styles, tests and CI. No runtime profiling; performance statements are derived from request counts and code paths, not measurements.
 
 ---
 
 ## 1. Executive Summary
 
-Streambert is an Electron desktop client that turns TMDB metadata plus third-party embed providers into a Netflix-shaped browsing and playback experience, with two differentiators that no mainstream product has: an anime pipeline (AniList + HiAnime resolver + AniSkip) and a title-resolved Arabic source tier (8 providers scraped in the main process). The fork adds a real design system, MDBList ratings and curated lists, a filterable Discover surface, a grouped library, 21 playback sources with failover, and a 20-file unit-test suite for the pure logic.
+Streambert is an Electron desktop client that turns TMDB metadata plus third-party embed providers into a Netflix-shaped browsing and playback experience, with two differentiators that no mainstream product has: an anime pipeline (AniList + HiAnime resolver + AniSkip) and a title-resolved Arabic source tier (8 providers scraped in the main process). At the original review, the fork had added a real design system, MDBList ratings and curated lists, a filterable Discover surface, a grouped library, 21 playback sources, and a 20-file unit-test suite for the pure logic. Silent source failover was removed after the source audit; see §11.11.
 
 The product is feature-rich but **its core promise — "continue where you left off" — is broken for the default source and 10 of 12 embed providers**: progress is recorded every 5 seconds but never applied as a seek, because the resume position is only passed to the async resolvers (HiAnime, Arabic). A second structural gap is that finishing an episode removes the series from Continue Watching instead of advancing it to the next episode (no "Next Up" logic anywhere in the codebase).
 
@@ -81,7 +81,7 @@ AniList ─► anime metadata + season chain        Wikidata ─► Kinopoisk ID
 | **Library** | 4 tabs (Watched, History, Continue, Watchlist); history grouped per title with series/movies/documentary filters and title+episode search; relative timestamps; context menus; watchlist manual order (drag in sidebar) or sort by title/rating/year |
 | **Discover** | Filter builder (genres any/all, origin country, language, watch providers + region + monetization, networks, vote average/count ranges, release-date range, runtime range, released-only, adult), 7+ presets, server-side TMDB paging with backfill, list mode with client-side filtering and 20+ sort keys, "View all" from any home row |
 | **Search** | Global modal (Ctrl+F), `/search/multi`, 380 ms debounce, 12 recent searches, people filtered out |
-| **Player** | 21 sources, per-source capability flags (progress via postMessage / frame query / direct JS, sandbox, accent colour, subtitle language, download/subtitle support), automatic failover with per-episode memory, quality guard against provider resets, autoplay-next with countdown, AniSkip intro/outro for anime, pop-out window, gamepad navigation, provider subtitle language mapping |
+| **Player** | 21 sources at the original review, per-source capability flags (progress via postMessage / frame query / direct JS, sandbox, accent colour, subtitle language, download/subtitle support), quality guard against provider resets, autoplay-next with countdown, AniSkip intro/outro for anime, pop-out window, gamepad navigation, provider subtitle language mapping. Silent failover was removed after the audit (§11.11); see §11.12 for native EmbedWave and the separate IPTV route. |
 | **Downloads** | m3u8/mp4 capture, external `vid-dl-cli` + ffmpeg, fragment/percentage progress parsing, subtitle sidecars, open in mpv/VLC at a saved position, prune missing files at startup |
 | **Subtitles** | In-player `.vtt` capture, SubDL/Wyzie search and download, per-file management on the Downloads page |
 | **Platform** | 6 themes + custom, 6 accent colours, font-size zoom, compact mode, reduce-animations, gamepad navigation, Discord Rich Presence, keyboard shortcuts modal, scheduled backups, in-app updater (GitHub/Codeberg), new-episode check for watchlist series, OS notifications, offline detection |
@@ -167,7 +167,7 @@ fills the tail with TMDB — see §11.8. The home row keeps the interleave above
 - **Grouping**: history folds into title groups with seasons sorted newest-first (`historyGroup.mjs`); watched flags are rebuilt from three sources — records, history rows, and bare keys resolved against TMDB (`watchedGroup.mjs`).
 - **Title matching**: normalised token/similarity heuristics for Arabic providers (`src/ipc/arabicMatch.js`, `arabicTitle.js`, `titleMatch.mjs`), all unit-tested.
 - **Progress tracking**: 5 s polling through three paths in priority order — provider `postMessage` events, main-process frame query, direct `executeJavaScript` — with a "provider reset" guard that seeks back once (8 s cooldown) and skips the save, plus auto-mark-watched when remaining time ≤ threshold (default 20 s) (`MoviePage.jsx:779-889`).
-- **Failover**: `getNextSourceId` walks the remaining sources of the current group then later groups and never wraps; async sources remember a working alternative per episode (200 entries) (`playerSources.mjs:536-555`, `storage.js:121-150`).
+- **Legacy failover**: `getNextSourceId` walks the remaining sources of the current group, then later groups, and never wraps. The player pages no longer use it; they show the failure instead (§11.11).
 
 ---
 
@@ -321,7 +321,7 @@ History is written **only on play**: `handlePlay` for movies (`MoviePage.jsx:891
 - **Collaborative filtering.** No user base; TMDB's recommendations already encode it. Local content-based scoring is enough.
 - **A/B testing and telemetry.** Conflicts with the privacy positioning that is the app's main differentiator.
 - **Social features** (friends, activity, comments) — Plex-style; out of scope for a privacy-first desktop app.
-- **Live TV / IPTV / DVR** — a different product.
+- **Generic IPTV playlist/API support and DVR** remain out of scope. The separate Live TV route is limited to NgoLiveTV's public guide and official player (§11.12).
 - **Mobile and TV clients** — only viable after a sync server exists; a desktop-only scope is a legitimate choice.
 - **Watch party / sync playback** — niche for a single-user desktop app.
 - **Audio-track selection for embed providers** — not controllable; do not build UI that cannot work.
@@ -367,11 +367,11 @@ Confirmed by reading code: all findings in sections 9.1 and 9.2 except where mar
 
 ---
 
-## 11. Implementation Status (2026-12-07)
+## 11. Implementation Status and Follow-ups
 
-Everything below was implemented on `feat/player-sources` and is covered by
-`npm test` (180 tests), `npm run lint` (0 errors) and the CI workflow
-(`quality`, `linux`, `macos`, `windows`).
+Verification for the 2026-12-07 implementation on `feat/player-sources` was
+recorded as `npm test` (180 tests), `npm run lint` (0 errors) and the CI workflow
+(`quality`, `linux`, `macos`, `windows`). That record does not cover later work.
 
 ### 11.1 Must-have (P0)
 
@@ -808,6 +808,46 @@ signature, so an integration would have to load the site's own episode page in
 the app's webview and read the resolved stream back, the way the Arabic tier
 already reads a JW Player config. That is a separate build and needs live
 in-app verification, so it was not started.
+
+### 11.12 Native EmbedWave selection, the app-owned player, and a separate Live TV route
+
+Four requests shaped this round: keep the chosen server and file visible,
+order the servers by quality and then by response time, show a real startup
+state instead of a black rectangle, and give the player the app's own look.
+
+- **Selection.** The native EmbedWave picker marks the provider and the file
+  that are *playing* (a pending pick is never marked), independently of the
+  saved pin. A small always-visible row under the player repeats the server and
+  file, because the hover controls disappear exactly when the viewer wants to
+  check what is on. Servers with a playable file sort by its height and then by
+  the catalog's response time (not by throughput); a provider the sweep skipped
+  or timed out can be retried explicitly, and a rejected stream no longer
+  triggers another sweep behind the viewer's back.
+- **Player.** Arabic streams, native EmbedWave and HiAnime are all served by
+  one app-owned page (`src/ipc/playerPage.js`) with the app's red accent (or the
+  accent chosen in Settings), a startup screen until the first playable frame,
+  a buffering spinner, a bounded retry and explicit error state, keyboard
+  controls, and the provider's quality list. Each page carries its own stream
+  token, so two resolves cannot borrow each other's headers; switching an MP4
+  variant is reflected back to the picker through a console signal, and HLS
+  recovery is capped so a dead stream stops instead of spinning.
+- **Live TV.** A separate route (`/iptv`) reads only NgoLiveTV's public
+  `/api/sources` and `/api/channels?source=` directory and opens the
+  provider-supplied official `/embed/channel/:n` in an isolated, sandboxed,
+  in-memory guest that is not `persist:player`. Filters cover category,
+  country, name, playback status and audio language; playback is marked only
+  after the visible video clock advances twice without a seek, and playback
+  status expires. Missing language tags are filled only from unambiguous
+  IPTV-org channel/feed name-and-country matches, otherwise they stay unknown.
+  No protected-token extraction, no generic playlist URLs, no hidden probes.
+
+**Verification.** `npm test` 399/399, ESLint 0 errors, `vite build` green. An
+isolated hidden-window Electron check loaded one public documentary embed
+through the same guest policy used by the app: the official page stayed the
+only guest document, its name plate matched the catalog row, and its video
+reached `readyState 4` while unpaused. That check does not cover the assembled
+app UI or every channel; catalog entries and geo-restrictions still decide what
+actually plays.
 
 ### 11.9 Hero composition and autoplay clock
 

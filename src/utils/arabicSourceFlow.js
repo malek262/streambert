@@ -9,6 +9,19 @@
 // the provider catalog, ranks the files and verifies the stream, so the page
 // only starts the local player with what it was given.
 import { PLAYER_SOURCES } from "./playerSources.mjs";
+import { playerPageOptions } from "./playerPageOptions.mjs";
+
+/** Forget a local player page that is no longer going to be shown. */
+async function discardLocalPlayer(playerUrl) {
+  try {
+    const token = new URL(playerUrl).searchParams.get("t");
+    if (token) await window.electron?.closeArabicPlayer?.(token);
+  } catch {
+    // a missing bridge or a malformed URL only leaks memory
+  }
+}
+
+const abandoned = () => ({ ok: false, abandoned: true, error: "Abandoned" });
 
 /**
  * Resolve a stream and start the local player for it.
@@ -18,7 +31,7 @@ import { PLAYER_SOURCES } from "./playerSources.mjs";
  *   url?: string, pageUrl?: string|null, matched?: object|null,
  *   needsPicker?: boolean, candidates?: Array, error?: string}>}
  */
-export async function resolveArabicFlow(args, { startTime = 0 } = {}) {
+export async function resolveArabicFlow(args, { startTime = 0, isCurrent = null } = {}) {
   const api = window.electron;
   if (!api?.resolveArabicSource) {
     return { ok: false, error: "Resolver unavailable" };
@@ -26,6 +39,8 @@ export async function resolveArabicFlow(args, { startTime = 0 } = {}) {
 
   const res = await api.resolveArabicSource(args);
   if (!res) return { ok: false, error: "No response from resolver" };
+  // The viewer moved on while the resolver was working: nothing to start.
+  if (isCurrent && !isCurrent()) return abandoned();
   if (res.needsPicker) {
     return { ok: false, needsPicker: true, candidates: res.candidates || [] };
   }
@@ -50,6 +65,7 @@ export async function resolveArabicFlow(args, { startTime = 0 } = {}) {
     qualities: res.qualities || null,
     contentType: res.contentType || null,
     matched: res.matched || null,
+    isCurrent,
   });
 }
 
@@ -71,13 +87,14 @@ export async function resolveSourceFlow(args, options = {}) {
  * @param {object} args  resolve-embedwave-source payload
  * @param {{startTime?: number}} [options]
  */
-export async function resolveEmbedwaveFlow(args, { startTime = 0 } = {}) {
+export async function resolveEmbedwaveFlow(args, { startTime = 0, isCurrent = null } = {}) {
   const api = window.electron;
   if (!api?.resolveEmbedwaveSource) {
     return { ok: false, error: "Resolver unavailable" };
   }
   const res = await api.resolveEmbedwaveSource(args);
   if (!res) return { ok: false, error: "No response from resolver" };
+  if (isCurrent && !isCurrent()) return abandoned();
   if (!res.ok) {
     return {
       ok: false,
@@ -96,12 +113,14 @@ export async function resolveEmbedwaveFlow(args, { startTime = 0 } = {}) {
     qualities: res.qualities || null,
     contentType: null,
     matched: res.matched || null,
+    isCurrent,
   });
   if (!started.ok) return { ...started, providers: res.providers || [] };
   return {
     ...started,
     providers: res.providers || [],
     provider: res.provider,
+    providerName: res.providerName || res.provider,
     source,
   };
 }
@@ -115,6 +134,7 @@ async function startLocalPlayer({
   qualities,
   contentType,
   matched,
+  isCurrent = null,
 }) {
   const player = await window.electron.setArabicPlayerVideo({
     url,
@@ -124,11 +144,25 @@ async function startLocalPlayer({
     startTime,
     qualities,
     contentType,
+    ...playerPageOptions(),
   });
   if (!player?.playerUrl) {
     return { ok: false, error: player?.error || "Failed to start local player" };
   }
-  return { ok: true, kind, playerUrl: player.playerUrl, streamUrl: url, matched };
+  // The title changed while the page was being prepared: it will never be
+  // shown, so it must not keep a stream request (and a player page) alive.
+  if (isCurrent && !isCurrent()) {
+    await discardLocalPlayer(player.playerUrl);
+    return abandoned();
+  }
+  return {
+    ok: true,
+    kind,
+    playerUrl: player.playerUrl,
+    streamUrl: url,
+    matched,
+    qualities,
+  };
 }
 
 /**

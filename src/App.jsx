@@ -75,6 +75,7 @@ const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const DownloadsPage = lazy(() => import("./pages/DownloadsPage"));
 const DiscoverPage = lazy(() => import("./pages/DiscoverPage"));
 const PersonPage = lazy(() => import("./pages/PersonPage"));
+const IPTVPage = lazy(() => import("./pages/IPTVPage"));
 import {
   checkForUpdatesWithFallback,
   DEFAULT_UPDATE_SOURCE,
@@ -1489,6 +1490,11 @@ export default function App() {
                 onSelect={handleSelectResult}
                 onOpenCategory={handleOpenCategory}
               />
+            )}
+            {page === "iptv" && (
+              <ErrorBoundary>
+                <IPTVPage />
+              </ErrorBoundary>
             )}
             {page === "history" && (
               <LibraryPage

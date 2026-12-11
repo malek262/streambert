@@ -859,6 +859,7 @@ function createLayer({
       unavailable: coolingDown(provider.id),
       count: 0,
       best: null,
+      bestResolution: null,
       latencyMs: latencyFor(provider.id, NaN),
       error: null,
     }));
@@ -868,14 +869,8 @@ function createLayer({
 
   async function resolveSources(args, context = {}) {
     if (!args.provider) return { ok: false, error: "Missing provider" };
-    if (coolingDown(args.provider)) {
-      return {
-        ok: false,
-        provider: args.provider,
-        status: "cooldown",
-        error: "Provider unavailable",
-      };
-    }
+    // The viewer asked for this provider by name, so the sweep's cooldown is
+    // not a verdict: the request is tried and its own result is reported.
     const res = await listSources(args, { timeoutMs: context.timeoutMs ?? EXPLICIT_TIMEOUT_MS });
     if (!res.ok) return res;
     const provider = {
@@ -928,6 +923,7 @@ function createLayer({
     return {
       ok: true,
       provider: args.provider,
+      providerName: args.providerName || args.provider,
       source: { ...match, headers: verified.headers },
       qualities: buildQualities(
         { ...match, headers: verified.headers },
@@ -951,6 +947,7 @@ function createLayer({
       unavailable: coolingDown(provider.id),
       count: 0,
       best: null,
+      bestResolution: null,
       latencyMs: latencyFor(provider.id, NaN),
       error: null,
     }));
@@ -1011,6 +1008,9 @@ function createLayer({
         provider.count = playable.length;
         provider.latencyMs = res.latencyMs;
         provider.best = ranked[0] ? describeSource(ranked[0].source) : null;
+        // The picker orders servers by quality first; the height of the file
+        // the ranker chose is what that order is built on.
+        provider.bestResolution = ranked[0]?.source?.resolution ?? null;
       } else {
         provider.status = res.status || "error";
         provider.error = res.error || "Provider failed";
@@ -1081,6 +1081,7 @@ function createLayer({
         return {
           ok: true,
           provider: winner.entry.provider.id,
+          providerName: winner.entry.provider.name,
           source,
           qualities: buildQualities(source, siblings, args.audioLang),
           matched: {
@@ -1144,10 +1145,15 @@ function register() {
   });
 
   ipcMain.handle("resolve-embedwave-source", async (event, args = {}) => {
+    const requestId =
+      typeof args.requestId === "string" ? args.requestId.slice(0, 40) : null;
     const report = (entry) => {
       try {
         if (!event.sender.isDestroyed()) {
-          event.sender.send("embedwave-progress", entry);
+          event.sender.send(
+            "embedwave-progress",
+            requestId ? { ...entry, requestId } : entry,
+          );
         }
       } catch {
         // renderer went away

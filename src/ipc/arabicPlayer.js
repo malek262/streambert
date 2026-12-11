@@ -14,9 +14,15 @@ const https = require("https");
 const fs = require("fs");
 const crypto = require("crypto");
 const { assertPublicUrl, USER_AGENT, MAX_TEXT_BYTES } = require("./arabicHttp");
+const { buildPlayerPage, cleanLabels } = require("./playerPage");
 
 let _server = null;
-const _token = crypto.randomBytes(24).toString("hex");
+// Each player page carries its own token, and the proxy only ever serves the
+// config that token was minted for. Two resolves can run at once (a channel
+// switch, a re-pick) without one page's request borrowing the other's headers.
+const MAX_STREAMS = 8;
+const _streams = new Map(); // token -> config
+let _latestToken = crypto.randomBytes(18).toString("hex");
 
 // Stream tokens expire (24 h on downet/dl365s, ~6 h on Vinovo, per-request and
 // IP-bound on FaselHD's CDN). When the origin rejects the media request the
@@ -28,16 +34,7 @@ function setExpiredHandler(handler) {
   _onExpired = typeof handler === "function" ? handler : null;
 }
 
-let _current = {
-  url: null,
-  kind: "mp4",
-  headers: {},
-  followRedirects: true,
-  startTime: 0,
-  subtitle: null,
-  qualities: [],
-  contentType: null,
-};
+
 
 const agents = {
   https: new https.Agent({ keepAlive: true, maxSockets: 8 }),
@@ -46,26 +43,12 @@ const agents = {
 
 // Dots are escaped so the app's "*://*/*.m3u8*" interception does not treat the
 // local proxy URL as a captured stream.
-function proxied(target) {
+function proxied(target, token = _latestToken) {
   const encoded = encodeURIComponent(target).replace(/\./g, "%2E");
-  return `/proxy?t=${_token}&url=${encoded}`;
+  return `/proxy?t=${token}&url=${encoded}`;
 }
 
-function escapeHtmlAttr(value) {
-  return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-
-function jsonForScript(value) {
-  return JSON.stringify(value)
-    .replace(/</g, "\\u003c")
-    .replace(/[\u2028\u2029]/g, "");
-}
-
-function rewritePlaylist(text, playlistUrl) {
+function rewritePlaylist(text, playlistUrl, token = _latestToken) {
   const abs = (u) => new URL(u, playlistUrl).href;
   return text
     .split(/\r?\n/)
@@ -73,143 +56,29 @@ function rewritePlaylist(text, playlistUrl) {
       const trimmed = line.trim();
       if (!trimmed) return line;
       if (trimmed.startsWith("#")) {
-        return line.replace(/URI="([^"]+)"/g, (_, u) => `URI="${proxied(abs(u))}"`);
+        return line.replace(
+          /URI="([^"]+)"/g,
+          (_, u) => `URI="${proxied(abs(u), token)}"`,
+        );
       }
-      return proxied(abs(trimmed));
+      return proxied(abs(trimmed), token);
     })
     .join("\n");
 }
 
-function buildPlayerHtml(config, nonce) {
-  const isHls = config.kind === "m3u8";
-  const track = config.subtitle
-    ? `<track kind="subtitles" src="${escapeHtmlAttr(proxied(config.subtitle))}" srclang="ar" label="Subtitles" default>`
-    : "";
-  const start = Number.isFinite(Number(config.startTime))
-    ? Number(config.startTime)
-    : 0;
-  // Direct MP4 variants offered by the provider (one per quality)
-  const qualities = (config.qualities || [])
-    .filter((entry) => entry && typeof entry.url === "string" && entry.url)
-    .map((entry) => ({ label: String(entry.label || "Quality"), url: entry.url }));
-
-  return `<!DOCTYPE html>
-<html><head><meta charset="utf-8">
-<style>
-*{margin:0;padding:0;box-sizing:border-box}
-html,body{width:100%;height:100%;background:#000;overflow:hidden}
-video{width:100%;height:100%;object-fit:contain;display:block}
-.qwrap{position:fixed;top:12px;right:12px;z-index:10;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
-.qbtn{background:rgba(0,0,0,.62);color:#fff;border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer}
-.qbtn:hover{background:rgba(0,0,0,.85)}
-.qmenu{margin-top:6px;background:rgba(12,12,12,.96);border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:4px;display:flex;flex-direction:column;gap:2px;min-width:120px}
-.qmenu[hidden]{display:none}
-.qitem{background:none;border:none;color:#d8d8d8;text-align:left;padding:7px 10px;font-size:12px;border-radius:6px;cursor:pointer}
-.qitem:hover{background:rgba(255,255,255,.1);color:#fff}
-.qitem--active{color:#fff;background:rgba(229,9,20,.35)}
-</style>
-</head><body>
-<video id="v" controls playsinline autoplay>${track}</video>
-<div id="qwrap" class="qwrap" hidden>
-  <button id="qbtn" class="qbtn" type="button"><span id="qlabel">Auto</span></button>
-  <div id="qmenu" class="qmenu" hidden></div>
-</div>
-<script nonce="${nonce}" src="/hls.js?t=${_token}"></script>
-<script nonce="${nonce}">
-  const video = document.getElementById('v');
-  const token = ${jsonForScript(_token)};
-  const proxyFor = (u) => '/proxy?t=' + token + '&url=' + encodeURIComponent(u).replace(/[.]/g, '%2E');
-  const src = proxyFor(${jsonForScript(config.url || "")});
-  const isHls = ${jsonForScript(isHls)};
-  const startTime = ${start};
-  const qualities = ${jsonForScript(qualities)};
-
-  const qwrap = document.getElementById('qwrap');
-  const qbtn = document.getElementById('qbtn');
-  const qmenu = document.getElementById('qmenu');
-  const qlabel = document.getElementById('qlabel');
-
-  function buildMenu(items, activeIndex, onPick) {
-    qmenu.innerHTML = '';
-    items.forEach((item, index) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'qitem' + (index === activeIndex ? ' qitem--active' : '');
-      button.textContent = item.label;
-      button.addEventListener('click', () => {
-        qmenu.hidden = true;
-        onPick(item, index);
-      });
-      qmenu.appendChild(button);
-    });
-    // a single option is not a choice
-    qwrap.hidden = items.length < 2;
-  }
-
-  qbtn.addEventListener('click', () => { qmenu.hidden = !qmenu.hidden; });
-  document.addEventListener('click', (event) => {
-    if (!qwrap.contains(event.target)) qmenu.hidden = true;
-  });
-
-  if (isHls && window.Hls && Hls.isSupported()) {
-    const hls = new Hls({ autoStartLoad: false });
-    hls.loadSource(src);
-    hls.attachMedia(video);
-    hls.on(Hls.Events.MANIFEST_PARSED, () => {
-      hls.startLevel = hls.levels.length - 1;
-      hls.startLoad(startTime > 0 ? startTime : -1);
-      video.play().catch(() => {});
-      const items = [{ label: 'Auto', level: -1 }].concat(
-        hls.levels.map((level, index) => ({
-          label: level.height
-            ? level.height + 'p'
-            : Math.max(1, Math.round((level.bitrate || 0) / 1000)) + ' kbps',
-          level: index,
-        })),
-      );
-      buildMenu(items, 0, (item) => {
-        hls.currentLevel = item.level;
-        qlabel.textContent = item.label;
-      });
-    });
-    hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
-      if (hls.autoLevelEnabled) {
-        qlabel.textContent = 'Auto';
-        return;
-      }
-      const level = hls.levels[data.level];
-      qlabel.textContent = level && level.height ? level.height + 'p' : 'Auto';
-    });
-    hls.on(Hls.Events.ERROR, (_event, data) => {
-      if (data && data.fatal) { try { hls.destroy(); } catch (err) {} }
-    });
-  } else {
-    video.src = src;
-    if (startTime > 0) {
-      video.addEventListener('loadedmetadata', () => { video.currentTime = startTime; }, { once: true });
-    }
-    video.play().catch(() => {});
-
-    if (qualities.length > 1) {
-      let active = Math.max(0, qualities.findIndex((entry) => entry.url === ${jsonForScript(config.url || "")}));
-      qlabel.textContent = qualities[active] ? qualities[active].label : 'Auto';
-      buildMenu(qualities, active, (item, index) => {
-        const resumeAt = video.currentTime;
-        active = index;
-        qlabel.textContent = item.label;
-        video.src = proxyFor(item.url);
-        video.addEventListener('loadedmetadata', () => {
-          video.currentTime = resumeAt;
-          video.play().catch(() => {});
-        }, { once: true });
-      });
-    }
-  }
-</script>
-</body></html>`;
+/**
+ * The page served at /player. The markup, the loading screen and the themed
+ * controls live in src/ipc/playerPage.js; this wrapper only binds them to this
+ * server's proxy token.
+ */
+function buildPlayerHtml(config, nonce, token = _latestToken) {
+  return buildPlayerPage(
+    { ...config, subtitleLang: "ar" },
+    { token, nonce },
+  );
 }
 
-async function proxyRequest(target, req, res, hops = 0) {
+async function proxyRequest(target, req, res, config, hops = 0) {
   let targetUrl;
   try {
     targetUrl = await assertPublicUrl(target);
@@ -224,10 +93,10 @@ async function proxyRequest(target, req, res, hops = 0) {
     "User-Agent": USER_AGENT,
     Accept: "*/*",
     "Accept-Encoding": "identity",
-    ..._current.headers,
+    ...config.headers,
   };
   // A provider that forbids the Referer must never receive one.
-  if (!("Referer" in _current.headers) && !("referer" in _current.headers)) {
+  if (!("Referer" in config.headers) && !("referer" in config.headers)) {
     delete headers.Referer;
     delete headers.referer;
   }
@@ -247,7 +116,7 @@ async function proxyRequest(target, req, res, hops = 0) {
 
       if (status >= 300 && status < 400 && proxyRes.headers.location) {
         proxyRes.resume();
-        if (!_current.followRedirects) {
+        if (!config.followRedirects) {
           // Never follow: AlooyTV redirects to a decoy video.
           res.writeHead(502, { "Content-Type": "text/plain" });
           res.end("redirect blocked");
@@ -258,6 +127,7 @@ async function proxyRequest(target, req, res, hops = 0) {
             new URL(proxyRes.headers.location, target).href,
             req,
             res,
+            config,
             hops + 1,
           );
           return;
@@ -301,7 +171,7 @@ async function proxyRequest(target, req, res, hops = 0) {
           let out = text;
           try {
             if (text.trimStart().startsWith("#EXTM3U")) {
-              out = rewritePlaylist(text, target);
+              out = rewritePlaylist(text, target, config.token);
             }
           } catch {
             res.writeHead(502);
@@ -335,7 +205,7 @@ async function proxyRequest(target, req, res, hops = 0) {
       }
       // Some hosts label a real MP4 as image/jpeg; Chromium refuses that inside
       // <video>, so the resolved content type wins over the origin's.
-      if (_current.contentType) passHeaders["content-type"] = _current.contentType;
+      if (config.contentType) passHeaders["content-type"] = config.contentType;
       passHeaders["Cache-Control"] = "no-store";
       passHeaders["X-Content-Type-Options"] = "nosniff";
       // Never forward Content-Disposition: the player session blocks downloads
@@ -371,18 +241,22 @@ function getServer() {
         return;
       }
       const url = new URL(req.url, "http://127.0.0.1");
-      const given = Buffer.from(url.searchParams.get("t") || "");
-      const want = Buffer.from(_token);
-      if (
-        given.length !== want.length ||
-        !crypto.timingSafeEqual(given, want)
-      ) {
+      // Every route needs the token of a live player page: the token is the
+      // only thing that ties a request to the stream it was minted for.
+      const token = url.searchParams.get("t") || "";
+      if (!_streams.has(token)) {
         res.writeHead(403);
         res.end();
         return;
       }
 
       if (url.pathname === "/player") {
+        const config = _streams.get(token);
+        if (!config) {
+          res.writeHead(404, { "Content-Type": "text/plain" });
+          res.end("player session closed");
+          return;
+        }
         const nonce = crypto.randomBytes(16).toString("base64");
         res.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
@@ -394,7 +268,7 @@ function getServer() {
             "style-src 'unsafe-inline'; media-src 'self' blob:; " +
             "connect-src 'self'; worker-src blob:; img-src 'self' data:",
         });
-        res.end(buildPlayerHtml(_current, nonce));
+        res.end(buildPlayerHtml(config, nonce, token));
         return;
       }
 
@@ -419,12 +293,13 @@ function getServer() {
 
       if (url.pathname === "/proxy") {
         const target = url.searchParams.get("url");
-        if (!target) {
-          res.writeHead(400);
+        const config = _streams.get(url.searchParams.get("t"));
+        if (!target || !config) {
+          res.writeHead(config ? 400 : 403);
           res.end();
           return;
         }
-        proxyRequest(target, req, res);
+        proxyRequest(target, req, res, config);
         return;
       }
 
@@ -445,7 +320,7 @@ const asString = (value, max = 4096) =>
 
 /**
  * Point the local player at a stream.
- * @param {{url: string, kind?: "mp4"|"m3u8", headers?: object, followRedirects?: boolean, startTime?: number, subtitle?: string|null}} args
+ * @param {{url: string, kind?: "mp4"|"m3u8", headers?: object, followRedirects?: boolean, startTime?: number, subtitle?: string|null, labels?: object}} args
  * @returns {Promise<{playerUrl: string}>}
  */
 async function setPlayerVideo(args = {}) {
@@ -465,7 +340,7 @@ async function setPlayerVideo(args = {}) {
   const contentType = /^(?:video|audio)\/[a-z0-9.+-]+$/i.test(rawType) ? rawType : null;
 
   const qualities = [];
-  for (const entry of Array.isArray(args.qualities) ? args.qualities.slice(0, 8) : []) {
+  for (const [index, entry] of (Array.isArray(args.qualities) ? args.qualities.slice(0, 8) : []).entries()) {
     const entryUrl = asString(entry?.url);
     if (!entryUrl) continue;
     try {
@@ -473,10 +348,19 @@ async function setPlayerVideo(args = {}) {
     } catch {
       continue;
     }
-    qualities.push({ label: asString(entry?.label, 40) || "Quality", url: entryUrl });
+    // `slot` is the entry's index in what the resolver returned, so the page
+    // that started this stream can map a quality switch back to a file even
+    // when an entry was dropped here.
+    qualities.push({
+      label: asString(entry?.label, 40) || "Quality",
+      url: entryUrl,
+      slot: index,
+    });
   }
 
-  _current = {
+  const token = crypto.randomBytes(18).toString("hex");
+  _streams.set(token, {
+    token,
     url,
     kind: args.kind === "m3u8" ? "m3u8" : "mp4",
     headers,
@@ -487,16 +371,34 @@ async function setPlayerVideo(args = {}) {
     subtitle,
     qualities,
     contentType,
-  };
+    // The renderer translates the player page and selects its accent; unknown
+    // or oversized values are dropped and the red default is used instead.
+    labels: cleanLabels(args.labels),
+    accent: /^#[0-9a-f]{6}$/i.test(args.accent || "") ? args.accent : null,
+    language: typeof args.language === "string" ? args.language.slice(0, 12) : null,
+  });
+  // Old pages are not reachable any more; keep the newest handful.
+  for (const old of _streams.keys()) {
+    if (_streams.size <= MAX_STREAMS) break;
+    if (old !== token) _streams.delete(old);
+  }
+  _latestToken = token;
 
   const server = await getServer();
   return {
-    playerUrl: `http://127.0.0.1:${server.address().port}/player?t=${_token}`,
+    playerUrl: `http://127.0.0.1:${server.address().port}/player?t=${token}`,
   };
+}
+
+/** Drop the player page of a stream that is not going to be shown. */
+function closePlayer(token) {
+  if (typeof token !== "string" || !token) return false;
+  return _streams.delete(token);
 }
 
 module.exports = {
   setPlayerVideo,
+  closePlayer,
   setExpiredHandler,
   // exported for tests
   _internal: { rewritePlaylist, proxied, buildPlayerHtml },

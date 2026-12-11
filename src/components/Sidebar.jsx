@@ -8,6 +8,7 @@ import {
   SearchIcon,
   HistoryIcon,
   FilmIcon,
+  TVIcon,
   SettingsIcon,
   DownloadsQueueIcon,
   QuitIcon,
@@ -133,6 +134,12 @@ export default function Sidebar({
         label={t("sidebar.discover")}
       />
       <SideBtn
+        active={page === "iptv"}
+        onClick={() => onNavigate("iptv")}
+        icon={<TVIcon />}
+        label={t("iptv.title")}
+      />
+      <SideBtn
         active={page === "history"}
         onClick={() => onNavigate("history")}
         icon={<HistoryIcon />}
@@ -255,6 +262,8 @@ function SideBtn({ active, onClick, icon, label, badge }) {
   return (
     <button
       className={`sidebar-btn ${active ? "active" : ""}`}
+      aria-label={label}
+      aria-current={active ? "page" : undefined}
       onClick={onClick}
       style={{ position: "relative" }}
     >

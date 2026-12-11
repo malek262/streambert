@@ -1,13 +1,35 @@
 # Streambert — Independent Audit of the Source Layer (Global + Arabic)
 
-> **Follow-up (2026-12-11).** The global tier grew by one entry: EmbedWave is
-> now resolved natively (`embedwaveNative`), and the provider's own player stays
-> as an explicit last resort (`embedwave`). The picker therefore shows two
-> EmbedWave entries. Evidence and mechanisms: `docs/EMBEDWAVE_NXHSA_PLAN.md`
-> and `docs/SOURCES_REPORT.md` §1.6.
+> **Follow-up (2026-12-11).** Native EmbedWave (`embedwaveNative`)
+> remains separate from the explicit web fallback (`embedwave`). The windowed
+> player keeps the resolved server and file visible after the controls fade;
+> both are marked in the picker independently of the saved pin. Picker order
+> is playable resolution first, then catalog response latency (not stream
+> throughput), with explicit per-provider retries. Startup reports resolver
+> progress and player startup; the shared app-owned player for Arabic streams
+> and native EmbedWave uses the default red accent and shows buffering and
+> available quality choices. A playback rejection does not trigger another
+> EmbedWave sweep.
+>
+> **IPTV is a separate route.** It uses only NgoLiveTV's public `/api/sources`
+> and `/api/channels?source=` for the catalog, and its official
+> `/embed/channel/:n` in an isolated, in-memory guest. No protected-token
+> extraction, generic playlist URL/API support, or hidden background playback.
+> The guide filters by source/category, country, name search, status and audio
+> language. Missing language tags are filled only by unambiguous IPTV-org
+> channel/feed name and country matches; otherwise they stay unknown. Recently
+> played channels are prioritized only after the visible video clock advances.
+>
+> The shared player page and the IPTV guest policy were later exercised in an
+> isolated hidden-window Electron run: one public documentary embed played
+> (`readyState 4`, unpaused) with its name plate matching the catalog row. That
+> is not a full app-UI run and says nothing about other channels; catalog
+> entries do not guarantee playback, and language metadata may be incomplete.
+> See `docs/SOURCES_REPORT.md` §§1.6, 3.5 and 6, and the earlier EmbedWave
+> findings in `docs/EMBEDWAVE_NXHSA_PLAN.md`.
 
-Date: 2026-12-10. Branch `feat/player-sources`, working tree clean.
-**No repository file was modified.** The repo was read only; every probe ran from `/tmp/opencode/`
+Original audit: 2026-12-10, branch `feat/player-sources`, working tree clean.
+**No repository file was modified during the audit.** Every probe ran from `/tmp/opencode/`
 and drove the app's own modules (`arabicHttp.js`, `arabicParsers.js`, `arabicMatch.js`,
 `arabicTitle.js`, `arabicSources.js`) read-only, or used plain curl with a Chrome 131 UA.
 

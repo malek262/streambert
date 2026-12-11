@@ -7,6 +7,7 @@ const {
   BrowserWindow,
   ipcMain,
   session,
+  shell,
   webContents,
   Notification,
 } = require("electron");
@@ -50,6 +51,8 @@ const arabicSourcesIpc = require("./src/ipc/arabicSources");
 const arabicPlayerIpc = require("./src/ipc/arabicPlayer");
 const sourceHealthIpc = require("./src/ipc/sourceHealth");
 const embedwaveIpc = require("./src/ipc/embedwave");
+const iptvIpc = require("./src/ipc/iptv");
+const iptvGuest = require("./src/ipc/iptvGuest");
 const mdblistIpc = require("./src/ipc/mdblist");
 const imdbIpc = require("./src/ipc/imdb");
 const playerIpc = require("./src/ipc/player");
@@ -608,6 +611,18 @@ function createWindow() {
   // Configure the player/trailer sessions BEFORE the guest is created, so the
   // very first player load already has ad blocking + document-start guards.
   mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+    const partition = webPreferences.partition ?? params.partition;
+    if (partition === iptvGuest.IPTV_PARTITION) {
+      if (!iptvIpc.parseEmbed(params.src)) {
+        event.preventDefault();
+        return;
+      }
+      webviewGuard.sanitizePreferences(webPreferences);
+      webPreferences.sandbox = true;
+      webPreferences.webSecurity = true;
+      iptvGuest.configure(session.fromPartition(iptvGuest.IPTV_PARTITION));
+      return;
+    }
     if (!sessionsConfigured) {
       sessionsConfigured = true;
       setupSession(
@@ -632,6 +647,10 @@ function createWindow() {
 
   // Block popups from webviews, intercept fullscreen, lazy-init sessions
   mainWindow.webContents.on("did-attach-webview", (_, wc) => {
+    if (wc.session === session.fromPartition(iptvGuest.IPTV_PARTITION)) {
+      iptvGuest.attach(wc);
+      return;
+    }
     if (!sessionsConfigured) {
       sessionsConfigured = true;
       const playerSession = session.fromPartition("persist:player");
@@ -716,6 +735,7 @@ hianimeIpc.register();
 arabicSourcesIpc.register();
 sourceHealthIpc.register();
 embedwaveIpc.register();
+iptvIpc.register(ipcMain, getMainWindow);
 mdblistIpc.register();
 imdbIpc.register();
 arabicPlayerIpc.setExpiredHandler((payload) => {
@@ -731,6 +751,20 @@ ipcMain.handle("set-arabic-player-video", async (_event, args = {}) => {
   } catch (e) {
     return { error: String(e?.message || e).slice(0, 200) };
   }
+});
+
+ipcMain.handle("close-arabic-player", (_event, token) =>
+  arabicPlayerIpc.closePlayer(token),
+);
+
+// Ask the official NgoLiveTV embed to open in the system browser: the app's
+// renderer cannot navigate to it, and the provider's own player is the only
+// place where its protected stream path exists.
+ipcMain.handle("iptv-open-external", async (_event, url) => {
+  const embed = iptvIpc.parseEmbed(url);
+  if (!embed) return { ok: false };
+  await shell.openExternal(embed);
+  return { ok: true };
 });
 playerIpc.register(getMainWindow, {
   writeSecretMigration: storageIpc.writeSecretMigration,

@@ -1046,7 +1046,15 @@
       "unsupportedFormat": "Un formato che il player dell'app non può riprodurre",
       "embedOnly": "Un player incorporato, non uno stream",
       "stream": "Stream",
-      "servers": "Server"
+      "servers": "Server",
+      "nowPlaying": "In riproduzione: {{server}}",
+      "playing": "In riproduzione",
+      "answered": "{{done}} server su {{total}} hanno risposto",
+      "stages": {
+        "search": "Ricerca del server migliore…",
+        "opening": "Apertura di {{server}}…",
+        "player": "Avvio del player…"
+      }
     }
   },
   "detail": {

@@ -1046,7 +1046,15 @@
       "unsupportedFormat": "应用播放器无法播放的格式",
       "embedOnly": "嵌入式播放器，不是流",
       "stream": "流",
-      "servers": "服务器"
+      "servers": "服务器",
+      "nowPlaying": "正在播放：{{server}}",
+      "playing": "播放中",
+      "answered": "已有 {{done}} / {{total}} 个服务器响应",
+      "stages": {
+        "search": "正在查找最佳服务器…",
+        "opening": "正在打开 {{server}}…",
+        "player": "正在启动播放器…"
+      }
     }
   },
   "detail": {

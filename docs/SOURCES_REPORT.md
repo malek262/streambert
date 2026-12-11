@@ -1,14 +1,14 @@
 # Streambert — streaming sources: how each one is reached and played
 
-Date: 2026-12-10 (updated after the audit in `docs/SOURCES_AUDIT_REPORT.md`).
-Scope: every source in the picker, what request the app makes, how the player or
-the stream link is obtained, and what happens afterwards. Code references are
-file paths; the endpoint shapes were verified live, both by the audit and by the
-smoke runs after the fixes.
+Date: 2026-12-10 (after the audit in `docs/SOURCES_AUDIT_REPORT.md`), with a
+2026-12-11 follow-up for native EmbedWave playback and IPTV.
+Scope: on-demand sources in the picker and the separate IPTV route. The audit
+and its smoke runs are historical evidence; the follow-up describes work in
+progress, not a new live playback verification.
 
 ---
 
-## 0. Three tiers, three mechanisms
+## 0. On-demand tiers and playback mechanisms
 
 | Tier | Sources | How a title is found | Who resolves the stream | Where it plays |
 |---|---|---|---|---|
@@ -17,16 +17,16 @@ smoke runs after the fixes.
 | **Anime** | HiAnime | Title search on the site, after an AniList lookup for the right season title | The app's main process (scrape, then de-obfuscate the embed config) | The app's own local player |
 | **Arabic (title-resolved)** | Cinemana, Akwam, AlooyTV, Wecima, Mycima, FaselHD, Shahid4u (Lodynet is switched off) | Title search on each site, because these sites have no TMDB id | The app's main process (search, match, map episodes, parse the stream) | The app's own local player (FaselHD: its player page in the webview, then the local player) |
 
-Discovery (what the user searches and browses) is always TMDB, plus IMDb and
-MDBList rows. No provider is ever searched for a global source: the provider
-resolves the title from the id in the URL.
+On-demand discovery starts with TMDB, plus IMDb and MDBList rows. Global
+sources are addressed by ID, not title search. IPTV has its own sidebar route
+and provider directory (§6); it is not a movie or series source.
 
-**Nothing swaps the source behind the user's back.** A resolver error, a dead
-host or a failing provider is shown as a diagnosis; a source that fails three
-times in a row is marked unavailable in the picker until its cooldown expires.
+**Nothing swaps the source behind the user's back.** A resolver error or a dead
+host is shown as a diagnosis. Global web embeds that fail three times in a row
+are marked unavailable until their cooldown expires.
 
-**Two global sources are resolved natively.** EmbedWave has its own resolver
-(§1.6); `embedwave` keeps the provider's player as an explicit last resort.
+**EmbedWave has a native resolver** (§1.6); `embedwave` keeps the provider's
+web player as an explicit last resort.
 
 ---
 
@@ -196,19 +196,26 @@ language-only sort (a 360p file can win). So the app owns the source list.
   `HubCloud | 1080p | 1.72 GB | WEB-DL`, `Purstream · pulse · 4K · VOSTFR`). A
   segment that names a subtitle language (`Arabic sub`, `VOSTFR`) is not an audio
   track.
-- **Ranking.** `1000 × resolution rank + 100 × audio match + 20 × best tag tier
-  + min(size, 5 GB) − min(latency, 4 s)`, tie-broken by the pinned provider, the
-  provider's own priority and the shorter label. The best tag tier counts once, so
-  a `BluRay HDR HEVC` label never outranks 4K by stacking.
-- **Health.** A per-provider EWMA of the resolve time (start 1.5 s, α = 0.3) is
-  kept in memory and mirrored to `embedwave.json` in userData. A transport
-  failure (timeout, HTTP error, unreadable payload) puts the provider in a
-  10-minute cooldown and the picker lists it as unavailable. A provider that
-  simply has nothing for this title is cached for that title only and stays
-  healthy for the next one.
-- **Sweep.** All providers are asked in parallel (6 at a time, 4 s each, 6 s for
-  the whole catalog) and the picker paints as answers arrive
-  (`embedwave-progress`).
+- **Automatic selection.** `1000 × resolution rank + 100 × audio match + 20 ×
+  best tag tier + min(size, 5 GB) − min(latency, 4 s)`, tie-broken by the pinned
+  provider, the provider's own priority and the shorter label. The best tag tier
+  counts once, so a `BluRay HDR HEVC` label never outranks 4K by stacking.
+- **Picker order and retry.** Servers with playable catalog entries come first,
+  sorted by best playable resolution (highest first), then by response latency
+  (lowest first). This is catalog response time, not stream throughput. The file
+  list puts playable entries first, then higher resolutions. A timed-out,
+  skipped or unavailable row remains a manual retry target for that provider,
+  not a trigger for another sweep. A retry can still fail.
+- **Health.** A per-provider EWMA of catalog response time (start 1.5 s, α = 0.3)
+  is kept in memory and mirrored to `embedwave.json` in userData. Transport
+  failures can put the provider in a 10-minute cooldown for automatic sweeps.
+  A provider that simply has nothing for this title is cached for that title
+  only and stays healthy for the next one.
+- **Startup.** The bounded sweep queries up to six providers at once (up to 4 s
+  each, within a 6 s catalog budget) and reports progress as providers answer.
+  The loader distinguishes checking servers, opening a selected file and
+  starting the player. An `about:blank` guest load does not dismiss the loader;
+  the local player then handles media readiness and buffering (§3.5).
 - **Verification.** The chosen stream is fetched with the exact headers the
   local player will send. A refused referer is retried once with the provider
   referer; an HTML answer means the URL is a landing page and the next candidate
@@ -218,13 +225,20 @@ language-only sort (a 360p file can win). So the app owns the source list.
   (`pixel.hubcloud.mov`, `hubcloud.mov/drive/…`, `pixeldrain.dev`), embedded
   players and containers the app's player cannot demux (MKV, AVI) are returned
   with a reason and never auto-picked.
-- **Pinning.** The picker can remember the chosen provider, resolution and audio
-  for the show (`preferredServerKey("embedwave", mediaKey)` in
-  `src/utils/sourceServerStore.js`). A pinned provider is asked first; when it
-  has no usable file the ranked list is used and the pin is kept.
+- **Current selection vs. pin.** A persistent badge in the windowed player
+  names the resolved server and file even when controls fade. The picker marks
+  both rows separately from the pin; a pending selection is not marked current.
+  The marker identifies the verified selection handed to the player, not a live
+  quality reading. A pin saves a per-title provider, resolution and audio
+  preference (`src/utils/sourceServerStore.js`), not a stream URL. When the
+  pinned provider has no playable catalog entry, ranking can choose another
+  provider without clearing the pin.
 - **Headers.** `castle` needs `Referer: https://web.nxsha.app/` (403 without it,
   403 with a foreign one); `mahalala` needs nothing. Every other provider is
   probed, and the provider referer is applied when the first attempt is refused.
+- **Playback rejection.** A media-origin rejection after resolution does not
+  trigger another EmbedWave sweep or a server switch. The viewer can retry the
+  current stream or choose a different server or file.
 
 ---
 
@@ -361,23 +375,29 @@ as well as Arabic content.
 3. Stream: `{data-base}/stream/{token}` as MP4. The CDN rejects requests without
    a `User-Agent`, so one is sent. Tokens last about six hours.
 
-### 3.5 Playback of an Arabic stream
+### 3.5 Shared app-owned player (Arabic and native EmbedWave)
 
 `src/ipc/arabicPlayer.js` starts a local HTTP server on `127.0.0.1` with a
 per-session token and serves:
 
-- `/player?t=<token>` — an HTML page with `hls.js` and a `<video>`, a quality
-  menu for the direct MP4 variants a provider offered, and an optional subtitle
-  `<track>`;
+- `/player?t=<token>` — the shared page (`src/ipc/playerPage.js`) with
+  `hls.js`, a `<video>` and an optional subtitle track. Its app-owned controls
+  use the default red accent: play/pause, seek with buffered progress, volume,
+  fullscreen, and a quality menu when there is a choice (HLS Auto/renditions
+  or multiple MP4 variants).
 - `/proxy?t=<token>&url=<encoded>` — every media request, with exactly the
   headers the provider needs, the redirect policy it requires (AlooyTV: none)
   and the media type the resolver declared (AlooyTV: `video/mp4`);
 - `/hls.js?t=<token>` — the bundled player library.
 
+The player shows a startup overlay until media can play, a smaller spinner if
+playback buffers, and an error with a retry that reloads the current player
+page. This makes waits visible but does not make a slow stream faster.
+
 Hardening: loopback only, `Host` check, an SSRF guard on every proxied target,
-and a strict CSP with a nonce. When the origin rejects a media request (an
-expired token), the server reports it and the renderer re-resolves the source
-instead of leaving a dead player on screen.
+and a strict CSP with a nonce. The server reports media-origin rejection. The
+Arabic flow can re-resolve an expired stream; native EmbedWave does not start
+another sweep.
 
 ### 3.6 What these sources do not offer
 
@@ -406,12 +426,11 @@ failure from a missing post.
 
 ## 4. What the app never does
 
-- It never searches a global source: those are addressed by id, and the
-  provider's player resolves the title.
-- It never parses a global provider's page for a stream URL. It reads the
-  `<video>` clock and text tracks for progress, seeking, captions and
-  fullscreen, and captures `.m3u8` / `.vtt` requests as they pass, but the
-  stream itself belongs to the provider's player.
+- It never searches a global source by title: those are addressed by ID.
+- For global web embeds (§1.4), the provider resolves the stream. The app
+  reads playback state and captures `.m3u8` / `.vtt` requests as they pass;
+  native EmbedWave instead uses its own catalog resolver (§1.6). Neither
+  mechanism is used for IPTV (§6).
 - It never caches a stream URL for the title-resolved sources: tokens expire
   (about 24 h on downet/dl365s, about 6 h on Vinovo, per request and IP-bound on
   FaselHD), so every play resolves again. What it does cache is Akwam's title
@@ -437,6 +456,36 @@ failure from a missing post.
 | Stream capture, downloads, pop-out, external player | `index.js`, `src/ipc/downloads.js`, `src/ipc/blockStats.js`, `src/ipc/player.js` |
 | HiAnime | `src/ipc/hianime.js` |
 | Source health, mirrors, availability | `src/ipc/sourceHealth.js`, `src/utils/sourceHealth.js`, `src/utils/sourceHealthState.mjs` |
-| Native EmbedWave resolver | `src/ipc/embedwave.js`, `src/utils/arabicSourceFlow.js` (`resolveSourceFlow`), `src/components/EmbedwaveSourcePicker.jsx`, `src/utils/sourceServerStore.js` |
+| Native EmbedWave resolver and picker | `src/ipc/embedwave.js`, `src/utils/arabicSourceFlow.js`, `src/components/EmbedwaveSourcePicker.jsx`, `src/utils/embedwaveSort.mjs`, `src/utils/sourceServerStore.js` |
+| Shared local player | `src/ipc/arabicPlayer.js`, `src/ipc/playerPage.js` |
 | Arabic tier | `src/ipc/arabicSources.js`, `arabicDomains.js`, `arabicCache.js`, `arabicHttp.js`, `arabicTitle.js`, `arabicMatch.js`, `arabicParsers.js`, `arabicHtml.js`, `arabicPlayer.js`, `src/utils/arabicSourceFlow.js`, `src/components/ArabicSourcePicker.jsx`, `src/components/ArabicSourceLoader.jsx` |
-| Endpoint evidence | `docs/SOURCES_AUDIT_REPORT.md` (2026-12-10), `docs/EMBEDWAVE_NXHSA_PLAN.md` (2026-12-11), `docs/ARABIC_SOURCES_REPORT.md` (2026-12-03, superseded where the audit found drift) |
+| IPTV directory and player | `src/pages/IPTVPage.jsx`, `src/components/LiveTvPlayer.jsx`, `src/ipc/iptv.js`, `src/ipc/iptvCatalog.js`, `src/ipc/iptvGuest.js`, `src/utils/iptvDirectory.mjs` |
+| Historical endpoint evidence | `docs/SOURCES_AUDIT_REPORT.md` (2026-12-10), `docs/EMBEDWAVE_NXHSA_PLAN.md` (2026-12-11), `docs/ARABIC_SOURCES_REPORT.md` (2026-12-03, superseded where the audit found drift) |
+
+---
+
+## 6. IPTV (separate route)
+
+- **Catalog and playback.** The app calls only NgoLiveTV's public directory
+  endpoints, `GET /api/sources` and `GET /api/channels?source=<id>`, at
+  `tv.nontongo.win`. It opens the provider-supplied official `/embed/channel/:n`
+  URL (including its `source` parameter when present) in an isolated,
+  sandboxed, in-memory guest. This guest is separate from `persist:player`:
+  no media capture or response-header rewriting. The app does not extract
+  protected playback tokens, fetch raw playlists, or accept arbitrary playlist
+  URLs or generic IPTV API credentials.
+- **Guide.** Select a source by category or country, then filter by channel
+  category or country, name search, playback status and audio language. Missing
+  language tags are enriched only when public IPTV-org channel/feed name and
+  country metadata match unambiguously. Conflicting or missing matches stay
+  **Unknown**; the app does not infer language from the country or inspect media
+  tracks. A metadata tag is not a guarantee about a feed's current audio.
+- **Playback status.** Recently played channels rank ahead of untested ones
+  only after the visible player clock advances repeatedly without seeking. A
+  catalog entry or loaded embed is not proof of playback. These local results
+  expire and do not indicate provider uptime. There are no background playback
+  probes; choosing another channel, stopping, or leaving the route destroys
+  the old guest. Geo-restrictions, limited schedules and feed failures still
+  apply. An isolated hidden-window Electron run played one public documentary
+  embed through the same guest policy (`readyState 4`, unpaused, matching name
+  plate); the assembled app UI and other channels were not part of that run.

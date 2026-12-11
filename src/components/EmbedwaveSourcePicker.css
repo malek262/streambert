@@ -1,0 +1,21 @@
+/* Explicit retry rows in the native EmbedWave server picker. */
+
+.embedwave-picker__item--retry {
+  opacity: 0.72;
+  cursor: pointer;
+}
+
+.embedwave-picker__item--retry:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.embedwave-picker__retry-mark {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  color: var(--text3);
+  font-size: 13px;
+  font-weight: 700;
+}

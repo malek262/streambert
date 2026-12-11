@@ -1046,7 +1046,15 @@
       "unsupportedFormat": "Un format que le lecteur de l'application ne peut pas lire",
       "embedOnly": "Un lecteur intégré, pas un flux",
       "stream": "Flux",
-      "servers": "Serveurs"
+      "servers": "Serveurs",
+      "nowPlaying": "En lecture : {{server}}",
+      "playing": "En lecture",
+      "answered": "{{done}} serveurs sur {{total}} ont répondu",
+      "stages": {
+        "search": "Recherche du meilleur serveur…",
+        "opening": "Ouverture de {{server}}…",
+        "player": "Démarrage du lecteur…"
+      }
     }
   },
   "detail": {

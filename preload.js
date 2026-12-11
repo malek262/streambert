@@ -80,6 +80,10 @@ contextBridge.exposeInMainWorld("electron", {
     ipcRenderer.invoke("list-arabic-episodes", args),
   setArabicPlayerVideo: (args) =>
     ipcRenderer.invoke("set-arabic-player-video", args),
+  // Drop a local player page that will never be shown (the title changed
+  // while its stream was being prepared).
+  closeArabicPlayer: (token) =>
+    ipcRenderer.invoke("close-arabic-player", token),
   // host-level probe of an embed provider's origin (DNS / TLS / 5xx only)
   checkSourceHealth: (url) => ipcRenderer.invoke("check-source-health", { url }),
   // native EmbedWave resolver (provider catalog, ranked files, verified stream)
@@ -91,6 +95,10 @@ contextBridge.exposeInMainWorld("electron", {
     ipcRenderer.on("embedwave-progress", h);
     return () => ipcRenderer.removeListener("embedwave-progress", h);
   },
+  // Live TV has a fixed metadata API and loads only published embeds.
+  listIptvSources: () => ipcRenderer.invoke("iptv-sources"),
+  listIptvChannels: (source) => ipcRenderer.invoke("iptv-channels", source),
+  getIptvLanguages: (source) => ipcRenderer.invoke("iptv-languages", source),
   // lookup stages: "search" | "match" | "episodes" | "stream"
   onArabicProgress: (cb) => {
     const h = (_, data) => cb(data?.stage, data?.sourceId);

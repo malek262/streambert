@@ -6509,3 +6509,154 @@ html[data-win-titlebar][data-maximized] .main {
 .player-wrap--fullscreen .player-overlay-group > .player-overlay-btn--subs {
     display: flex !important;
 }
+
+/* ── Native EmbedWave: the server that is playing ────────────────────────── */
+.embedwave-picker__item--current,
+.embedwave-picker__item--current:hover {
+    border-color: var(--red);
+    background: var(--red-dim);
+    color: var(--text);
+}
+
+.embedwave-picker__now {
+    margin-inline-start: 8px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: var(--red);
+    color: #fff;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    vertical-align: middle;
+}
+
+.embedwave-picker__quality {
+    margin-inline-start: auto;
+    flex-shrink: 0;
+    padding: 3px 7px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface3);
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.embedwave-picker__current {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 12px;
+    padding: 7px 10px;
+    border: 1px solid color-mix(in srgb, var(--red) 40%, transparent);
+    border-radius: 8px;
+    background: var(--red-dim);
+    color: var(--text);
+    font-size: 12px;
+}
+
+.embedwave-picker__current-dot {
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--red);
+    box-shadow: 0 0 8px var(--red);
+}
+
+.embedwave-picker__current-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ── Native EmbedWave: loading screen ────────────────────────────────────── */
+.embedwave-loader {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(
+        ellipse at center,
+        #141414 0%,
+        #0a0a0a 60%,
+        #000 100%
+    );
+}
+
+.embedwave-loader__backdrop {
+    position: absolute;
+    inset: -8%;
+    background-position: center;
+    background-size: cover;
+    filter: blur(26px) saturate(1.15);
+    opacity: 0.32;
+    transform: scale(1.08);
+}
+
+.embedwave-loader__body {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    max-width: 80%;
+    padding: 24px;
+    text-align: center;
+}
+
+.embedwave-loader__ring {
+    width: 54px;
+    height: 54px;
+    border-radius: 50%;
+    border: 3px solid rgba(255, 255, 255, 0.12);
+    border-top-color: var(--red);
+    animation: spin 0.8s linear infinite;
+}
+
+.embedwave-loader__title {
+    font-family: var(--font-display);
+    font-size: 1.5rem;
+    letter-spacing: 0.04em;
+    color: #fff;
+    overflow-wrap: anywhere;
+}
+
+.embedwave-loader__stage {
+    font-size: 13px;
+    color: var(--text2);
+}
+
+.embedwave-loader__progress {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    min-width: 220px;
+}
+
+.embedwave-loader__bar {
+    width: 100%;
+    height: 4px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.embedwave-loader__bar span {
+    display: block;
+    height: 100%;
+    background: var(--red);
+    transition: width 0.25s ease;
+}
+
+.embedwave-loader__count,
+.embedwave-loader__server {
+    font-size: 11px;
+    color: var(--text3);
+    font-variant-numeric: tabular-nums;
+}

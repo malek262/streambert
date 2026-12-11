@@ -1046,7 +1046,15 @@
       "unsupportedFormat": "Un formato que el reproductor de la app no puede reproducir",
       "embedOnly": "Un reproductor incrustado, no un flujo",
       "stream": "Flujo",
-      "servers": "Servidores"
+      "servers": "Servidores",
+      "nowPlaying": "Reproduciendo: {{server}}",
+      "playing": "En reproducción",
+      "answered": "{{done}} de {{total}} servidores respondieron",
+      "stages": {
+        "search": "Buscando el mejor servidor…",
+        "opening": "Abriendo {{server}}…",
+        "player": "Iniciando el reproductor…"
+      }
     }
   },
   "detail": {

@@ -1,19 +1,26 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CloseIcon } from "./Icons";
+import { sortProviders, sortSources } from "../utils/embedwaveSort.mjs";
+import { resolutionChip, sourceSummary } from "../utils/embedwaveFormat.mjs";
+import { providerNeedsRetry } from "../utils/embedwaveSelection.mjs";
+import "./EmbedwaveSourcePicker.css";
 
 /**
  * Server picker for the native EmbedWave source.
  *
  * Level 1 lists the providers the provider catalog returned for this title,
  * with what each one actually offers (best file, how many, how fast it
- * answered). Level 2 lists the files of one provider. The app never guesses:
- * auto-pick already chose a stream, this is how the viewer overrides it.
+ * answered), ordered by quality and then by speed. Level 2 lists the files of
+ * one provider. The app never guesses: auto-pick already chose a stream, this
+ * is how the viewer overrides it, and the server and file that are playing
+ * right now stay marked in both levels.
  */
 export default function EmbedwaveSourcePicker({
   providers,
   loading,
   pin,
+  current,
   onLoadSources,
   onPickSource,
   onForget,
@@ -25,14 +32,26 @@ export default function EmbedwaveSourcePicker({
   const [loadingSources, setLoadingSources] = useState(false);
   const [error, setError] = useState(null);
   const [remember, setRemember] = useState(true);
+  // Bumped on every provider open and on close/back, so a slow list request
+  // that belonged to the previous provider cannot paint over the new one.
+  const requestRef = useRef(0);
+
+  const providerList = useMemo(() => sortProviders(providers), [providers]);
+  const sourceList = useMemo(() => sortSources(sources), [sources]);
+
+  const clearSelection = () => {
+    requestRef.current += 1;
+    setSelected(null);
+    setSources(null);
+    setError(null);
+    setLoadingSources(false);
+  };
 
   useEffect(() => {
     const handler = (e) => {
       if (e.key === "Escape") {
         if (selected) {
-          setSelected(null);
-          setSources(null);
-          setError(null);
+          clearSelection();
         } else {
           onClose();
         }
@@ -42,22 +61,34 @@ export default function EmbedwaveSourcePicker({
     return () => window.removeEventListener("keydown", handler);
   }, [onClose, selected]);
 
+  // Closing the dialog invalidates whatever file list is still in flight.
+  useEffect(
+    () => () => {
+      requestRef.current += 1;
+    },
+    [],
+  );
+
   const openProvider = async (provider) => {
+    const request = requestRef.current + 1;
+    requestRef.current = request;
     setSelected(provider);
     setSources(null);
     setError(null);
     setLoadingSources(true);
     try {
       const res = await onLoadSources(provider);
+      if (requestRef.current !== request) return;
       if (!res?.ok) {
         setError(res?.error || t("sources.embedwave.loadFailed"));
       } else {
         setSources(res.sources || []);
       }
     } catch (e) {
+      if (requestRef.current !== request) return;
       setError(e?.message || t("sources.embedwave.loadFailed"));
     } finally {
-      setLoadingSources(false);
+      if (requestRef.current === request) setLoadingSources(false);
     }
   };
 
@@ -76,26 +107,19 @@ export default function EmbedwaveSourcePicker({
     return parts.join(" · ");
   };
 
-  const sourceLine = (source) => {
-    const parts = [];
-    if (source.resolution) parts.push(`${source.resolution}p`);
-    if (Number.isFinite(source.sizeGB)) {
-      parts.push(
-        source.sizeGB >= 1
-          ? `${source.sizeGB.toFixed(2)} GB`
-          : `${Math.max(1, Math.round(source.sizeGB * 1024))} MB`,
-      );
-    }
-    if (source.audio?.length) parts.push(source.audio.join("/"));
-    if (source.tags?.length) parts.push(source.tags.join(" "));
-    return parts.join(" · ");
-  };
+  const sourceLine = (source) => sourceSummary(source);
 
   const unusable = (source) => {
     if (source.reason === "page") return t("sources.embedwave.needsProviderPlayer");
     if (source.reason === "container") return t("sources.embedwave.unsupportedFormat");
     if (source.reason === "embed") return t("sources.embedwave.embedOnly");
     return t("sources.embedwave.unavailable");
+  };
+
+  const qualityChip = (resolution) => {
+    const label = resolutionChip(resolution);
+    if (!label) return null;
+    return <span className="embedwave-picker__quality">{label}</span>;
   };
 
   return (
@@ -122,10 +146,22 @@ export default function EmbedwaveSourcePicker({
             : t("sources.embedwave.hint")}
         </div>
 
+        {current?.providerName && (
+          <div className="embedwave-picker__current">
+            <span className="embedwave-picker__current-dot" />
+            <span className="embedwave-picker__current-text">
+              {t("sources.embedwave.nowPlaying", {
+                server: current.providerName,
+              })}
+              {current.sourceLabel ? ` · ${current.sourceLabel}` : ""}
+            </span>
+          </div>
+        )}
+
         <div className="arabic-picker__list">
           {!selected &&
             loading &&
-            !providers?.length && (
+            !providerList.length && (
               <div className="arabic-picker__sub" style={{ padding: "8px 10px" }}>
                 {t("sources.embedwave.loading")}
               </div>
@@ -133,31 +169,26 @@ export default function EmbedwaveSourcePicker({
 
           {!selected &&
             !loading &&
-            !providers?.length && (
+            !providerList.length && (
               <div className="arabic-picker__sub" style={{ padding: "8px 10px" }}>
                 {t("sources.embedwave.noProviders")}
               </div>
             )}
 
           {!selected &&
-            (providers || []).map((provider) => {
-              const blocked =
-                provider.unavailable ||
-                provider.status === "cooldown" ||
-                provider.status === "timeout" ||
-                provider.status === "skipped" ||
-                provider.status === "error" ||
-                provider.status === "pending";
+            providerList.map((provider) => {
+              const retry = providerNeedsRetry(provider);
               const pinned = pin?.provider === provider.id;
+              const playing = current?.providerId === provider.id;
               return (
                 <button
                   key={provider.id}
                   className={
                     "arabic-picker__item" +
-                    (blocked ? " embedwave-picker__item--disabled" : "") +
-                    (pinned ? " embedwave-picker__item--pinned" : "")
+                    (retry && !playing ? " embedwave-picker__item--retry" : "") +
+                    (pinned ? " embedwave-picker__item--pinned" : "") +
+                    (playing ? " embedwave-picker__item--current" : "")
                   }
-                  disabled={blocked}
                   onClick={() => openProvider(provider)}
                 >
                   {provider.flagImg ? (
@@ -173,6 +204,11 @@ export default function EmbedwaveSourcePicker({
                   <div className="arabic-picker__meta">
                     <span className="arabic-picker__title">
                       {provider.name}
+                      {playing && (
+                        <span className="embedwave-picker__now">
+                          {t("sources.embedwave.playing")}
+                        </span>
+                      )}
                       {pinned && (
                         <span className="embedwave-picker__pin">
                           {t("sources.embedwave.pinned")}
@@ -181,6 +217,13 @@ export default function EmbedwaveSourcePicker({
                     </span>
                     <span className="arabic-picker__sub">{statusLine(provider)}</span>
                   </div>
+                  {retry && !playing ? (
+                    <span className="embedwave-picker__retry-mark" aria-hidden="true">
+                      ↻
+                    </span>
+                  ) : (
+                    qualityChip(provider.bestResolution)
+                  )}
                 </button>
               );
             })}
@@ -201,7 +244,7 @@ export default function EmbedwaveSourcePicker({
             !loadingSources &&
             !error &&
             sources &&
-            !sources.length && (
+            !sourceList.length && (
               <div className="arabic-picker__sub" style={{ padding: "8px 10px" }}>
                 {t("sources.embedwave.noSources")}
               </div>
@@ -209,28 +252,38 @@ export default function EmbedwaveSourcePicker({
 
           {selected &&
             !loadingSources &&
-            (sources || []).map((source, index) => (
-              <button
-                key={source.id || source.url || index}
-                className={
-                  "arabic-picker__item" +
-                  (source.playable ? "" : " embedwave-picker__item--disabled")
-                }
-                disabled={!source.playable}
-                onClick={() => onPickSource({ provider: selected, source, remember })}
-              >
-                <div className="arabic-picker__meta">
-                  <span className="arabic-picker__title">
-                    {source.label || t("sources.embedwave.stream")}
-                  </span>
-                  <span className="arabic-picker__sub">
-                    {source.playable
-                      ? sourceLine(source) || source.type
-                      : unusable(source)}
-                  </span>
-                </div>
-              </button>
-            ))}
+            sourceList.map((source, index) => {
+              const playing = current?.sourceUrl === source.url;
+              return (
+                <button
+                  key={source.id || source.url || index}
+                  className={
+                    "arabic-picker__item" +
+                    (source.playable ? "" : " embedwave-picker__item--disabled") +
+                    (playing ? " embedwave-picker__item--current" : "")
+                  }
+                  disabled={!source.playable}
+                  onClick={() => onPickSource({ provider: selected, source, remember })}
+                >
+                  <div className="arabic-picker__meta">
+                    <span className="arabic-picker__title">
+                      {source.label || t("sources.embedwave.stream")}
+                      {playing && (
+                        <span className="embedwave-picker__now">
+                          {t("sources.embedwave.playing")}
+                        </span>
+                      )}
+                    </span>
+                    <span className="arabic-picker__sub">
+                      {source.playable
+                        ? sourceLine(source) || source.type
+                        : unusable(source)}
+                    </span>
+                  </div>
+                  {qualityChip(source.resolution)}
+                </button>
+              );
+            })}
         </div>
 
         <div className="blocked-modal-footer embedwave-picker__footer">
@@ -244,14 +297,7 @@ export default function EmbedwaveSourcePicker({
                 />
                 {t("sources.embedwave.remember")}
               </label>
-              <button
-                className="btn btn-ghost"
-                onClick={() => {
-                  setSelected(null);
-                  setSources(null);
-                  setError(null);
-                }}
-              >
+              <button className="btn btn-ghost" onClick={clearSelection}>
                 {t("sources.embedwave.back")}
               </button>
             </>

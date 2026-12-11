@@ -26,6 +26,7 @@ export const CACHE_KEYS = [
   "seasonCountsCache",
   "discoverTaxonomyCache",
   "sourceServerCache",
+  "iptvPlaybackHealth",
 ];
 
 // User data that must survive a quota failure: mirrored to a JSON file in the
