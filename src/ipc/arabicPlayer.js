@@ -335,6 +335,24 @@ async function setPlayerVideo(args = {}) {
   const subtitle = asString(args.subtitle) || null;
   if (subtitle) await assertPublicUrl(subtitle);
 
+  // The source's own subtitle tracks: they are timed for this exact file, so
+  // they are offered next to the app's searched subtitles.
+  const subtitles = [];
+  for (const entry of Array.isArray(args.subtitles) ? args.subtitles.slice(0, 12) : []) {
+    const entryUrl = asString(entry?.url ?? entry);
+    if (!entryUrl || entryUrl === subtitle) continue;
+    try {
+      await assertPublicUrl(entryUrl);
+    } catch {
+      continue;
+    }
+    subtitles.push({
+      url: entryUrl,
+      lang: asString(entry?.lang ?? entry?.language, 12) || "und",
+      label: asString(entry?.label, 40),
+    });
+  }
+
   // Only media types are ever forced; anything else is ignored.
   const rawType = asString(args.contentType, 80);
   const contentType = /^(?:video|audio)\/[a-z0-9.+-]+$/i.test(rawType) ? rawType : null;
@@ -369,6 +387,7 @@ async function setPlayerVideo(args = {}) {
       ? Math.max(0, Number(args.startTime))
       : 0,
     subtitle,
+    subtitles,
     qualities,
     contentType,
     // The renderer translates the player page and selects its accent; unknown

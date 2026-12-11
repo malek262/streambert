@@ -78,6 +78,7 @@ function cleanLabels(input) {
  * @param {"mp4"|"m3u8"} [config.kind]
  * @param {string|null} [config.subtitle]
  * @param {string} [config.subtitleLang]
+ * @param {Array<{url: string, lang?: string, label?: string}>} [config.subtitles] extra tracks
  * @param {number} [config.startTime]
  * @param {Array<{label: string, url: string}>} [config.qualities]
  * @param {object} [config.labels]     overrides for DEFAULT_LABELS
@@ -92,11 +93,26 @@ function buildPlayerPage(config = {}, { token = "", nonce = "" } = {}) {
     : 0;
   const accent = /^#[0-9a-f]{6}$/i.test(config.accent || "") ? config.accent : "#e50914";
   const language = /^[a-z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,2}$/.test(config.language || "") ? config.language : "en";
-  const track = config.subtitle
-    ? `<track kind="subtitles" src="${escapeHtmlAttr(
-        proxied(config.subtitle, token),
-      )}" srclang="${escapeHtmlAttr(config.subtitleLang || "en")}" label="Subtitles" default>`
-    : "";
+  // Every subtitle the source offers becomes a track of the single <video>;
+  // the host lists them and switches them from the app's subtitle panel.
+  const tracks = [];
+  const addTrack = (url, lang, label, isDefault) => {
+    if (typeof url !== "string" || !url) return;
+    if (tracks.some((entry) => entry.url === url)) return;
+    tracks.push({ url, lang: lang || "und", label: label || "Subtitles", isDefault });
+  };
+  if (config.subtitle) addTrack(config.subtitle, config.subtitleLang || "en", "Subtitles", true);
+  for (const entry of Array.isArray(config.subtitles) ? config.subtitles : []) {
+    // A source that ships its own tracks and no primary one shows the first
+    // of them, exactly as that source's own player would.
+    addTrack(entry?.url ?? entry, entry?.lang || entry?.language, entry?.label, !tracks.some((track) => track.isDefault));
+  }
+  const track = tracks
+    .map(
+      (entry) =>
+        `<track kind="subtitles" src="${escapeHtmlAttr(proxied(entry.url, token))}" srclang="${escapeHtmlAttr(entry.lang)}" label="${escapeHtmlAttr(entry.label)}"${entry.isDefault ? " default" : ""}>`,
+    )
+    .join("");
   const qualities = (config.qualities || []).flatMap((entry, index) =>
     entry && typeof entry.url === "string" && entry.url
       ? [{ label: String(entry.label || labels.quality), url: entry.url, slot: entry.slot ?? index }]
@@ -168,7 +184,9 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
 .btn.is-muted .ico-mute{display:block}
 .btn.is-fullscreen .ico-fs{display:none}
 .btn.is-fullscreen .ico-fs-exit{display:block}
-.time{font-size:12px;color:var(--text2);font-variant-numeric:tabular-nums;white-space:nowrap;padding:0 4px}
+.time{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--text2);
+  font-variant-numeric:tabular-nums;white-space:nowrap;padding:0 4px}
+.time b{font-weight:600;color:var(--text)}
 .vol{display:flex;align-items:center;gap:4px}
 #vol{width:84px;accent-color:var(--red);cursor:pointer}
 
@@ -185,13 +203,13 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
   font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap}
 .seek-tip[hidden]{display:none}
 
-.qwrap{position:absolute;top:12px;right:12px;z-index:8}
+.qwrap{position:relative;flex-shrink:0}
 .qwrap[hidden],.controls[hidden]{display:none}
 .qbtn{background:var(--panel);border:1px solid var(--line);color:var(--text);
-  border-radius:8px;padding:7px 11px;font-size:12px;font-weight:600;cursor:pointer;max-width:33vw;
+  border-radius:8px;padding:7px 11px;font-size:12px;font-weight:600;cursor:pointer;max-width:min(33vw,190px);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .qbtn:hover,.qbtn[aria-expanded=true]{background:var(--red-dim);border-color:var(--red)}
-.qmenu{position:absolute;right:0;top:calc(100% + 8px);min-width:132px;max-width:80vw;max-height:min(240px,60vh);overflow:auto;
+.qmenu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:9;min-width:132px;max-width:80vw;max-height:min(240px,60vh);overflow:auto;
   background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:4px;
   display:flex;flex-direction:column;gap:2px;backdrop-filter:blur(8px)}
 .qmenu[hidden]{display:none}
@@ -213,11 +231,6 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
   </div>
 
   <div id="buffer" class="buffer" hidden><div class="ring ring--small"></div></div>
-
-  <div id="qwrap" class="qwrap" hidden>
-    <button id="qbtn" class="qbtn" type="button" title="${escapeHtmlAttr(labels.quality)}" aria-expanded="false"><span id="qlabel">${escapeHtmlAttr(labels.auto)}</span></button>
-    <div id="qmenu" class="qmenu" hidden></div>
-  </div>
 
   <div id="error" class="overlay" hidden>
     <div class="err-icon">!</div>
@@ -247,8 +260,12 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
         </button>
         <input id="vol" type="range" min="0" max="1" step="0.01" value="1" aria-label="${escapeHtmlAttr(labels.volume)}">
       </div>
-      <span id="time" class="time">0:00 / 0:00</span>
+      <span id="time" class="time"><b id="timeCur">0:00</b><span>/</span><span id="timeDur">0:00</span></span>
       <span class="spacer"></span>
+      <div id="qwrap" class="qwrap" hidden>
+        <button id="qbtn" class="qbtn" type="button" title="${escapeHtmlAttr(labels.quality)}" aria-expanded="false"><span id="qlabel">${escapeHtmlAttr(labels.auto)}</span></button>
+        <div id="qmenu" class="qmenu" hidden></div>
+      </div>
       <button id="fsBtn" class="btn" type="button" aria-label="${escapeHtmlAttr(labels.fullscreen)}">
         <svg class="ico-fs" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 4H5.5A1.5 1.5 0 0 0 4 5.5V9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M4 15v3.5A1.5 1.5 0 0 0 5.5 20H9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         <svg class="ico-fs-exit" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 9H5.5M9 9V5.5M15 9h3.5M15 9V5.5M15 15h3.5M15 15v3.5M9 15H5.5M9 15v3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -271,7 +288,8 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
   var playBtn = document.getElementById('playBtn');
   var muteBtn = document.getElementById('muteBtn');
   var vol = document.getElementById('vol');
-  var timeLabel = document.getElementById('time');
+  var timeCur = document.getElementById('timeCur');
+  var timeDur = document.getElementById('timeDur');
   var seek = document.getElementById('seek');
   var seekFill = document.getElementById('seekFill');
   var seekThumb = document.getElementById('seekThumb');
@@ -407,7 +425,8 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
     var ratio = isFinite(duration) && duration > 0 ? Math.min(1, current / duration) : 0;
     seekFill.style.width = (ratio * 100) + '%';
     seekThumb.style.left = (ratio * 100) + '%';
-    timeLabel.textContent = clock(current) + ' / ' + clock(isFinite(duration) ? duration : 0);
+    timeCur.textContent = clock(current);
+    timeDur.textContent = clock(isFinite(duration) ? duration : 0);
     seek.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
   }
 

@@ -1279,7 +1279,11 @@
     "pipNote": "App-Untertitel werden im Pop-out-Fenster nicht angezeigt.",
     "offset": "Synchronisationsversatz",
     "reset": "Zurücksetzen",
-    "remove": "Entfernen"
+    "remove": "Entfernen",
+    "serverTracks": "Spuren von diesem Server",
+    "serverTrack": "Server-Spur",
+    "sameRelease": "gleiches Release",
+    "otherRelease": "anderes Release"
   },
   "iptv": {
     "title": "Live-TV",
@@ -1365,7 +1369,13 @@
       "relax": "Entspannung",
       "series": "Serien",
       "shop": "Shopping"
-    }
+    },
+    "favorites": "Favoriten",
+    "favoritesHint": "Deine eigene Liste: alle markierten Sender aus allen Playlists, mit denselben Filtern.",
+    "addFavorite": "Zu Favoriten hinzufügen",
+    "removeFavorite": "Aus Favoriten entfernen",
+    "noFavorites": "Noch keine Favoriten.",
+    "noFavoritesHint": "Markiere einen Sender in der Übersicht, damit er hier erscheint."
   },
   "playerPage": {
     "loading": "Wird geladen…",

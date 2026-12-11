@@ -485,3 +485,68 @@ test("keyboard play, seek and fullscreen work with the same controls as clicks",
   assert.equal(document.fullscreenElement, null);
   assert.equal(full.getAttribute("aria-label"), "Fullscreen");
 });
+
+test("the control bar shows elapsed and total time, and the quality button lives in it", () => {
+  const { html, get, video } = openPlayer({
+    qualities: [
+      { label: "720p", url: "https://cdn.example/video-720.mp4" },
+      { label: "1080p", url: mp4 },
+    ],
+  });
+  // The quality button is part of the bottom bar, right before fullscreen.
+  const controls = html.indexOf('id="controls"');
+  const quality = html.indexOf('id="qwrap"');
+  const fullscreen = html.indexOf('id="fsBtn"');
+  const volume = html.indexOf('id="vol"');
+  const time = html.indexOf('id="timeCur"');
+  assert.ok(controls < quality && quality < fullscreen, "quality sits in the bar");
+  assert.ok(volume < time, "the clock follows the volume control");
+
+  video.duration = 7500; // 2:05:00
+  video.currentTime = 61.5;
+  video.emit("timeupdate");
+  assert.equal(get("timeCur").textContent, "1:01");
+  assert.equal(get("timeDur").textContent, "2:05:00");
+
+  video.currentTime = 0;
+  video.emit("timeupdate");
+  assert.equal(get("timeCur").textContent, "0:00");
+});
+
+test("every subtitle the source ships becomes a track of the single video", () => {
+  const html = buildPlayerPage(
+    {
+      url: mp4,
+      kind: "mp4",
+      subtitle: "https://cdn.example/ar.vtt",
+      subtitleLang: "ar",
+      subtitles: [
+        { url: "https://cdn.example/en.vtt", lang: "en", label: "English" },
+        { url: "https://cdn.example/fr.vtt", lang: "fr", label: "Français" },
+        { url: "https://cdn.example/ar.vtt" },
+      ],
+    },
+    options,
+  );
+  const tracks = [...html.matchAll(/<track\b([^>]*)>/g)].map(([, attrs]) => attributes(attrs));
+  assert.equal(tracks.length, 3, "the duplicate URL is not repeated");
+  assert.deepEqual(
+    tracks.map((track) => track.label),
+    ["Subtitles", "English", "Français"],
+  );
+  assert.equal(tracks.filter((track) => "default" in track).length, 1);
+  assertProxy(tracks[1].src, "https://cdn.example/en.vtt");
+
+  // A source that ships only its own tracks shows the first of them, as that
+  // source's own player would.
+  const own = buildPlayerPage(
+    {
+      url: mp4,
+      kind: "mp4",
+      subtitles: [{ url: "https://cdn.example/en.vtt", lang: "en", label: "English" }],
+    },
+    options,
+  );
+  const [first] = [...own.matchAll(/<track\b([^>]*)>/g)].map(([, attrs]) => attributes(attrs));
+  assert.ok("default" in first);
+});

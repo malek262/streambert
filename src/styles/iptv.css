@@ -54,6 +54,26 @@
     border-color: color-mix(in srgb, var(--red) 48%, transparent);
 }
 
+.iptv-presets__fav {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-inline-end: auto;
+}
+
+.iptv-presets__fav svg { width: 13px; height: 13px; color: var(--red2); }
+
+.iptv-presets__count {
+    min-inline-size: 1.3em;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--surface2);
+    color: var(--text3);
+    font-size: var(--fs-micro);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+
 .iptv-desk {
     display: grid;
     grid-template-columns: minmax(0, 1.65fr) minmax(18.5rem, 1fr);
@@ -180,7 +200,7 @@
     outline: none;
 }
 .iptv-search input::placeholder { color: var(--text3); }
-.iptv-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.iptv-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 6px; }
 .iptv-guide__note {
     display: flex;
     justify-content: space-between;
@@ -209,22 +229,42 @@
     padding-inline-end: 4px;
 }
 .iptv-channels { list-style: none; border-block-start: 1px solid var(--border); }
+.iptv-channel-row {
+    display: flex;
+    align-items: stretch;
+    border-block-end: 1px solid var(--border);
+}
 .iptv-channel {
     display: grid;
     align-items: center;
     grid-template-columns: 44px minmax(0, 1fr) auto 14px;
     gap: 8px;
-    inline-size: 100%;
+    flex: 1 1 auto;
+    min-inline-size: 0;
     padding: 8px 6px;
     min-block-size: 57px;
     border: 0;
-    border-block-end: 1px solid var(--border);
     color: var(--text);
     background: none;
     cursor: pointer;
     text-align: start;
     font: inherit;
 }
+.iptv-channel__fav {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    inline-size: 34px;
+    border: 0;
+    border-inline-start: 1px solid var(--border);
+    background: none;
+    color: var(--text3);
+    cursor: pointer;
+}
+.iptv-channel__fav svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.iptv-channel__fav:hover { color: var(--text); background: var(--surface2); }
+.iptv-channel__fav[aria-pressed="true"] { color: var(--red2); }
+.iptv-channel__fav[aria-pressed="true"] svg { fill: currentColor; }
 .iptv-channel:hover { background: var(--surface2); }
 .iptv-channel[aria-current="true"] {
     background: var(--red-dim);

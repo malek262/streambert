@@ -125,6 +125,42 @@ export function filterChannels(
     .map(({ row }) => row);
 }
 
+// ── Favourites ───────────────────────────────────────────────────────────────
+// A favourite keeps its own copy of the row, so the channel stays listed and
+// playable even while another playlist is on screen.
+const FAVORITE_FIELDS = [
+  "key",
+  "embed",
+  "name",
+  "displayName",
+  "country",
+  "logo",
+  "quality",
+];
+
+export function isFavorite(list, key) {
+  return Array.isArray(list) && list.some((entry) => entry?.key === key);
+}
+
+export function toggleFavorite(list, channel, sourceId = "") {
+  const current = Array.isArray(list) ? list : [];
+  if (!channel?.key) return current;
+  if (isFavorite(current, channel.key)) {
+    return current.filter((entry) => entry?.key !== channel.key);
+  }
+  const snapshot = { sourceId: String(sourceId || "") };
+  for (const field of FAVORITE_FIELDS) {
+    if (channel[field] !== undefined) snapshot[field] = channel[field];
+  }
+  snapshot.groups = Array.isArray(channel.groups) ? [...channel.groups] : [];
+  snapshot.languages = Array.isArray(channel.languages)
+    ? [...channel.languages]
+    : [];
+  snapshot.geoBlocked = !!channel.geoBlocked;
+  snapshot.limitedHours = !!channel.limitedHours;
+  return [snapshot, ...current].slice(0, 500);
+}
+
 // Live video may have an infinite duration. Check two consecutive advances
 // without seeking, rather than trusting dom-ready, metadata or a clock value.
 export function observePlayback(previous, sample) {

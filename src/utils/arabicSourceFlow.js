@@ -63,6 +63,7 @@ export async function resolveArabicFlow(args, { startTime = 0, isCurrent = null 
     followRedirects: res.followRedirects !== false,
     startTime,
     qualities: res.qualities || null,
+    subtitles: res.subtitles || null,
     contentType: res.contentType || null,
     matched: res.matched || null,
     isCurrent,
@@ -132,6 +133,7 @@ async function startLocalPlayer({
   followRedirects,
   startTime,
   qualities,
+  subtitles = null,
   contentType,
   matched,
   isCurrent = null,
@@ -143,6 +145,7 @@ async function startLocalPlayer({
     followRedirects,
     startTime,
     qualities,
+    subtitles,
     contentType,
     ...playerPageOptions(),
   });

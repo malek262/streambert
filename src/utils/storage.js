@@ -48,6 +48,7 @@ export const USER_STATE_KEYS = [
   "librarySort",
   "searchHistory",
   "startPage",
+  "iptvFavorites",
 ];
 
 const USER_STATE_SET = new Set(USER_STATE_KEYS);

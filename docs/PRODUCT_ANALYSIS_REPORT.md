@@ -841,7 +841,16 @@ state instead of a black rectangle, and give the player the app's own look.
   IPTV-org channel/feed name-and-country matches, otherwise they stay unknown.
   No protected-token extraction, no generic playlist URLs, no hidden probes.
 
-**Verification.** `npm test` 399/399, ESLint 0 errors, `vite build` green. An
+- **Subtitles.** A searched subtitle is now ranked against the release that is
+  playing (source family, resolution, cut), because a subtitle timed for another
+  release is off by however much those two releases differ; the list says which
+  rows match. The tracks a source ships for its own file are offered in the same
+  panel and are in sync by construction.
+- **Live TV favourites.** A channel can be starred; the favourites list keeps
+  its own copy of the row, spans every playlist and answers the same filters as
+  the guide.
+
+**Verification.** `npm test` 406/406, ESLint 0 errors, `vite build` green. An
 isolated hidden-window Electron check loaded one public documentary embed
 through the same guest policy used by the app: the official page stayed the
 only guest document, its name plate matched the catalog row, and its video

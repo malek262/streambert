@@ -6492,6 +6492,25 @@ html[data-win-titlebar][data-maximized] .main {
     color: #ff8a8a;
 }
 
+/* How the subtitle's release compares with the file that is playing. */
+.player-submenu__badge--match {
+    background: rgba(90, 200, 120, 0.16);
+    color: #7fd89b;
+}
+
+.player-submenu__badge--release {
+    background: rgba(255, 170, 60, 0.16);
+    color: #ffb347;
+}
+
+.player-submenu__tracks {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+}
+
 /* The subtitle button stays reachable in fullscreen (the panel is the only way
    to control the app's subtitles there) and is visible without hovering. */
 .player-overlay-btn--subs {

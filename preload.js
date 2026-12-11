@@ -187,6 +187,11 @@ contextBridge.exposeInMainWorld("electron", {
   // Switch the provider's own captions off / on (every frame of the player)
   setProviderCaptions: (args) =>
     ipcRenderer.invoke("set-provider-captions", args),
+  // The subtitle tracks the provider's own player ships for this file
+  listProviderCaptions: (args) =>
+    ipcRenderer.invoke("list-provider-captions", args),
+  selectProviderCaption: (args) =>
+    ipcRenderer.invoke("select-provider-caption", args),
   // User-data mirror (survives a full or wiped localStorage)
   loadUserState: () => ipcRenderer.invoke("load-user-state"),
   saveUserState: (data) => ipcRenderer.invoke("save-user-state", data),

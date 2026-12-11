@@ -7,11 +7,16 @@
 // Signals, in the order they matter:
 //   1. a movie-hash match (the only proof of sync) — providers report it as a
 //      match score, so a provider score is used as-is when present
-//   2. human-made: no AI / machine flag
-//   3. download count, the best proxy for "in sync", because a badly timed
+//   2. the release it was made for compared with the file that is playing
+//      (src/utils/subtitleRelease.mjs) — a subtitle timed for another release
+//      is off by however much those two releases differ
+//   3. human-made: no AI / machine flag
+//   4. download count, the best proxy for "in sync", because a badly timed
 //      subtitle is downloaded once and never again
-//   4. content quality flags a provider computed from the file itself
-//   5. hearing-impaired rows last, unless the viewer asked for them
+//   5. content quality flags a provider computed from the file itself
+//   6. hearing-impaired rows last, unless the viewer asked for them
+
+import { matchRelease } from "./subtitleRelease.mjs";
 
 const IMAGE_FORMATS = new Set(["sub", "idx", "sup", "vobsub", "img", "pgs"]);
 
@@ -53,7 +58,7 @@ function qualityFlags(result) {
 /**
  * Score one row. Higher is better; `null` means the row must not be offered.
  * @param {object} result normalized provider row
- * @param {{excludeMachine?: boolean, wantHearingImpaired?: boolean}} [options]
+ * @param {{excludeMachine?: boolean, wantHearingImpaired?: boolean, playingRelease?: string}} [options]
  */
 export function scoreSubtitle(result, options = {}) {
   const { excludeMachine = true, wantHearingImpaired = false } = options;
@@ -66,6 +71,8 @@ export function scoreSubtitle(result, options = {}) {
 
   const match = Number(result.match_score);
   if (Number.isFinite(match) && match > 0) score += Math.min(100, match) * 0.3;
+
+  score += matchRelease(result, options.playingRelease).score;
 
   const downloads = Number(result.download_count) || 0;
   if (downloads > 0) score += Math.min(30, Math.log10(downloads + 1) * 8);
@@ -88,8 +95,9 @@ export function scoreSubtitle(result, options = {}) {
 /**
  * Drop what cannot be shown and order the rest best first.
  * @param {Array<object>} results
- * @param {{excludeMachine?: boolean, wantHearingImpaired?: boolean}} [options]
- * @returns {Array<object>} the kept rows, each with a numeric `score`
+ * @param {{excludeMachine?: boolean, wantHearingImpaired?: boolean, playingRelease?: string}} [options]
+ * @returns {Array<object>} the kept rows, each with a numeric `score` and a
+ *   `release_match` verdict ("exact" | "close" | "conflict" | "unknown")
  */
 export function rankSubtitles(results, options = {}) {
   const list = Array.isArray(results) ? results : [];
@@ -97,7 +105,12 @@ export function rankSubtitles(results, options = {}) {
   list.forEach((result, index) => {
     const score = scoreSubtitle(result, options);
     if (score === null) return;
-    scored.push({ ...result, score, _index: index });
+    scored.push({
+      ...result,
+      score,
+      release_match: matchRelease(result, options.playingRelease).verdict,
+      _index: index,
+    });
   });
   scored.sort((a, b) => b.score - a.score || a._index - b._index);
   return scored.map(({ _index, ...row }) => row);

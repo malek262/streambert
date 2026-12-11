@@ -38,6 +38,9 @@ function sameCues(a, b) {
  * @param {"movie"|"tv"} options.mediaType
  * @param {number|null} [options.season]
  * @param {number|null} [options.episode]
+ * @param {string} [options.playingRelease] label of the file that is playing,
+ *   used to prefer subtitles made for that same release (the only way a
+ *   subtitle is in sync without a hash match)
  */
 export default function useAppSubtitles({
   playing,
@@ -48,20 +51,33 @@ export default function useAppSubtitles({
   mediaType,
   season = null,
   episode = null,
+  playingRelease = "",
 }) {
   const [keys, setKeys] = useState({ subdl: null, wyzie: null });
   const [language, setLanguage] = useState(
     () => storage.get(STORAGE_KEYS.SUBTITLE_LANG) || "en",
   );
   const [excludeMachine, setExcludeMachine] = useState(true);
-  const [results, setResults] = useState(null);
+  const [rawResults, setRawResults] = useState(null);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState(null);
   const [loadingId, setLoadingId] = useState(null);
   const [active, setActive] = useState(null);
   const [serverSubsOff, setServerSubsOff] = useState(false);
+  const [serverTracks, setServerTracks] = useState([]);
+  const [serverTrack, setServerTrack] = useState(null);
   const [cues, setCues] = useState([]);
   const anchorRef = useRef(null);
+
+  // Re-ordered whenever the playing file or the filters change, so the first
+  // row is always the one that fits what is on screen.
+  const results = useMemo(
+    () =>
+      rawResults
+        ? rankSubtitles(rawResults, { excludeMachine, playingRelease })
+        : null,
+    [rawResults, excludeMachine, playingRelease],
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -79,9 +95,11 @@ export default function useAppSubtitles({
   // A subtitle belongs to one episode: never carry it into the next one.
   useEffect(() => {
     setActive(null);
-    setResults(null);
+    setRawResults(null);
     setError(null);
     setCues([]);
+    setServerTracks([]);
+    setServerTrack(null);
     anchorRef.current = null;
   }, [tmdbId, season, episode]);
 
@@ -145,6 +163,7 @@ export default function useAppSubtitles({
   const setServerCaptions = useCallback(
     (off) => {
       setServerSubsOff(off);
+      if (off) setServerTrack(null);
       const id = playerWebContentsId();
       if (id != null) {
         window.electron?.setProviderCaptions?.({
@@ -155,6 +174,47 @@ export default function useAppSubtitles({
     },
     [playerWebContentsId],
   );
+
+  // The tracks the provider's own player ships for this file. They are timed
+  // for it by construction, so they are offered next to the searched ones.
+  const refreshServerTracks = useCallback(async () => {
+    const id = playerWebContentsId();
+    if (id == null || !window.electron?.listProviderCaptions) {
+      setServerTracks([]);
+      return;
+    }
+    try {
+      const res = await window.electron.listProviderCaptions({
+        webContentsId: id,
+      });
+      setServerTracks(Array.isArray(res?.tracks) ? res.tracks : []);
+    } catch {
+      setServerTracks([]);
+    }
+  }, [playerWebContentsId]);
+
+  // One set of lines at a time: picking a server track drops the app's own.
+  const selectServerTrack = useCallback((key) => {
+    setActive(null);
+    setCues([]);
+    anchorRef.current = null;
+    setServerSubsOff(false);
+    setServerTrack(key || null);
+  }, []);
+
+  // A provider replaces its frames on a server switch, which drops what was
+  // applied: re-assert the choice while the viewer keeps it.
+  useEffect(() => {
+    if (!playing || !serverTrack) return undefined;
+    const apply = () => {
+      const id = playerWebContentsId();
+      if (id == null || !window.electron?.selectProviderCaption) return;
+      window.electron.selectProviderCaption({ webContentsId: id, key: serverTrack });
+    };
+    apply();
+    const timer = setInterval(apply, CAPTION_POLL_MS);
+    return () => clearInterval(timer);
+  }, [serverTrack, playing, playerWebContentsId]);
 
   // A provider replaces its frames on a server switch, which drops the injected
   // switch-off script: re-apply it while the viewer wants the captions off.
@@ -189,13 +249,13 @@ export default function useAppSubtitles({
         });
         if (!res?.ok) {
           setError(res?.error || "Search failed");
-          setResults([]);
+          setRawResults([]);
           return;
         }
-        setResults(rankSubtitles(res.results, { excludeMachine }));
+        setRawResults(res.results);
       } catch (e) {
         setError(e.message);
-        setResults([]);
+        setRawResults([]);
       } finally {
         setSearching(false);
       }
@@ -288,6 +348,10 @@ export default function useAppSubtitles({
     cues,
     serverSubsOff,
     setServerCaptions,
+    serverTracks,
+    serverTrack,
+    refreshServerTracks,
+    selectServerTrack,
     keysLoaded: keys.subdl !== null && keys.wyzie !== null,
     hasKeys: !!(keys.subdl || keys.wyzie),
     search,

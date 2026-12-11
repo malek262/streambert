@@ -8,8 +8,11 @@ import {
   filterChannels,
   genreId,
   identifyChannel,
+  isFavorite,
   normalizeChannelName,
+  recordChannelResult,
   stepPlayback,
+  toggleFavorite,
 } from "../src/utils/iptvDirectory.mjs";
 
 const sample = (time, extra = {}) => ({
@@ -150,4 +153,47 @@ test("a stalled playing feed is bounded and advances keep the window open", () =
   assert.equal(result.outcome, null);
   result = stepPlayback(session, sample(11), 1_300 + STALL_MS);
   assert.equal(result.outcome, "failed");
+});
+
+test("a favourite keeps its own row, so it survives a playlist change", () => {
+  const channel = {
+    key: "k1",
+    embed: "https://tv.nontongo.win/embed/channel/41?source=documentary",
+    name: "Curiosity NOW EN",
+    displayName: "Curiosity NOW EN",
+    country: "us",
+    logo: "https://i.imgur.com/logo.png",
+    quality: "1080p",
+    groups: ["Documentary"],
+    languages: ["en"],
+    geoBlocked: false,
+    limitedHours: true,
+  };
+  assert.equal(isFavorite([], "k1"), false);
+
+  const one = toggleFavorite([], channel, "documentary");
+  assert.equal(isFavorite(one, "k1"), true);
+  assert.equal(one.length, 1);
+  assert.equal(one[0].sourceId, "documentary");
+  assert.equal(one[0].embed, channel.embed);
+  assert.deepEqual(one[0].groups, ["Documentary"]);
+  assert.deepEqual(one[0].languages, ["en"]);
+  assert.equal(one[0].limitedHours, true);
+  // the snapshot is a copy: the guide row may change or disappear
+  channel.groups.push("Science");
+  assert.deepEqual(one[0].groups, ["Documentary"]);
+
+  // the favourites list answers the same filters as the guide
+  const health = recordChannelResult({}, "k1", "played", 1_000);
+  assert.deepEqual(
+    filterChannels(one, { language: "en", group: "Documentary", now: 2_000 }, health).map((row) => row.key),
+    ["k1"],
+  );
+  assert.deepEqual(filterChannels(one, { language: "de", now: 2_000 }, health), []);
+
+  const two = toggleFavorite(one, channel, "documentary");
+  assert.equal(two.length, 0);
+  assert.equal(isFavorite(two, "k1"), false);
+  // a row without a key never enters the list
+  assert.deepEqual(toggleFavorite(two, { name: "broken" }, "documentary"), two);
 });

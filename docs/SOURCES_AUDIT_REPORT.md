@@ -25,6 +25,15 @@
 > (`readyState 4`, unpaused) with its name plate matching the catalog row. That
 > is not a full app-UI run and says nothing about other channels; catalog
 > entries do not guarantee playback, and language metadata may be incomplete.
+>
+> **Subtitles (2026-12-11).** The app's searched subtitles were ranked by
+> provider match, human translation and downloads only; the release they were
+> made for was never compared with the file on screen, which is what a
+> ten-second offset usually is. Ranking now compares both release names
+> (source family, resolution, cut) and says so in the list. The tracks a source
+> ships for its own file are offered next to them and are in sync by
+> construction.
+>
 > See `docs/SOURCES_REPORT.md` §§1.6, 3.5 and 6, and the earlier EmbedWave
 > findings in `docs/EMBEDWAVE_NXHSA_PLAN.md`.
 

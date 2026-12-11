@@ -381,10 +381,11 @@ as well as Arabic content.
 per-session token and serves:
 
 - `/player?t=<token>` — the shared page (`src/ipc/playerPage.js`) with
-  `hls.js`, a `<video>` and an optional subtitle track. Its app-owned controls
-  use the default red accent: play/pause, seek with buffered progress, volume,
-  fullscreen, and a quality menu when there is a choice (HLS Auto/renditions
-  or multiple MP4 variants).
+  `hls.js`, one `<video>` and every subtitle track the source ships. Its
+  app-owned controls use the default red accent: play/pause, seek with buffered
+  progress, volume, the elapsed and total time, fullscreen, and a quality
+  button in the same bar that opens upwards when there is a choice (HLS
+  Auto/renditions or multiple MP4 variants).
 - `/proxy?t=<token>&url=<encoded>` — every media request, with exactly the
   headers the provider needs, the redirect policy it requires (AlooyTV: none)
   and the media type the resolver declared (AlooyTV: `video/mp4`);
@@ -402,9 +403,13 @@ another sweep.
 ### 3.6 What these sources do not offer
 
 - **No separate subtitle tracks** on most of them (Arabic is burned in or the
-  item is dubbed), so the picker hides the subtitle selector for this group. The
-  exceptions are the tracks Wecima's embed exposes and Vinovo's on-demand
-  `.srt`/`.vtt`.
+  item is dubbed). Where a source does ship tracks — Wecima's okstream embed,
+  Vinovo's on-demand `.srt`/`.vtt`, the HiAnime embed's list — they are passed
+  to the player page as real tracks and listed in the app's subtitle panel
+  under "tracks from this server". They are timed for that exact file, so they
+  are the only subtitles that are in sync by construction. The same panel reads
+  the tracks of a provider's own webview player (text tracks, hls.js and JW
+  Player captions) and can switch them, including turning them off.
 - **No downloads**: their streams never pass through the `.m3u8` interceptor, so
   the download button is hidden for the group.
 - **No in-provider server picker** in the app: the app picks the server it knows
@@ -486,6 +491,9 @@ failure from a missing post.
   expire and do not indicate provider uptime. There are no background playback
   probes; choosing another channel, stopping, or leaving the route destroys
   the old guest. Geo-restrictions, limited schedules and feed failures still
-  apply. An isolated hidden-window Electron run played one public documentary
+  apply.
+- **Favourites.** Any channel can be starred. The favourites list keeps its own
+  copy of the row, so it spans every playlist and answers the same filters
+  (search, language, category, country, playback status) as the guide. An isolated hidden-window Electron run played one public documentary
   embed through the same guest policy (`readyState 4`, unpaused, matching name
   plate); the assembled app UI and other channels were not part of that run.

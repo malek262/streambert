@@ -11,6 +11,35 @@ const crypto = require("crypto");
 
 let _updateAbortController = null;
 
+// ── Guest frame helpers (player webviews) ────────────────────────────────────
+// The provider's <video> usually lives in a nested cross-origin iframe, so every
+// player command has to be tried in every frame of the guest.
+
+function guestFrames(wc) {
+  const subtree = wc.mainFrame?.framesInSubtree;
+  if (subtree?.length) return subtree;
+  const frames = [];
+  const collect = (frame) => {
+    frames.push(frame);
+    for (const child of frame.frames || []) collect(child);
+  };
+  if (wc.mainFrame) collect(wc.mainFrame);
+  return frames;
+}
+
+async function runInGuestFrames(wc, js) {
+  const results = [];
+  for (const frame of guestFrames(wc)) {
+    try {
+      if (frame.isDestroyed?.() || frame.detached) continue;
+      results.push(await frame.executeJavaScript(js));
+    } catch {
+      // a frame that is mid-navigation simply has nothing to say
+    }
+  }
+  return results;
+}
+
 // ── Trusted release sources for the auto-updater ──────────────────────────────
 // Same validation logic applies to every entry below, adding a new source
 // means adding a row here, not a new code path.
@@ -1452,6 +1481,213 @@ function register(getMainWindow, { writeSecretMigration }) {
           } catch {}
         }
         return { ok: true, enabled: !!enabled, videos };
+      } catch {
+        return { ok: false };
+      }
+    },
+  );
+
+  // ── The provider's own subtitle tracks ───────────────────────────────────
+  // Most servers ship subtitles for the exact file they serve, which makes
+  // them the only ones that are in sync by construction. These two handlers
+  // list those tracks (text tracks, hls.js and JW Player captions) and show
+  // the one the viewer picks, without touching any other player state.
+  const TRACK_KEYS_JS = `
+    const textTrackKey = (track, index) =>
+      'tt:' + index + ':' + (track.kind || 'subtitles') + ':' + (track.language || '') + ':' + (track.label || '');
+    const hlsTrackKey = (track, index) =>
+      'hls:' + index + ':' + (track.lang || '') + ':' + (track.name || '');
+    const jwTrackKey = (caption, index) =>
+      'jw:' + index + ':' + ((caption && caption.label) || '');
+    const isRealCaption = (caption) => {
+      const label = String((caption && caption.label) || '').trim().toLowerCase();
+      return label !== '' && label !== 'off' && label !== 'none';
+    };
+    const hlsPlayers = () => {
+      const found = [];
+      try {
+        const hls = window.hls
+          || (window.player && window.player.hls)
+          || (window.Hls && Array.isArray(window.Hls.instances) ? window.Hls.instances[0] : null);
+        if (hls && Array.isArray(hls.subtitleTracks)) found.push(hls);
+      } catch (e) {}
+      return found;
+    };
+    const jwPlayer = () => {
+      try { return typeof window.jwplayer === 'function' ? window.jwplayer() : null; } catch (e) { return null; }
+    };
+  `;
+
+  ipcMain.handle("list-provider-captions", async (_, { webContentsId } = {}) => {
+    try {
+      const { webContents } = require("electron");
+      const wc = webContents.fromId(webContentsId);
+      if (!wc || wc.isDestroyed()) return { ok: false, tracks: [] };
+
+      const JS = `
+        (() => {
+          ${TRACK_KEYS_JS}
+          const out = [];
+          const seen = {};
+          const add = (key, label, language, source, active) => {
+            if (!key || seen[key]) return;
+            seen[key] = true;
+            out.push({
+              key,
+              label: String(label || '').slice(0, 80),
+              language: String(language || '').slice(0, 20),
+              source,
+              active: !!active,
+            });
+          };
+          for (const video of Array.from(document.querySelectorAll('video'))) {
+            let tracks;
+            try { tracks = video.textTracks; } catch (e) { tracks = null; }
+            if (!tracks) continue;
+            for (let i = 0; i < tracks.length; i += 1) {
+              const track = tracks[i];
+              const kind = track.kind || 'subtitles';
+              if (kind !== 'subtitles' && kind !== 'captions') continue;
+              add(textTrackKey(track, i), track.label || track.language || ('Subtitle ' + (i + 1)),
+                track.language, 'video', track.mode === 'showing');
+            }
+          }
+          for (const hls of hlsPlayers()) {
+            hls.subtitleTracks.forEach((track, index) => {
+              add(hlsTrackKey(track, index), track.name || track.lang || ('Subtitle ' + (index + 1)),
+                track.lang, 'hls', hls.subtitleTrack === index && hls.subtitleDisplay !== false);
+            });
+          }
+          const jw = jwPlayer();
+          if (jw && typeof jw.getCaptionsList === 'function') {
+            let list = [];
+            try { list = jw.getCaptionsList() || []; } catch (e) {}
+            let current = 0;
+            try { current = jw.getCurrentCaptions(); } catch (e) {}
+            list.forEach((caption, index) => {
+              if (!isRealCaption(caption)) return;
+              add(jwTrackKey(caption, index), caption.label, '', 'jw', index === current);
+            });
+          }
+          return out;
+        })()
+      `;
+
+      const tracks = [];
+      const seen = new Set();
+      const results = await runInGuestFrames(wc, JS);
+      results.forEach((list, frameIndex) => {
+        if (!Array.isArray(list)) return;
+        for (const entry of list) {
+          if (!entry || typeof entry.key !== "string") continue;
+          const id = `${frameIndex}:${entry.key}`;
+          if (seen.has(id)) continue;
+          seen.add(id);
+          tracks.push({ ...entry, id });
+        }
+      });
+      return { ok: true, tracks };
+    } catch {
+      return { ok: false, tracks: [] };
+    }
+  });
+
+  ipcMain.handle(
+    "select-provider-caption",
+    async (_, { webContentsId, key = null } = {}) => {
+      try {
+        const { webContents } = require("electron");
+        const wc = webContents.fromId(webContentsId);
+        if (!wc || wc.isDestroyed()) return { ok: false };
+        const target = typeof key === "string" && key ? key.slice(0, 200) : null;
+
+        const JS = `
+          (() => {
+            ${TRACK_KEYS_JS}
+            const TARGET = ${JSON.stringify(target)};
+            // The app switches provider captions off with a loop; a deliberate
+            // choice has to stop that loop first or it would undo this one.
+            const state = window.__streambertCaptions;
+            if (state) {
+              state.off = false;
+              state.scheduled = false;
+              if (state.timer) { clearInterval(state.timer); state.timer = null; }
+              if (state.observer) {
+                try { state.observer.disconnect(); } catch (e) {}
+                state.observer = null;
+              }
+              if (state.sheet) {
+                try {
+                  document.adoptedStyleSheets = document.adoptedStyleSheets
+                    .filter((sheet) => sheet !== state.sheet);
+                } catch (e) {}
+                state.sheet = null;
+              }
+            }
+            let applied = 0;
+            for (const video of Array.from(document.querySelectorAll('video'))) {
+              let tracks;
+              try { tracks = video.textTracks; } catch (e) { tracks = null; }
+              if (!tracks) continue;
+              const elements = Array.from(video.querySelectorAll('track'));
+              for (let i = 0; i < tracks.length; i += 1) {
+                const track = tracks[i];
+                const kind = track.kind || 'subtitles';
+                if (kind !== 'subtitles' && kind !== 'captions') continue;
+                const want = TARGET !== null && textTrackKey(track, i) === TARGET;
+                const mode = want ? 'showing' : 'disabled';
+                if (track.mode !== mode) { try { track.mode = mode; } catch (e) {} }
+                if (want) applied += 1;
+                // A <track default> element turns its track back on when it loads.
+                const element = elements.find((node) => node.track === track);
+                if (element && !want && element.default) {
+                  element.__streambertDefault = true;
+                  try { element.default = false; } catch (e) {}
+                }
+              }
+            }
+            for (const hls of hlsPlayers()) {
+              const list = hls.subtitleTracks || [];
+              const index = TARGET === null
+                ? -1
+                : list.findIndex((track, i) => hlsTrackKey(track, i) === TARGET);
+              try {
+                if (index >= 0) {
+                  hls.subtitleTrack = index;
+                  hls.subtitleDisplay = true;
+                  applied += 1;
+                } else if ('subtitleTrack' in hls) {
+                  hls.subtitleTrack = -1;
+                  if ('subtitleDisplay' in hls) hls.subtitleDisplay = false;
+                }
+              } catch (e) {}
+            }
+            const jw = jwPlayer();
+            if (jw && typeof jw.setCurrentCaptions === 'function') {
+              let list = [];
+              try { list = (jw.getCaptionsList && jw.getCaptionsList()) || []; } catch (e) {}
+              const index = TARGET === null
+                ? -1
+                : list.findIndex((caption, i) => jwTrackKey(caption, i) === TARGET);
+              const offIndex = Math.max(0, list.findIndex((caption) => !isRealCaption(caption)));
+              try {
+                if (index >= 0) {
+                  jw.setCurrentCaptions(index);
+                  applied += 1;
+                } else {
+                  jw.setCurrentCaptions(offIndex);
+                }
+              } catch (e) {}
+            }
+            return { ok: applied > 0, applied };
+          })()
+        `;
+
+        let applied = 0;
+        for (const result of await runInGuestFrames(wc, JS)) {
+          applied += Number(result?.applied) || 0;
+        }
+        return { ok: true, applied };
       } catch {
         return { ok: false };
       }

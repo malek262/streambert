@@ -335,6 +335,9 @@ async function hianimeStream(epId, mode) {
   const jsonText = deobfuscateBlob(blobMatch[1]);
   let masterUrl = null;
   let subtitle = null;
+  // Every track the embed ships, not only the default one: the player page
+  // offers them all, because they are timed for this exact stream.
+  let subtitles = [];
   try {
     const cfg = JSON.parse(jsonText);
     const findM3u8 = (v) => {
@@ -357,6 +360,13 @@ async function hianimeStream(epId, mode) {
     const subs = Array.isArray(cfg.subtitles) ? cfg.subtitles : [];
     const def = subs.find((s) => s && s.default) || null;
     subtitle = def?.src || null;
+    subtitles = subs
+      .filter((s) => s && typeof s.src === "string" && s.src)
+      .map((s) => ({
+        url: s.src.replace(/\\\//g, "/"),
+        lang: typeof s.lang === "string" ? s.lang.slice(0, 12) : undefined,
+        label: typeof s.label === "string" ? s.label.slice(0, 40) : undefined,
+      }));
   } catch {
     // JSON.parse failed → same regexes as ani-cli
     const m = jsonText.match(/"src":"([^"]*\.m3u8[^"]*)"/);
@@ -373,7 +383,7 @@ async function hianimeStream(epId, mode) {
   // hls.js reads the master playlist itself and picks the levels
   const resolution = "auto";
 
-  return { masterUrl, referer, malId, subtitle, resolution };
+  return { masterUrl, referer, malId, subtitle, subtitles, resolution };
 }
 
 // ── AniList: resolve correct season title for S2+ ────────────────────────────
@@ -514,6 +524,7 @@ let _currentVideoStartTime = 0;
 let _currentVideoLabels = {};
 let _currentVideoAccent = null;
 let _currentVideoLanguage = null;
+let _currentVideoSubtitles = [];
 
 function proxied(u) {
   return `/proxy?t=${_serverToken}&url=${encodeURIComponent(u)}`;
@@ -545,6 +556,7 @@ function buildPlayerHtml(videoUrl, startTime, subtitleUrl, nonce) {
       startTime,
       subtitle: subtitleUrl || null,
       subtitleLang: "en",
+      subtitles: _currentVideoSubtitles,
       labels: _currentVideoLabels,
       accent: _currentVideoAccent,
       language: _currentVideoLanguage,
@@ -842,9 +854,25 @@ function register() {
     await assertPublicUrl(url);
     await assertPublicUrl(referer);
     if (subtitle) await assertPublicUrl(subtitle);
+    const subtitles = [];
+    for (const entry of Array.isArray(args.subtitles) ? args.subtitles.slice(0, 12) : []) {
+      const entryUrl = asString(entry?.url, 4096);
+      if (!entryUrl || entryUrl === subtitle) continue;
+      try {
+        await assertPublicUrl(entryUrl);
+      } catch {
+        continue;
+      }
+      subtitles.push({
+        url: entryUrl,
+        lang: asString(entry?.lang, 12) || "und",
+        label: asString(entry?.label, 40),
+      });
+    }
     _currentVideoUrl = url;
     _currentVideoReferer = referer;
     _currentVideoSubtitle = subtitle;
+    _currentVideoSubtitles = subtitles;
     _currentVideoStartTime = asPosInt(args.startTime, 0);
     // A fresh token per stream: the page's /player and /proxy routes only
     // answer requests that carry the token of a stream this process started.
@@ -949,6 +977,7 @@ function register() {
         isDirectMp4: false,
         referer: stream.referer,
         subtitle: stream.subtitle,
+        subtitles: stream.subtitles,
         malId: stream.malId,
         searchTitle,
         matchedTitle: show.title,

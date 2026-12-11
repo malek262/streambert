@@ -284,6 +284,8 @@ export default function MoviePage({
     pipOpen,
     tmdbId: item.id,
     mediaType: "movie",
+    // Subtitles made for the release that is on screen sort first.
+    playingRelease: embedwaveCurrent?.release || "",
   });
 
   // Derived: detect anime before any effects so effects can use it
@@ -670,6 +672,7 @@ export default function MoviePage({
                     sourceUrl: res.source?.url || null,
                     sourceLabel:
                       sourceSummary(res.source) || res.source?.label || null,
+                    release: res.source?.label || "",
                   }
                 : null,
             );
@@ -712,6 +715,7 @@ export default function MoviePage({
               url: res.url,
               referer: res.referer || "https://hianime.fm/",
               subtitle: res.subtitle || null,
+              subtitles: res.subtitles || null,
               startTime,
               ...playerPageOptions(),
             });
@@ -947,6 +951,7 @@ export default function MoviePage({
             res.source?.label ||
             source.label ||
             null,
+          release: res.source?.label || source.label || "",
         });
         setEmbedwavePending(null);
         resolvedPlayerUrlRef.current = res.playerUrl;
@@ -1154,7 +1159,8 @@ export default function MoviePage({
         if (prev.sourceUrl === next.url && prev.sourceLabel === sourceLabel) {
           return prev;
         }
-        return { ...prev, sourceUrl: next.url, sourceLabel };
+        // The variant that is playing now is the release subtitles are matched to.
+        return { ...prev, sourceUrl: next.url, sourceLabel, release: next.label || prev.release };
       });
     };
 

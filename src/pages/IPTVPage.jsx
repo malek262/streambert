@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { PlayIcon, SearchIcon, TVIcon } from "../components/Icons";
+import { PlayIcon, SearchIcon, StarIcon, TVIcon } from "../components/Icons";
 import LiveTvPlayer from "../components/LiveTvPlayer";
 import {
   channelStatus,
   filterChannels,
   genreId,
+  isFavorite,
   recordChannelResult,
+  toggleFavorite,
 } from "../utils/iptvDirectory.mjs";
 import { storage } from "../utils/storage";
 import "../styles/iptv.css";
@@ -22,6 +24,7 @@ const EMPTY_FILTERS = {
 };
 const EMPTY_ROWS = [];
 const HEALTH_KEY = "iptvPlaybackHealth";
+const FAVORITES_KEY = "iptvFavorites";
 
 function useGuide(selectedSourceId, selectSource, reloadToken) {
   const [directory, setDirectory] = useState(null);
@@ -135,10 +138,19 @@ function StationLogo({ channel }) {
   );
 }
 
-function StationRow({ channel, status, active, country, language, onPlay }) {
+function StationRow({
+  channel,
+  status,
+  active,
+  favorite,
+  country,
+  language,
+  onPlay,
+  onToggleFavorite,
+}) {
   const { t } = useTranslation();
   return (
-    <li>
+    <li className="iptv-channel-row">
       <button
         className="iptv-channel"
         type="button"
@@ -171,6 +183,18 @@ function StationRow({ channel, status, active, country, language, onPlay }) {
           <PlayIcon />
         </span>
       </button>
+      <button
+        className="iptv-channel__fav"
+        type="button"
+        aria-pressed={favorite}
+        aria-label={
+          favorite ? t("iptv.removeFavorite") : t("iptv.addFavorite")
+        }
+        title={favorite ? t("iptv.removeFavorite") : t("iptv.addFavorite")}
+        onClick={() => onToggleFavorite(channel)}
+      >
+        <StarIcon />
+      </button>
     </li>
   );
 }
@@ -202,13 +226,20 @@ export default function IPTVPage() {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [attempt, setAttempt] = useState(null);
   const [now, setNow] = useState(Date.now);
+  const [view, setView] = useState("guide");
   const [health, setHealth] = useState(() => storage.get(HEALTH_KEY) || {});
+  const [favorites, setFavorites] = useState(
+    () => storage.get(FAVORITES_KEY) || [],
+  );
   const { directory, playlist, invalidate, clear } = useGuide(
     sourceId,
     setSourceId,
     retry,
   );
-  const rows = playlist?.channels || EMPTY_ROWS;
+  // The favourites list is its own guide: same rows, same filters, but it
+  // spans every playlist instead of the one that is selected.
+  const favoritesView = view === "favorites";
+  const rows = favoritesView ? favorites : playlist?.channels || EMPTY_ROWS;
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -217,6 +248,9 @@ export default function IPTVPage() {
   useEffect(() => {
     storage.set(HEALTH_KEY, health);
   }, [health]);
+  useEffect(() => {
+    storage.set(FAVORITES_KEY, favorites);
+  }, [favorites]);
 
   const languages = useMemo(
     () => new Intl.DisplayNames([i18n.language], { type: "language" }),
@@ -279,8 +313,13 @@ export default function IPTVPage() {
   );
   const sources = directory?.sources || EMPTY_ROWS;
   const activeSource = sources.find((source) => source.id === sourceId);
-  const loading = !directory || (!!directory.sources && !playlist);
-  const unavailable = directory?.error || playlist?.error;
+  // The favourites list never waits for a playlist: it is already complete.
+  const loading =
+    !favoritesView && (!directory || (!!directory.sources && !playlist));
+  const unavailable =
+    !favoritesView && (directory?.error || playlist?.error);
+  const showCategory = favoritesView || activeSource?.kind === "country";
+  const showCountry = favoritesView || activeSource?.kind !== "country";
   const hasFilters = Object.keys(EMPTY_FILTERS).some(
     (key) => filters[key] !== EMPTY_FILTERS[key],
   );
@@ -289,6 +328,7 @@ export default function IPTVPage() {
     if (!id || id === sourceId) return;
     invalidate();
     setSourceId(id);
+    setView("guide");
     setFilters((previous) => ({ ...previous, country: "", group: "" }));
     setLimit(PAGE_SIZE);
   };
@@ -302,6 +342,11 @@ export default function IPTVPage() {
   };
   const play = (channel) =>
     setAttempt((previous) => ({ id: (previous?.id || 0) + 1, channel }));
+  const onToggleFavorite = useCallback(
+    (channel) =>
+      setFavorites((previous) => toggleFavorite(previous, channel, sourceId)),
+    [sourceId],
+  );
   const onResult = useCallback((key, status) => {
     const at = Date.now();
     setNow(at);
@@ -341,22 +386,30 @@ export default function IPTVPage() {
             </select>
           </label>
         </div>
-        {!!sources.length && (
-          <div className="iptv-presets" aria-label={t("iptv.categories")}>
-            {QUICK_PLAYLISTS.map((id) => sources.find((source) => source.id === id))
-              .filter(Boolean)
-              .map((source) => (
-                <button
-                  key={source.id}
-                  type="button"
-                  aria-pressed={sourceId === source.id}
-                  onClick={() => changeSource(source.id)}
-                >
-                  {sourceName(source)}
-                </button>
-              ))}
-          </div>
-        )}
+        <div className="iptv-presets" aria-label={t("iptv.categories")}>
+          <button
+            type="button"
+            className="iptv-presets__fav"
+            aria-pressed={favoritesView}
+            onClick={() => setView(favoritesView ? "guide" : "favorites")}
+          >
+            <StarIcon />
+            {t("iptv.favorites")}
+            <span className="iptv-presets__count">{favorites.length}</span>
+          </button>
+          {QUICK_PLAYLISTS.map((id) => sources.find((source) => source.id === id))
+            .filter(Boolean)
+            .map((source) => (
+              <button
+                key={source.id}
+                type="button"
+                aria-pressed={!favoritesView && sourceId === source.id}
+                onClick={() => changeSource(source.id)}
+              >
+                {sourceName(source)}
+              </button>
+            ))}
+        </div>
       </header>
       <div className="iptv-desk">
         <LiveTvPlayer
@@ -368,7 +421,11 @@ export default function IPTVPage() {
         <section className="iptv-guide" aria-labelledby="iptv-guide-heading">
           <div className="iptv-guide__heading">
             <h2 id="iptv-guide-heading">
-              {activeSource ? sourceName(activeSource) : t("iptv.guide")}
+              {favoritesView
+                ? t("iptv.favorites")
+                : activeSource
+                  ? sourceName(activeSource)
+                  : t("iptv.guide")}
             </h2>
             {!loading && !unavailable && (
               <span aria-live="polite">
@@ -397,7 +454,7 @@ export default function IPTVPage() {
                 ["unknown", t("iptv.languageUnknown")],
               ]}
             />
-            {activeSource?.kind === "country" ? (
+            {showCategory && (
               <Filter
                 label={t("iptv.category")}
                 value={filters.group}
@@ -407,7 +464,8 @@ export default function IPTVPage() {
                   ...groups.map((group) => [group, categoryName(group)]),
                 ]}
               />
-            ) : (
+            )}
+            {showCountry && (
               <Filter
                 label={t("iptv.country")}
                 value={filters.country}
@@ -427,9 +485,11 @@ export default function IPTVPage() {
           </div>
           <div className="iptv-guide__note">
             <span>
-              {playlist?.languagePending
-                ? t("iptv.loadingLanguages")
-                : t("iptv.guideHint")}
+              {favoritesView
+                ? t("iptv.favoritesHint")
+                : playlist?.languagePending
+                  ? t("iptv.loadingLanguages")
+                  : t("iptv.guideHint")}
             </span>
             {hasFilters && (
               <button type="button" onClick={resetFilters}>
@@ -458,27 +518,33 @@ export default function IPTVPage() {
             </div>
           ) : !matches.length ? (
             <div className="iptv-guide__message" role="status">
-              <strong>{t("iptv.noResults")}</strong>
+              <strong>
+                {t(favoritesView ? "iptv.noFavorites" : "iptv.noResults")}
+              </strong>
               <span>
                 {t(
-                  filters.availability === "played"
-                    ? "iptv.playedHint"
-                    : "iptv.noResultsHint",
+                  favoritesView
+                    ? "iptv.noFavoritesHint"
+                    : filters.availability === "played"
+                      ? "iptv.playedHint"
+                      : "iptv.noResultsHint",
                 )}
               </span>
             </div>
           ) : (
-            <div className="iptv-guide__scroll" key={sourceId}>
+            <div className="iptv-guide__scroll" key={`${view}:${sourceId}`}>
               <ul className="iptv-channels" aria-label={t("iptv.guide")}>
                 {matches.slice(0, limit).map((channel) => (
                   <StationRow
                     key={channel.key}
                     channel={channel}
                     active={channel.key === attempt?.channel.key}
+                    favorite={isFavorite(favorites, channel.key)}
                     status={channelStatus(health[channel.key], now)}
                     country={regionName(channel.country)}
                     language={languageName}
                     onPlay={play}
+                    onToggleFavorite={onToggleFavorite}
                   />
                 ))}
               </ul>

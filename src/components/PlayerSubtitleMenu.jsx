@@ -44,6 +44,10 @@ export default function PlayerSubtitleMenu({
     active,
     serverSubsOff,
     setServerCaptions,
+    serverTracks,
+    serverTrack,
+    refreshServerTracks,
+    selectServerTrack,
     keysLoaded,
     hasKeys,
     search,
@@ -52,6 +56,12 @@ export default function PlayerSubtitleMenu({
     shiftOffset,
     resetOffset,
   } = subs;
+
+  // The provider's own tracks exist only once its player has built them, so
+  // they are read when the panel opens.
+  useEffect(() => {
+    refreshServerTracks?.();
+  }, [refreshServerTracks]);
 
   // Close on a click outside, but not on the button that opened it: that
   // button toggles the panel itself.
@@ -96,6 +106,30 @@ export default function PlayerSubtitleMenu({
           {serverSubsOff ? t("playerSubtitles.off") : t("playerSubtitles.on")}
         </span>
       </button>
+
+      {serverTracks.length > 0 && (
+        <div className="player-submenu__tracks">
+          <div className="player-submenu__note">
+            {t("playerSubtitles.serverTracks")}
+          </div>
+          {serverTracks.map((track) => (
+            <button
+              key={track.id}
+              type="button"
+              className={`player-submenu__item${serverTrack === track.key ? " player-submenu__item--active" : ""}`}
+              onClick={() =>
+                selectServerTrack(serverTrack === track.key ? null : track.key)
+              }
+              title={track.label}
+            >
+              <span className="player-submenu__item-name">{track.label}</span>
+              <span className="player-submenu__item-meta">
+                <span>{track.language || t("playerSubtitles.serverTrack")}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="player-submenu__row">
         <select
@@ -214,6 +248,16 @@ export default function PlayerSubtitleMenu({
                 <span>{`${result.download_count.toLocaleString()} ↓`}</span>
               )}
               <span>{result.via_subdl ? "SubDL" : "Wyzie"}</span>
+              {result.release_match === "exact" && (
+                <span className="player-submenu__badge player-submenu__badge--match">
+                  {t("playerSubtitles.sameRelease")}
+                </span>
+              )}
+              {result.release_match === "conflict" && (
+                <span className="player-submenu__badge player-submenu__badge--release">
+                  {t("playerSubtitles.otherRelease")}
+                </span>
+              )}
               {subtitleBadges(result).map((badge) => (
                 <span
                   key={badge}

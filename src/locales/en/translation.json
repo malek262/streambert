@@ -1446,7 +1446,11 @@
     "pipNote": "App subtitles are not shown in the pop-out window.",
     "offset": "Sync offset",
     "reset": "Reset",
-    "remove": "Remove"
+    "remove": "Remove",
+    "serverTracks": "Tracks from this server",
+    "serverTrack": "server track",
+    "sameRelease": "same release",
+    "otherRelease": "other release"
   },
   "iptv": {
     "title": "Live TV",
@@ -1532,7 +1536,13 @@
       "relax": "Relax",
       "series": "Series",
       "shop": "Shop"
-    }
+    },
+    "favorites": "Favorites",
+    "favoritesHint": "Your own list: every channel you starred, from every playlist, with the same filters.",
+    "addFavorite": "Add to favorites",
+    "removeFavorite": "Remove from favorites",
+    "noFavorites": "No favorites yet.",
+    "noFavoritesHint": "Star a channel in the guide to keep it here."
   },
   "playerPage": {
     "loading": "Loading…",
