@@ -8,6 +8,12 @@ import {
 } from "../utils/iptvDirectory.mjs";
 import usePlayerFullscreen from "../utils/usePlayerFullscreen";
 import { playerPageOptions } from "../utils/playerPageOptions.mjs";
+import {
+  SKIP_CONTROLS_JS,
+  REMOVE_SKIP_CONTROLS_JS,
+  skipKeyAction,
+  isInteractiveTarget,
+} from "../utils/skipControls";
 
 // Read only the visible official player's public DOM state (#player video),
 // never a thumbnail, an ad video, a URL, credentials or the playlist. An HTML
@@ -75,6 +81,7 @@ function SignalIcon() {
 function PlaybackAttempt({ channel, onResult, onRetry, onStop, wrapRef, fullscreen }) {
   const { t } = useTranslation();
   const guestRef = useRef(null);
+  const navigatedRef = useRef(false);
   const [phase, setPhase] = useState("opening");
   const [playerUrl, setPlayerUrl] = useState(null);
   const direct = !channel.embed && !!channel.playlistId;
@@ -132,12 +139,41 @@ function PlaybackAttempt({ channel, onResult, onRetry, onStop, wrapRef, fullscre
     };
   }, [direct, playerUrl]);
 
+  // The app's own player page lives on 127.0.0.1, which the webview guard
+  // refuses as an attach-time `src`. So the guest is attached blank and pointed
+  // at the page once it exists: changing the attribute instead would call
+  // loadURL() on a guest that is not attached yet, which fails with ERR_FAILED.
+  useEffect(() => {
+    const guest = guestRef.current;
+    if (!direct || !playerUrl || !guest) return undefined;
+    let cancelled = false;
+    const go = () => {
+      if (cancelled || navigatedRef.current) return;
+      navigatedRef.current = true;
+      guest.loadURL(playerUrl).catch(() => {});
+    };
+    const attached = () => {
+      try {
+        return typeof guest.getWebContentsId === "function" && !!guest.getWebContentsId();
+      } catch {
+        return false;
+      }
+    };
+    if (attached()) go();
+    else guest.addEventListener("dom-ready", go, { once: true });
+    return () => {
+      cancelled = true;
+      guest.removeEventListener("dom-ready", go);
+    };
+  }, [direct, playerUrl]);
+
   useEffect(() => {
     const guest = guestRef.current;
     if (!guest || !source) return undefined;
     let closed = false;
     let loadTimer;
     let pollTimer;
+    let waitTimer;
     let begun = false;
     let session = createPlaybackSession(expected);
 
@@ -146,6 +182,7 @@ function PlaybackAttempt({ channel, onResult, onRetry, onStop, wrapRef, fullscre
       closed = true;
       clearTimeout(loadTimer);
       clearTimeout(pollTimer);
+      clearInterval(waitTimer);
       setPhase("failed");
       onResult(channel.key, "failed");
     };
@@ -167,36 +204,92 @@ function PlaybackAttempt({ channel, onResult, onRetry, onStop, wrapRef, fullscre
       setPhase(verdict.phase);
       pollTimer = setTimeout(sample, 650);
     };
-    const ready = () => {
+    // Sampling only starts on the document the attempt is about: a custom
+    // channel's guest is first attached blank, and a provider may load its
+    // player in more than one document.
+    const onSource = () => {
       if (closed || begun) return;
+      let url = null;
+      try {
+        url = guest.getURL();
+      } catch {
+        return; // not attached yet
+      }
+      if (url !== source) return;
       begun = true;
       clearTimeout(loadTimer);
+      clearInterval(waitTimer);
       setPhase("opening");
       pollTimer = setTimeout(sample, 0);
     };
     const onFail = (event) => {
       if (event.isMainFrame && event.errorCode !== -3) fail();
     };
-    guest.addEventListener("dom-ready", ready);
+    guest.addEventListener("dom-ready", onSource);
     guest.addEventListener("did-fail-load", onFail);
     guest.addEventListener("render-process-gone", fail);
     loadTimer = setTimeout(fail, 16_000);
-    // The guest may already be on the source (its src was set before this
-    // effect ran), in which case dom-ready will not fire again.
-    try {
-      if (guest.getURL() === source) ready();
-    } catch {
-      // not attached yet: dom-ready will start it
-    }
+    // A document that finished before these listeners were attached, and the
+    // navigation to the app's own player page, are both caught here.
+    waitTimer = setInterval(onSource, 300);
+    onSource();
     return () => {
       closed = true;
       clearTimeout(loadTimer);
       clearTimeout(pollTimer);
-      guest.removeEventListener("dom-ready", ready);
+      clearInterval(waitTimer);
+      guest.removeEventListener("dom-ready", onSource);
       guest.removeEventListener("did-fail-load", onFail);
       guest.removeEventListener("render-process-gone", fail);
     };
   }, [source, channel.key, direct, expected, onResult]);
+
+  // A broadcaster's player has no shortcuts of its own, so the app's skip
+  // controls go into it. The app's own player page (a custom channel) already
+  // answers Space and the arrows, and a second handler would jump twice.
+  useEffect(() => {
+    const guest = guestRef.current;
+    if (!guest || !source || direct) return undefined;
+    const inject = () => {
+      guest.executeJavaScript(SKIP_CONTROLS_JS).catch(() => {});
+    };
+    guest.addEventListener("dom-ready", inject);
+    try {
+      inject();
+    } catch {}
+    return () => {
+      guest.removeEventListener("dom-ready", inject);
+      try {
+        guest.executeJavaScript(REMOVE_SKIP_CONTROLS_JS);
+      } catch {}
+    };
+  }, [source, direct]);
+
+  // The shortcuts must also work while the guest is not the focused frame
+  // (after a click on the guide, for example). A key is only ever handled once:
+  // while the guest has the focus it receives the key itself.
+  useEffect(() => {
+    if (!source) return undefined;
+    let lastAt = 0;
+    const onKey = (event) => {
+      if (isInteractiveTarget(event.target)) return;
+      const action = skipKeyAction(event);
+      if (!action) return;
+      const now = Date.now();
+      if (now - lastAt < 250) return;
+      lastAt = now;
+      const guest = guestRef.current;
+      if (!guest) return;
+      event.preventDefault();
+      const code =
+        action === "play-pause"
+          ? "(() => { const v = document.querySelector('video'); if (v) { if (v.paused) v.play(); else v.pause(); } })()"
+          : `(() => { const v = document.querySelector('video'); if (v) v.currentTime = Math.max(0, Math.min(v.duration || 1e9, v.currentTime + ${action === "back" ? -10 : 10})); })()`;
+      guest.executeJavaScript(code).catch(() => {});
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [source]);
 
   const group = channel.groups?.[0];
   const groupKey = genreId(group);
@@ -215,10 +308,10 @@ function PlaybackAttempt({ channel, onResult, onRetry, onStop, wrapRef, fullscre
         {phase !== "failed" && (
           <webview
             ref={guestRef}
-            // The app's own player page lives on 127.0.0.1, which the webview
-            // guard refuses at attach time: the guest is attached blank and
-            // then pointed at it, exactly as the film and series players do.
-            src={direct ? playerUrl || "about:blank" : channel.embed}
+            // A custom channel's guest is attached blank and pointed at the
+            // app's own player page by the effect above; the guard refuses
+            // 127.0.0.1 as an attach-time src.
+            src={direct ? "about:blank" : channel.embed}
             partition={direct ? "persist:player" : "iptv"}
             allowfullscreen="true"
             aria-label={channel.name}

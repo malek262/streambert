@@ -93,6 +93,7 @@ import {
 } from "../utils/playerGamepadScript";
 import { useSourceId } from "../utils/useSourceId";
 import usePlayerSeek from "../utils/usePlayerSeek";
+import { SKIP_CONTROLS_JS, REMOVE_SKIP_CONTROLS_JS } from "../utils/skipControls";
 import {
   getPreferredServer,
   setPreferredServer,
@@ -426,6 +427,29 @@ export default function MoviePage({
     },
     [],
   );
+
+  // Skip controls and the keyboard shortcuts every player answers to, in every
+  // source: the guest handles them itself while it has the focus.
+  useEffect(() => {
+    const wv = webviewRef.current;
+    if (!wv || !playing) return undefined;
+
+    const inject = () => {
+      wv.executeJavaScript(SKIP_CONTROLS_JS).catch(() => {});
+    };
+
+    wv.addEventListener("dom-ready", inject);
+    try {
+      inject();
+    } catch {}
+
+    return () => {
+      wv.removeEventListener("dom-ready", inject);
+      try {
+        wv.executeJavaScript(REMOVE_SKIP_CONTROLS_JS);
+      } catch {}
+    };
+  }, [playing, playerSource]);
 
   const { seek: seekPlayer, toast: playerToast } = usePlayerSeek({
     playing,
@@ -1403,37 +1427,84 @@ export default function MoviePage({
       if (on) document.documentElement.setAttribute("data-player-fullscreen", "1");
       else document.documentElement.removeAttribute("data-player-fullscreen");
     };
-    const enterH = window.electron?.onWebviewEnterFullscreen?.(() => mark(true));
-    const leaveH = window.electron?.onWebviewLeaveFullscreen?.(() => {
+    const syncGuest = (on) => {
+      const id = webviewRef.current?.getWebContentsId?.() ?? null;
+      if (id != null)
+        window.electron?.syncGuestFullscreen?.({ webContentsId: id, active: on });
+    };
+    // The browser can refuse to fullscreen the host element (it may have no
+    // user gesture of its own); the window itself then goes fullscreen, so the
+    // button never leaves the player enlarged inside a windowed app.
+    const enter = () => {
+      const wrap = playerWrapRef.current;
+      if (wrap && typeof wrap.requestFullscreen === "function") {
+        try {
+          const result = wrap.requestFullscreen();
+          if (result && typeof result.then === "function") {
+            result
+              .then(() => mark(true))
+              .catch(() => {
+                window.electron?.setWindowFullscreen?.(true);
+                mark(true);
+              });
+            return;
+          }
+          mark(true);
+          return;
+        } catch {
+          // fall through to the window
+        }
+      }
+      window.electron?.setWindowFullscreen?.(true);
+      mark(true);
+    };
+    const leave = () => {
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.();
+        return;
+      }
+      window.electron?.setWindowFullscreen?.(false);
       mark(false);
-      if (document.fullscreenElement) document.exitFullscreen?.();
-    });
+    };
+    // Esc pressed in the app's own UI while the window is fullscreen.
+    const onKey = (event) => {
+      if (event.key !== "Escape" || event.repeat) return;
+      if (
+        !document.fullscreenElement &&
+        !document.documentElement.hasAttribute("data-player-fullscreen")
+      )
+        return;
+      leave();
+    };
+    document.addEventListener("keydown", onKey, true);
+    const enterH = window.electron?.onWebviewEnterFullscreen?.(() => mark(true));
+    const leaveH = window.electron?.onWebviewLeaveFullscreen?.(() => leave());
     const requestH = window.electron?.onWebviewFullscreenRequest?.(({ want }) => {
       const wrap = playerWrapRef.current;
       if (!wrap) return;
       if (!want) {
-        if (document.fullscreenElement) document.exitFullscreen?.();
-        else mark(false);
+        leave();
         return;
       }
       if (document.fullscreenElement === wrap) return;
-      if (typeof wrap.requestFullscreen !== "function") {
-        mark(true);
+      enter();
+    });
+    // The window left fullscreen without the guest asking (Esc, the window
+    // manager): follow it and tell the guest.
+    const windowH = window.electron?.onWindowFullscreenChanged?.(({ active }) => {
+      if (!active && document.fullscreenElement) {
+        document.exitFullscreen?.();
         return;
       }
-      try {
-        const result = wrap.requestFullscreen();
-        if (result && typeof result.then === "function") {
-          result.then(() => mark(true)).catch(() => mark(true));
-        } else mark(true);
-      } catch {
-        mark(true);
-      }
+      mark(active);
+      syncGuest(active);
     });
     return () => {
+      document.removeEventListener("keydown", onKey, true);
       if (enterH) window.electron?.offWebviewEnterFullscreen?.(enterH);
       if (leaveH) window.electron?.offWebviewLeaveFullscreen?.(leaveH);
       if (requestH) window.electron?.offWebviewFullscreenRequest?.(requestH);
+      if (windowH) window.electron?.offWindowFullscreenChanged?.(windowH);
       document.documentElement.removeAttribute("data-player-fullscreen");
     };
   }, [playing]);

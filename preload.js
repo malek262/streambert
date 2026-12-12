@@ -162,6 +162,15 @@ contextBridge.exposeInMainWorld("electron", {
   // Tell the guest's frames what the host's fullscreen state is
   syncGuestFullscreen: (args) =>
     ipcRenderer.invoke("sync-guest-fullscreen", args),
+  // The window itself, when the host page cannot fullscreen its own element
+  setWindowFullscreen: (on) => ipcRenderer.invoke("set-window-fullscreen", { on }),
+  onWindowFullscreenChanged: (cb) => {
+    const h = (_, data) => cb(data);
+    ipcRenderer.on("window-fullscreen-changed", h);
+    return h;
+  },
+  offWindowFullscreenChanged: (h) =>
+    ipcRenderer.removeListener("window-fullscreen-changed", h),
 
   // Block stats
   onBlockedUpdate: (cb) => {

@@ -1,5 +1,33 @@
 # Streambert — Independent Audit of the Source Layer (Global + Arabic)
 
+> **Second field report, 2026-12-12 (VERIFIED live).**
+>
+> **Live TV: what was the app and what was the provider.** NgoLiveTV's host
+> (`tv.nontongo.win`) answered **HTTP 522** for `/api/sources`,
+> `/api/channels?source=` and `/embed/channel/:n` during this session, so the
+> guide could not load and no broadcaster's player could start — nothing in the
+> app can fix that, and a channel that failed is hidden by the "Unblocked"
+> filter for ten minutes, which is why the guide looked empty. The viewer's own
+> playlist failed for a different reason, and that one was ours: the guest was
+> pointed at the app's player page by changing its `src` before it was
+> attached, which fails with `ERR_FAILED (-2)`. The guest is now attached blank
+> and navigated once it exists. Verified in the assembled app: the channel
+> plays (`readyState 4`, unpaused), and a real `premium-channels.m3u` sample
+> answered 200 for the playlist and 206 for its segments.
+>
+> **Fullscreen could not be left.** The poll read a guest's fullscreen state as
+> "any frame says so", and the frames the host had merely told "you are
+> fullscreen" outvoted the frame that asked to leave. The newest transition now
+> decides. Esc is handled inside the guest (the window is fullscreened by the
+> app, so the browser never sees the key), and when the browser refuses to
+> fullscreen the host element the window itself goes fullscreen instead of
+> leaving the player enlarged inside a windowed app.
+>
+> **Skip shortcuts.** The guest-side script lived in the series page only and
+> ran for async sources only; it is now shared and injected into every source,
+> into the film page and into a broadcaster's Live TV player, and the host
+> forwards Space / ← / → while the guest is not focused.
+>
 > **Field report, 2026-12-12 (VERIFIED live).** Three defects reported from
 > the running app, each reproduced and fixed.
 >

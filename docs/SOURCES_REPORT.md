@@ -180,16 +180,28 @@ frame the bridge did not reach) falls back to a CSS overlay.
   `debug`, `trace` and `dir` are `function(){}`, so the button flipped the
   page's own fullscreen state (the icon changed) while the app never heard
   about it. The signal now goes out through **every** console method, and the
-  main process also **polls** the frames' own state (`window.__streambertFullscreen.active`,
+  main process also **polls** the frames' own state (`window.__streambertFullscreen`,
   every 900 ms) and reports a change whichever channel notices it first.
+- **The most recent transition decides.** A guest has several frames (ads,
+  embeds) and each carries its own state with the moment it last changed; the
+  poll reads the newest one. A frame the host merely told "you are fullscreen"
+  can therefore never outvote the frame that just asked to leave — which is
+  what left a viewer stuck in fullscreen before.
+- **Esc works from inside the guest.** When the app fullscreens the window
+  itself the browser never sees the key, so the bridge listens for it and
+  leaves fullscreen; the host does the same for a key pressed in the app's UI.
+- **The window goes fullscreen when the browser refuses the element.** The host
+  page fullscreens its player wrapper, but a frame with no user gesture of its
+  own can be refused; the app then fullscreens the window (`set-window-fullscreen`)
+  instead of leaving the player enlarged inside a windowed app, and follows
+  the window back out (`window-fullscreen-changed`).
 - **A frame that is (re)injected while the app is fullscreen is told so**, so a
   server switch does not read as a request to leave fullscreen, and a frame
   that carries no bridge at all (a navigation in flight) says nothing.
-- **Verified live** on `bingeapi.st/embed/tv/239385/1/8`: clicking the player's
-  own `aria-label="Fullscreen"` button reports enter and exit to the app with
-  the console completely stubbed; the wrapper fullscreen path itself was
-  exercised with the same bridge against a real guest (window `isFullScreen()`
-  true on enter, false on exit).
+- **Verified live**: the player's own fullscreen button enters and leaves on
+  `bingeapi.st/embed/tv/239385/1/8` with the console completely stubbed, and in
+  the assembled app a custom channel's player page enters fullscreen, leaves it
+  on a second press and leaves it on Esc.
 
 ### 1.6 Native EmbedWave resolver (`web.nxsha.app`)
 
@@ -532,6 +544,13 @@ failure from a missing post.
 - **Favourites.** Any channel can be starred. The favourites list keeps its own
   copy of the row, so it spans every playlist and answers the same filters
   (search, language, category, country, playback status) as the guide.
+- **Skip shortcuts on every player.** `src/utils/skipControls.js` holds the
+  guest-side script (an on-screen −15 s / +15 s pair and Space / ← / →) that
+  the series and film pages inject into **every** source, and that the Live TV
+  monitor injects into a broadcaster's player. The app's own player page
+  already answers those keys, so it is never injected twice. The host also
+  forwards the keys while the guest is not the focused frame, so the shortcuts
+  work after a click on the app's own UI.
 - **The viewer's own playlists.** A third list next to the guide and the
   favourites: an M3U URL or a file the viewer picks in the app's own dialog.
   `src/ipc/iptvCustom.js` parses `#EXTINF` (`tvg-name`, `tvg-logo`,
@@ -542,7 +561,10 @@ failure from a missing post.
   the main process resolves the stream from the stored playlist, so no stream
   URL ever crosses the renderer boundary; only `http(s)` is accepted, and a
   LAN or loopback address is allowed because the playlist is the viewer's own.
-  HLS is detected from the URL, the content type or the first bytes. This is
+  HLS is detected from the URL, the content type or the first bytes. Its guest
+  is attached blank and pointed at the player page once it exists: the webview
+  guard refuses `127.0.0.1` as an attach-time `src`, and changing the attribute
+  on a guest that is not attached yet fails with `ERR_FAILED`. This is
   the viewer's own content, so the public-guide rules above (no arbitrary
   playlist passthrough for the NgoLiveTV catalog) do not apply to it.
 - **Subtitle delivery.** The `/proxy` route treats a subtitle as data, not as

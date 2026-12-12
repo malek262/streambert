@@ -45,6 +45,7 @@ function makeFrame({ stubLog = false } = {}) {
   };
 
   const record = (message) => logs.push(message);
+  const listeners = new Map();
   const window = {
     console: {
       log: stubLog ? function () {} : record,
@@ -52,6 +53,8 @@ function makeFrame({ stubLog = false } = {}) {
       warn: record,
       error: record,
     },
+    addEventListener: (type, handler) => listeners.set(type, handler),
+    keydown: (event) => listeners.get("keydown")?.(event),
   };
 
   const run = new Function(
@@ -132,6 +135,29 @@ test("a provider that stubs console.log still gets its request reported", async 
   await frame.element().requestFullscreen();
 
   assert.deepEqual(signalsOf(frame.logs), [`${SIGNAL_PREFIX}enter`]);
+});
+
+test("Esc leaves fullscreen from inside the guest", async () => {
+  const frame = makeFrame();
+  frame.inject();
+
+  await frame.element().requestFullscreen();
+  assert.equal(frame.document.fullscreenElement !== null, true);
+
+  // the app fullscreened the window itself, so the browser never sees the key
+  frame.window.keydown({ key: "Escape" });
+  assert.equal(frame.document.fullscreenElement, null);
+  assert.deepEqual(signalsOf(frame.logs), [
+    `${SIGNAL_PREFIX}enter`,
+    `${SIGNAL_PREFIX}exit`,
+  ]);
+
+  // no state, nothing to leave
+  frame.window.keydown({ key: "Escape" });
+  assert.deepEqual(signalsOf(frame.logs), [
+    `${SIGNAL_PREFIX}enter`,
+    `${SIGNAL_PREFIX}exit`,
+  ]);
 });
 
 test("the host can tell the frame that fullscreen changed", () => {
@@ -249,11 +275,15 @@ test("console messages from the guest are turned into requests", () => {
 
 test("a frame's own state is read back and reported once per change", async () => {
   const requests = [];
-  const state = { active: false };
+  const state = { active: false, at: 0, owns: false };
   const frame = {
     executeJavaScript: (code) =>
       Promise.resolve(
-        code.includes("__streambertFullscreen") ? (code.includes("sync(true)") ? null : state.active) : null,
+        code.includes("__streambertFullscreen")
+          ? code.includes("sync(true)")
+            ? null
+            : { ...state }
+          : null,
       ),
   };
   const wc = makeWebContents([frame]);
@@ -263,6 +293,8 @@ test("a frame's own state is read back and reported once per change", async () =
   assert.deepEqual(requests, [], "no change, no request");
 
   state.active = true;
+  state.at = 10;
+  state.owns = true;
   assert.deepEqual(await handle.poll(), { active: true, known: true });
   assert.deepEqual(requests, [true]);
 
@@ -270,8 +302,38 @@ test("a frame's own state is read back and reported once per change", async () =
   assert.deepEqual(requests, [true], "the same state is not reported twice");
 
   state.active = false;
+  state.at = 20;
   await handle.poll();
   assert.deepEqual(requests, [true, false]);
+});
+
+test("the most recent transition decides, not the loudest frame", async () => {
+  const requests = [];
+  // The frame that asked to leave is newer than the frames the host merely
+  // told "you are fullscreen": those must not outvote it.
+  const frame = (state) => ({
+    executeJavaScript: (code) =>
+      Promise.resolve(
+        code.includes("__streambertFullscreen")
+          ? code.includes("sync(true)")
+            ? null
+            : { ...state }
+          : null,
+      ),
+  });
+  const main = { active: false, at: 30, owns: true };
+  const ad = { active: true, at: 20, owns: false };
+  const wc = makeWebContents([frame(main), frame(ad)]);
+  const handle = attach(wc, (want) => requests.push(want), { pollMs: 0 });
+
+  assert.deepEqual(await handle.poll(), { active: false, known: true });
+  assert.deepEqual(requests, [], "the newer frame says the guest is not fullscreen");
+
+  // the player asks again: it is now the newest transition
+  main.active = true;
+  main.at = 40;
+  await handle.poll();
+  assert.deepEqual(requests, [true]);
 });
 
 test("a frame without the bridge (a navigation in flight) says nothing", async () => {

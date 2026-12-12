@@ -904,6 +904,39 @@ fullscreen button reported enter and exit with the console stubbed; a playlist
 served from `127.0.0.1` was imported and one of its channels played in the app's
 own player page (`readyState 4`, clock advancing).
 
+### 11.14 Live TV after the custom playlists, a fullscreen that could not be left, and the skip shortcuts
+
+Reported from the running app the day after the custom playlists shipped.
+
+- **What was the provider.** NgoLiveTV's host answered HTTP 522 for its
+  directory and its embeds during the report, so the guide could not load and
+  no broadcaster's player could start. That is the provider's outage, not the
+  app's; the guide reloads on retry and a channel that failed stops being
+  hidden after ten minutes.
+- **What was ours.** A channel from the viewer's own playlist failed with the
+  same message because the guest was pointed at the app's player page by
+  changing its `src` before it was attached, which fails with `ERR_FAILED`.
+  The guest is now attached blank and navigated once it exists. Verified in
+  the assembled app with a playlist served from `127.0.0.1`, and against a real
+  `premium-channels.m3u` whose streams answered 200 for the playlist and 206
+  for their segments.
+- **Fullscreen that could not be left.** The state poll counted "any frame says
+  fullscreen", so the frames the host had told "you are fullscreen" outvoted
+  the frame that asked to leave. The most recent transition now decides, Esc is
+  handled inside the guest and in the host, and when the browser refuses to
+  fullscreen the host element the window itself goes fullscreen — so the first
+  press is never a player enlarged inside a windowed app.
+- **Skip shortcuts on every player.** The guest-side script was series-only and
+  async-only. It is now shared (`src/utils/skipControls.js`) and injected into
+  every source, into the film page and into a broadcaster's Live TV player; the
+  host forwards Space / ← / → while the guest is not the focused frame, and the
+  app's own player page is never injected twice.
+
+**Verification.** `npm test` 425/425, ESLint 0 errors, `vite build` green. In
+the assembled app (isolated profile, driven over the DevTools protocol): a
+custom channel played, its fullscreen button entered and left, Esc left it, and
+the host keyboard shortcuts paused and seeked the guest.
+
 ### 11.9 Hero composition and autoplay clock
 
 Reported from the running app: the hero read as too wide, the poster sat in the

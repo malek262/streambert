@@ -28,6 +28,11 @@ const BRIDGE_JS = `
     element: null,
     active: false,
     sync: null,
+    // When this frame last changed its mind. A guest has several frames (ads,
+    // embeds) and only the most recent transition is the truth: a frame the
+    // host merely told "you are fullscreen" must never outvote the frame that
+    // just asked to leave.
+    at: 0,
   });
 
   // Every console method, not just the first one that exists: a page that
@@ -55,6 +60,7 @@ const BRIDGE_JS = `
   const setActive = (active, element) => {
     state.active = active;
     state.element = active ? element || state.element : null;
+    state.at = Date.now();
     emit();
   };
 
@@ -100,6 +106,18 @@ const BRIDGE_JS = `
     } catch (e) {}
   };
 
+  // Esc has to work from inside the guest: when the app fullscreens the window
+  // itself the browser does not see the key, and a player that only toggles
+  // through its own button would leave the viewer stuck.
+  try {
+    window.addEventListener("keydown", (event) => {
+      if (!state.active || event.key !== "Escape") return;
+      const doc = document;
+      const exit = doc.exitFullscreen || doc.webkitExitFullscreen;
+      if (typeof exit === "function") exit.call(doc);
+    }, true);
+  } catch (e) {}
+
   wrap(Element.prototype, "requestFullscreen", true);
   wrap(Element.prototype, "webkitRequestFullscreen", true);
   wrap(Element.prototype, "webkitRequestFullScreen", true);
@@ -116,7 +134,8 @@ const BRIDGE_JS = `
 /** Reads a frame's own view of fullscreen; null when the bridge is not there. */
 const STATE_JS = `(() => {
   const state = window.__streambertFullscreen;
-  return state ? !!state.active : null;
+  if (!state) return null;
+  return { active: !!state.active, at: Number(state.at) || 0, owns: !!state.element };
 })()`;
 
 /** Tells a freshly injected frame that the app is already fullscreen. */
@@ -170,19 +189,27 @@ function applyToAllFrames(wc, want = false) {
  *   mistaken for a request to leave fullscreen.
  */
 async function readState(wc) {
-  let active = false;
+  let latest = null;
   let known = false;
   for (const frame of liveFrames(wc)) {
     try {
       const value = await frame.executeJavaScript(STATE_JS);
-      if (value === null || value === undefined) continue;
+      if (!value || typeof value !== "object") continue;
       known = true;
-      if (value) active = true;
+      // The most recent transition wins; a tie goes to the frame that owns
+      // the fullscreen element (a real request rather than a host sync).
+      if (
+        !latest ||
+        value.at > latest.at ||
+        (value.at === latest.at && value.owns && !latest.owns)
+      ) {
+        latest = value;
+      }
     } catch {
       // a frame that cannot be read says nothing either way
     }
   }
-  return { active, known };
+  return { active: !!latest?.active, known };
 }
 
 /**

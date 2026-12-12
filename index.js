@@ -686,6 +686,15 @@ function createWindow() {
     );
   });
 
+  // The renderer follows the window: Esc, the window manager or the app itself
+  // can leave fullscreen without the guest asking.
+  mainWindow.on("enter-full-screen", () =>
+    mainWindow.webContents.send("window-fullscreen-changed", { active: true }),
+  );
+  mainWindow.on("leave-full-screen", () =>
+    mainWindow.webContents.send("window-fullscreen-changed", { active: false }),
+  );
+
   mainWindow.loadFile(path.join(__dirname, "dist/index.html"));
 
   // Trigger scheduled backup after load
@@ -764,6 +773,18 @@ ipcMain.handle("set-arabic-player-video", async (_event, args = {}) => {
 ipcMain.handle("close-arabic-player", (_event, token) =>
   arabicPlayerIpc.closePlayer(token),
 );
+
+// The app owns fullscreen. A guest's own button asks through the bridge and
+// the host page fullscreens its player wrapper; when the browser refuses that
+// request (it can, when the host frame has no user gesture of its own), the
+// window itself goes fullscreen instead of leaving the player enlarged inside
+// a windowed app.
+ipcMain.handle("set-window-fullscreen", (event, { on } = {}) => {
+  const mw = getMainWindow();
+  if (!mw || mw.isDestroyed() || event.sender !== mw.webContents) return { ok: false };
+  mw.setFullScreen(!!on);
+  return { ok: true, fullscreen: mw.isFullScreen() };
+});
 
 // Ask the official NgoLiveTV embed to open in the system browser: the app's
 // renderer cannot navigate to it, and the provider's own player is the only
