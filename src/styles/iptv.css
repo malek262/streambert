@@ -338,3 +338,71 @@
 @media (prefers-reduced-motion: reduce) {
     .iptv-page .spinner { animation: none; }
 }
+
+/* ── The viewer's own playlists ─────────────────────────────────────────── */
+.iptv-custom { display: grid; gap: 9px; }
+
+.iptv-custom__add {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 8px;
+}
+
+.iptv-custom__grow { flex: 1 1 14rem; }
+
+.iptv-custom__add input {
+    width: 100%;
+    padding: 7px 9px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font: 500 var(--fs-label) var(--font-body);
+}
+.iptv-custom__add input:focus { outline: none; border-color: var(--red); }
+
+.iptv-custom__message {
+    margin: 0;
+    font-size: var(--fs-micro);
+    color: var(--text2);
+}
+.iptv-custom__message[role="alert"] { color: var(--red2); }
+
+.iptv-custom__list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+
+.iptv-custom__list li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+.iptv-custom__list li > button:first-child {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    display: grid;
+    gap: 2px;
+    text-align: start;
+    background: none;
+    border: 0;
+    color: var(--text);
+    cursor: pointer;
+    font: inherit;
+}
+
+.iptv-custom__list li > button:first-child strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-label);
+}
+.iptv-custom__list li > button:first-child span {
+    color: var(--text3);
+    font-size: var(--fs-micro);
+    font-variant-numeric: tabular-nums;
+}
+.iptv-custom__list li > button[aria-pressed="true"] strong { color: var(--red2); }

@@ -5,6 +5,7 @@
 const {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   session,
   shell,
@@ -53,6 +54,7 @@ const sourceHealthIpc = require("./src/ipc/sourceHealth");
 const embedwaveIpc = require("./src/ipc/embedwave");
 const iptvIpc = require("./src/ipc/iptv");
 const iptvGuest = require("./src/ipc/iptvGuest");
+const iptvCustomIpc = require("./src/ipc/iptvCustom");
 const mdblistIpc = require("./src/ipc/mdblist");
 const imdbIpc = require("./src/ipc/imdb");
 const playerIpc = require("./src/ipc/player");
@@ -736,6 +738,10 @@ arabicSourcesIpc.register();
 sourceHealthIpc.register();
 embedwaveIpc.register();
 iptvIpc.register(ipcMain, getMainWindow);
+iptvCustomIpc.register(ipcMain, getMainWindow, {
+  dir: () => app.getPath("userData"),
+  dialog,
+});
 mdblistIpc.register();
 imdbIpc.register();
 arabicPlayerIpc.setExpiredHandler((payload) => {
@@ -747,7 +753,9 @@ arabicPlayerIpc.setExpiredHandler((payload) => {
 
 ipcMain.handle("set-arabic-player-video", async (_event, args = {}) => {
   try {
-    return await arabicPlayerIpc.setPlayerVideo(args);
+    // `allowPrivate` is a main-process-only flag (the custom IPTV playlists).
+    const { allowPrivate, ...rest } = args || {};
+    return await arabicPlayerIpc.setPlayerVideo(rest);
   } catch (e) {
     return { error: String(e?.message || e).slice(0, 200) };
   }

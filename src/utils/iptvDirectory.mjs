@@ -131,6 +131,7 @@ export function filterChannels(
 const FAVORITE_FIELDS = [
   "key",
   "embed",
+  "playlistId",
   "name",
   "displayName",
   "country",

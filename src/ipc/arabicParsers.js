@@ -220,20 +220,31 @@ function parseAkwamSearch(html, base = "https://akwam.ss") {
 }
 
 /** Series page → [{ url, number, title }] */
+/**
+ * Series page → episode links.
+ * Akwam renders every episode twice (a text row and its thumbnail) and links
+ * either as `/episode/<id>` or as `/episode/<id>/<series>/<episode>`; the
+ * number is in the row text, the thumbnail alt or the slug, in that order.
+ */
 function parseAkwamEpisodes(html, base = "https://akwam.ss") {
-  const out = [];
+  const byUrl = new Map();
   for (const anchor of collectAnchors(html)) {
     const href = anchor.href;
-    if (!href || !/\/episode\/\d+\//.test(href)) continue;
+    if (!href || !/\/episode\/\d+(\/|$)/.test(href)) continue;
+    const url = absoluteUrl(base, href);
     const number =
-      parseEpisodeNumber(slugToText(href)) ?? parseEpisodeNumber(anchor.text);
-    out.push({
-      url: absoluteUrl(base, href),
+      parseEpisodeNumber(anchor.text) ??
+      parseEpisodeNumber(anchor.imgAlt) ??
+      parseEpisodeNumber(slugToText(href));
+    const existing = byUrl.get(url);
+    if (existing && (existing.number != null || number == null)) continue;
+    byUrl.set(url, {
+      url,
       number,
       title: anchorTitle(anchor) || slugToText(href),
     });
   }
-  return out;
+  return [...byUrl.values()];
 }
 
 /** Watch page → direct MP4 from JSON-LD contentUrl. */
@@ -581,20 +592,53 @@ function parseOkstreamEmbed(html) {
   return null;
 }
 
-// ── FaselHD (web12318x.faselhdx.life) ────────────────────────────────────────
+// ── FaselHD (web12120x.faselhdx.life) ────────────────────────────────────────
+// Content lives under category-prefixed paths (`/asian-series/`,
+// `/asian-episodes/`, `/arabic-movies/`, …) next to the plain ones
+// (`/series/`, `/seasons/`, `/episodes/`, `/movies/`). A season page either
+// links to its seasons or renders its episodes directly.
+
+const FASEL_PATH = /\/((?:[a-z0-9]+-)*(?:movies|series|seasons|episodes))\/([^/?#]+)/i;
+
+/** "asian-episodes" → "episodes", "seasons" → "seasons", "arabic-movies" → "movies". */
+function faselKind(segment) {
+  const value = String(segment ?? "").toLowerCase();
+  if (value.endsWith("movies") || value.endsWith("movie")) return "movies";
+  if (value.endsWith("episodes") || value.endsWith("episode")) return "episodes";
+  return "seasons";
+}
+
+/**
+ * The content link an href points at, or null.
+ * The pathname is matched, never the raw href: the share links of a page embed
+ * a whole episode URL inside their query string.
+ */
+function faselLink(href, base, want = null) {
+  if (!href) return null;
+  let parsed;
+  try {
+    parsed = new URL(String(href).trim(), base || undefined);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  const match = parsed.pathname.match(FASEL_PATH);
+  if (!match) return null;
+  const kind = faselKind(match[1]);
+  if (want && kind !== want) return null;
+  return { url: parsed.href, kind, slug: match[2] };
+}
 
 /** admin-ajax dtc_live fragment → [{ url, title, kind }] */
 function parseFaselSearch(html, base) {
   const out = [];
   for (const anchor of collectAnchors(html)) {
-    const href = anchor.href;
-    if (!href) continue;
-    const match = href.match(/\/(movies|episodes|seasons|series)\/([^/?#]+)/);
-    if (!match) continue;
+    const link = faselLink(anchor.href, base);
+    if (!link) continue;
     out.push({
-      url: absoluteUrl(base, href),
-      kind: match[1],
-      title: anchorTitle(anchor) || slugToText(match[2]),
+      url: link.url,
+      kind: link.kind,
+      title: anchorTitle(anchor) || slugToText(link.slug),
     });
   }
   return out;
@@ -617,20 +661,27 @@ function parseFaselPlayerUrls(html, base) {
   return out;
 }
 
-/** /seasons/<slug> → [{ url, label, number }] */
+/** A seasons page → [{ url, label, number }] */
 function parseFaselSeasons(html, base) {
   const text = String(html ?? "");
   const out = [];
-  const re = /window\.location\.href\s*=\s*['"]([^'"]*\/series\/[^'"]+)['"]/g;
+  const seen = new Set();
+  const re = /window\.location\.href\s*=\s*['"]([^'"]+)['"]/g;
   let m;
   while ((m = re.exec(text))) {
-    const url = absoluteUrl(base, m[1]);
-    const label = cleanText(
-      text.slice(Math.max(0, m.index - 400), m.index).match(/<div class="title">([\s\S]*?)<\/div>/)?.[1] ?? "",
-    );
-    const fallbackLabel = slugToText(url.split("/").pop() || "");
-    const finalLabel = label || fallbackLabel;
-    out.push({ url, label: finalLabel, number: parseSeasonLabel(finalLabel) });
+    const link = faselLink(m[1], base, "seasons");
+    if (!link || seen.has(link.url)) continue;
+    seen.add(link.url);
+    const slug = slugToText(link.slug);
+    const label =
+      cleanText(
+        text
+          .slice(Math.max(0, m.index - 400), m.index)
+          .match(/<div class="title">([\s\S]*?)<\/div>/)?.[1] ?? "",
+      ) || slug;
+    // The slug carries the season ordinal ("…-الموسم-الثاني"); the title block
+    // above the script belongs to the previous season on these pages.
+    out.push({ url: link.url, label, number: parseSeasonLabel(slug) ?? parseSeasonLabel(label) });
   }
   return out;
 }
@@ -639,35 +690,33 @@ function parseFaselSeasons(html, base) {
 function parseFaselEpisodes(html, base) {
   const out = [];
   for (const anchor of collectAnchors(html)) {
-    const href = anchor.href;
-    if (!href || !/\/episodes\//.test(href)) continue;
+    const link = faselLink(anchor.href, base, "episodes");
+    if (!link) continue;
     out.push({
-      url: absoluteUrl(base, href),
+      url: link.url,
       number:
-        parseEpisodeNumber(anchor.text) ?? parseEpisodeNumber(slugToText(href)),
-      title: anchorTitle(anchor) || slugToText(href),
+        parseEpisodeNumber(anchor.text) ?? parseEpisodeNumber(slugToText(link.slug)),
+      title: anchorTitle(anchor) || slugToText(link.slug),
     });
   }
   return out;
 }
 
 /**
- * /seasons/<slug> → the episode links it renders directly.
+ * A seasons/series page → the episode links it renders directly.
  * The season ordinal lives in the slug ("…-الموسم-الرابع-الحلقة-1"), so the
- * `/series/<name>-الموسم-…` hop is no longer needed when these are present.
+ * season hop is not needed when these are present.
  */
 function parseFaselDirectEpisodes(html, base) {
   const out = [];
   const seen = new Set();
   for (const anchor of collectAnchors(html)) {
-    const href = anchor.href;
-    if (!href || !/\/episodes\//.test(href)) continue;
-    const url = absoluteUrl(base, href);
-    if (seen.has(url)) continue;
-    seen.add(url);
-    const slug = slugToText(href);
+    const link = faselLink(anchor.href, base, "episodes");
+    if (!link || seen.has(link.url)) continue;
+    seen.add(link.url);
+    const slug = slugToText(link.slug);
     out.push({
-      url,
+      url: link.url,
       season: parseSeasonLabel(slug) ?? parseSeasonLabel(anchor.text),
       number: parseEpisodeNumber(anchor.text) ?? parseEpisodeNumber(slug),
       title: anchorTitle(anchor) || slug,

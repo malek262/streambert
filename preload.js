@@ -99,6 +99,16 @@ contextBridge.exposeInMainWorld("electron", {
   listIptvSources: () => ipcRenderer.invoke("iptv-sources"),
   listIptvChannels: (source) => ipcRenderer.invoke("iptv-channels", source),
   getIptvLanguages: (source) => ipcRenderer.invoke("iptv-languages", source),
+  // The viewer's own M3U playlists: the guide, its filters and the favourites
+  // list work on them exactly as they do on the public guide.
+  listIptvCustomPlaylists: () => ipcRenderer.invoke("iptv-custom-list"),
+  listIptvCustomChannels: (id) => ipcRenderer.invoke("iptv-custom-channels", id),
+  addIptvCustomPlaylist: (args) => ipcRenderer.invoke("iptv-custom-add", args),
+  removeIptvCustomPlaylist: (id) => ipcRenderer.invoke("iptv-custom-remove", id),
+  refreshIptvCustomPlaylist: (id) => ipcRenderer.invoke("iptv-custom-refresh", id),
+  getIptvCustomLanguages: (id) => ipcRenderer.invoke("iptv-custom-languages", id),
+  pickIptvCustomFile: () => ipcRenderer.invoke("iptv-custom-pick-file"),
+  playIptvCustomChannel: (args) => ipcRenderer.invoke("iptv-custom-play", args),
   // lookup stages: "search" | "match" | "episodes" | "stream"
   onArabicProgress: (cb) => {
     const h = (_, data) => cb(data?.stage, data?.sourceId);

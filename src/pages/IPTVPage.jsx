@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { PlayIcon, SearchIcon, StarIcon, TVIcon } from "../components/Icons";
+import {
+  CloseIcon,
+  HistoryIcon,
+  PlayIcon,
+  SearchIcon,
+  StarIcon,
+  TVIcon,
+} from "../components/Icons";
 import LiveTvPlayer from "../components/LiveTvPlayer";
 import {
   channelStatus,
@@ -218,6 +225,128 @@ function Filter({ label, value, options, onChange, disabled }) {
   );
 }
 
+/**
+ * The viewer's own playlists: the list, the selected playlist's channels and
+ * the actions that change them. Loading a playlist is the viewer's explicit
+ * action, so failures are reported instead of being retried silently.
+ */
+function useCustomPlaylists(selectedId, selectId, reloadToken) {
+  const [playlists, setPlaylists] = useState([]);
+  const [playlist, setPlaylist] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState(null);
+  const generation = useRef(0);
+
+  const reload = useCallback(async () => {
+    const res = await window.electron?.listIptvCustomPlaylists?.();
+    const list = res?.ok ? res.playlists : [];
+    setPlaylists(list);
+    selectId((old) => (list.some((entry) => entry.id === old) ? old : list[0]?.id || ""));
+    return list;
+  }, [selectId]);
+
+  useEffect(() => {
+    reload().catch(() => setPlaylists([]));
+  }, [reload, reloadToken]);
+
+  useEffect(() => {
+    const current = ++generation.current;
+    let cancelled = false;
+    const valid = () => !cancelled && current === generation.current;
+    if (!selectedId) {
+      setPlaylist(null);
+      return undefined;
+    }
+    const load = async () => {
+      let result;
+      try {
+        result = await window.electron?.listIptvCustomChannels?.(selectedId);
+        if (!result?.ok) throw new Error("Playlist unavailable");
+      } catch {
+        if (valid()) setPlaylist({ sourceId: selectedId, error: true });
+        return;
+      }
+      if (!valid()) return;
+      const channels = result.channels;
+      const needsLanguages = channels.some((channel) => !channel.languages.length);
+      setPlaylist({ sourceId: selectedId, channels, languagePending: needsLanguages });
+      if (!needsLanguages) return;
+      try {
+        const metadata = await window.electron?.getIptvCustomLanguages?.(selectedId);
+        if (!valid()) return;
+        setPlaylist({
+          sourceId: selectedId,
+          channels: channels.map((channel) =>
+            metadata?.languages?.[channel.key]
+              ? { ...channel, languages: metadata.languages[channel.key] }
+              : channel,
+          ),
+        });
+      } catch {
+        if (valid()) setPlaylist({ sourceId: selectedId, channels });
+      }
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, reloadToken]);
+
+  const run = useCallback(
+    async (action) => {
+      setBusy(true);
+      setMessage(null);
+      try {
+        const res = await action();
+        if (!res?.ok) {
+          setMessage({ tone: "error", text: res?.error || "failed" });
+          return res;
+        }
+        await reload();
+        return res;
+      } catch (error) {
+        setMessage({ tone: "error", text: String(error?.message || error) });
+        return { ok: false };
+      } finally {
+        setBusy(false);
+      }
+    },
+    [reload],
+  );
+
+  const add = useCallback(
+    (args) =>
+      run(async () => {
+        const res = await window.electron?.addIptvCustomPlaylist?.(args);
+        if (res?.ok) {
+          setMessage({ tone: "ok", text: res.playlist.name });
+          selectId(res.playlist.id);
+        }
+        return res;
+      }),
+    [run, selectId],
+  );
+  const remove = useCallback(
+    (id) => run(() => window.electron?.removeIptvCustomPlaylist?.(id)),
+    [run],
+  );
+  const refresh = useCallback(
+    (id) => run(() => window.electron?.refreshIptvCustomPlaylist?.(id)),
+    [run],
+  );
+
+  return {
+    playlists,
+    playlist: playlist?.sourceId === selectedId ? playlist : null,
+    busy,
+    message,
+    clearMessage: useCallback(() => setMessage(null), []),
+    add,
+    remove,
+    refresh,
+  };
+}
+
 export default function IPTVPage() {
   const { t, i18n } = useTranslation();
   const [sourceId, setSourceId] = useState("");
@@ -231,15 +360,28 @@ export default function IPTVPage() {
   const [favorites, setFavorites] = useState(
     () => storage.get(FAVORITES_KEY) || [],
   );
+  const [customId, setCustomId] = useState("");
+  const [customUrl, setCustomUrl] = useState("");
+  const [customName, setCustomName] = useState("");
   const { directory, playlist, invalidate, clear } = useGuide(
     sourceId,
     setSourceId,
     retry,
   );
+  const custom = useCustomPlaylists(customId, setCustomId, retry);
   // The favourites list is its own guide: same rows, same filters, but it
-  // spans every playlist instead of the one that is selected.
+  // spans every playlist instead of the one that is selected. The custom list
+  // is the same guide over a playlist the viewer brought themselves.
   const favoritesView = view === "favorites";
-  const rows = favoritesView ? favorites : playlist?.channels || EMPTY_ROWS;
+  const customView = view === "custom";
+  const rows = favoritesView
+    ? favorites
+    : customView
+      ? custom.playlist?.channels || EMPTY_ROWS
+      : playlist?.channels || EMPTY_ROWS;
+  const customPlaylist = custom.playlists.find(
+    (entry) => entry.id === customId,
+  );
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -314,12 +456,20 @@ export default function IPTVPage() {
   const sources = directory?.sources || EMPTY_ROWS;
   const activeSource = sources.find((source) => source.id === sourceId);
   // The favourites list never waits for a playlist: it is already complete.
-  const loading =
-    !favoritesView && (!directory || (!!directory.sources && !playlist));
-  const unavailable =
-    !favoritesView && (directory?.error || playlist?.error);
-  const showCategory = favoritesView || activeSource?.kind === "country";
-  const showCountry = favoritesView || activeSource?.kind !== "country";
+  const loading = favoritesView
+    ? false
+    : customView
+      ? !!customId && !custom.playlist
+      : !directory || (!!directory.sources && !playlist);
+  const unavailable = favoritesView
+    ? false
+    : customView
+      ? !!custom.playlist?.error
+      : directory?.error || playlist?.error;
+  const showCategory =
+    favoritesView || customView || activeSource?.kind === "country";
+  const showCountry =
+    favoritesView || customView || activeSource?.kind !== "country";
   const hasFilters = Object.keys(EMPTY_FILTERS).some(
     (key) => filters[key] !== EMPTY_FILTERS[key],
   );
@@ -329,6 +479,11 @@ export default function IPTVPage() {
     invalidate();
     setSourceId(id);
     setView("guide");
+    setFilters((previous) => ({ ...previous, country: "", group: "" }));
+    setLimit(PAGE_SIZE);
+  };
+  const changeView = (next) => {
+    setView(next);
     setFilters((previous) => ({ ...previous, country: "", group: "" }));
     setLimit(PAGE_SIZE);
   };
@@ -344,7 +499,9 @@ export default function IPTVPage() {
     setAttempt((previous) => ({ id: (previous?.id || 0) + 1, channel }));
   const onToggleFavorite = useCallback(
     (channel) =>
-      setFavorites((previous) => toggleFavorite(previous, channel, sourceId)),
+      setFavorites((previous) =>
+        toggleFavorite(previous, channel, channel.playlistId || sourceId),
+      ),
     [sourceId],
   );
   const onResult = useCallback((key, status) => {
@@ -352,6 +509,31 @@ export default function IPTVPage() {
     setNow(at);
     setHealth((previous) => recordChannelResult(previous, key, status, at));
   }, []);
+
+  const addCustomFromUrl = async (event) => {
+    event.preventDefault();
+    const url = customUrl.trim();
+    if (!url) return;
+    const res = await custom.add({
+      kind: "url",
+      value: url,
+      name: customName.trim(),
+    });
+    if (res?.ok) {
+      setCustomUrl("");
+      setCustomName("");
+    }
+  };
+  const addCustomFromFile = async () => {
+    const picked = await window.electron?.pickIptvCustomFile?.();
+    if (!picked?.ok) return;
+    await custom.add({
+      kind: "file",
+      value: picked.path,
+      name: customName.trim() || picked.name,
+    });
+    setCustomName("");
+  };
 
   return (
     <div className="iptv-page">
@@ -391,11 +573,22 @@ export default function IPTVPage() {
             type="button"
             className="iptv-presets__fav"
             aria-pressed={favoritesView}
-            onClick={() => setView(favoritesView ? "guide" : "favorites")}
+            onClick={() => changeView(favoritesView ? "guide" : "favorites")}
           >
             <StarIcon />
             {t("iptv.favorites")}
             <span className="iptv-presets__count">{favorites.length}</span>
+          </button>
+          <button
+            type="button"
+            className="iptv-presets__fav"
+            aria-pressed={customView}
+            onClick={() => changeView(customView ? "guide" : "custom")}
+          >
+            {t("iptv.custom.title")}
+            <span className="iptv-presets__count">
+              {custom.playlists.length}
+            </span>
           </button>
           {QUICK_PLAYLISTS.map((id) => sources.find((source) => source.id === id))
             .filter(Boolean)
@@ -403,7 +596,9 @@ export default function IPTVPage() {
               <button
                 key={source.id}
                 type="button"
-                aria-pressed={!favoritesView && sourceId === source.id}
+                aria-pressed={
+                  !favoritesView && !customView && sourceId === source.id
+                }
                 onClick={() => changeSource(source.id)}
               >
                 {sourceName(source)}
@@ -423,9 +618,11 @@ export default function IPTVPage() {
             <h2 id="iptv-guide-heading">
               {favoritesView
                 ? t("iptv.favorites")
-                : activeSource
-                  ? sourceName(activeSource)
-                  : t("iptv.guide")}
+                : customView
+                  ? customPlaylist?.name || t("iptv.custom.title")
+                  : activeSource
+                    ? sourceName(activeSource)
+                    : t("iptv.guide")}
             </h2>
             {!loading && !unavailable && (
               <span aria-live="polite">
@@ -483,13 +680,104 @@ export default function IPTVPage() {
               ])}
             />
           </div>
+          {customView && (
+            <div className="iptv-custom">
+              <form className="iptv-custom__add" onSubmit={addCustomFromUrl}>
+                <label className="iptv-field iptv-custom__grow">
+                  <span>{t("iptv.custom.url")}</span>
+                  <input
+                    type="url"
+                    inputMode="url"
+                    placeholder="https://example.com/playlist.m3u"
+                    value={customUrl}
+                    onChange={(event) => setCustomUrl(event.target.value)}
+                  />
+                </label>
+                <label className="iptv-field">
+                  <span>{t("iptv.custom.name")}</span>
+                  <input
+                    type="text"
+                    value={customName}
+                    onChange={(event) => setCustomName(event.target.value)}
+                  />
+                </label>
+                <button
+                  className="btn btn-primary"
+                  type="submit"
+                  disabled={custom.busy || !customUrl.trim()}
+                >
+                  {t("iptv.custom.add")}
+                </button>
+                <button
+                  className="btn btn-ghost"
+                  type="button"
+                  onClick={addCustomFromFile}
+                  disabled={custom.busy}
+                >
+                  {t("iptv.custom.chooseFile")}
+                </button>
+              </form>
+              {custom.message && (
+                <p
+                  className="iptv-custom__message"
+                  role={custom.message.tone === "error" ? "alert" : "status"}
+                >
+                  {custom.message.tone === "error"
+                    ? `${t("iptv.custom.failed")}: ${custom.message.text}`
+                    : `${t("iptv.custom.added")}: ${custom.message.text}`}
+                </p>
+              )}
+              {!!custom.playlists.length && (
+                <ul className="iptv-custom__list">
+                  {custom.playlists.map((entry) => (
+                    <li key={entry.id}>
+                      <button
+                        type="button"
+                        aria-pressed={entry.id === customId}
+                        onClick={() => setCustomId(entry.id)}
+                      >
+                        <strong>{entry.name}</strong>
+                        <span>
+                          {t("iptv.channelCount", { count: entry.count })}
+                        </span>
+                      </button>
+                      <button
+                        className="iptv-icon-button"
+                        type="button"
+                        onClick={() => custom.refresh(entry.id)}
+                        disabled={custom.busy}
+                        title={t("iptv.custom.refresh")}
+                        aria-label={t("iptv.custom.refresh")}
+                      >
+                        <HistoryIcon />
+                      </button>
+                      <button
+                        className="iptv-icon-button"
+                        type="button"
+                        onClick={() => custom.remove(entry.id)}
+                        disabled={custom.busy}
+                        title={t("iptv.custom.remove")}
+                        aria-label={t("iptv.custom.remove")}
+                      >
+                        <CloseIcon />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           <div className="iptv-guide__note">
             <span>
               {favoritesView
                 ? t("iptv.favoritesHint")
-                : playlist?.languagePending
-                  ? t("iptv.loadingLanguages")
-                  : t("iptv.guideHint")}
+                : customView
+                  ? custom.playlist?.languagePending
+                    ? t("iptv.loadingLanguages")
+                    : t("iptv.custom.hint")
+                  : playlist?.languagePending
+                    ? t("iptv.loadingLanguages")
+                    : t("iptv.guideHint")}
             </span>
             {hasFilters && (
               <button type="button" onClick={resetFilters}>
@@ -516,6 +804,11 @@ export default function IPTVPage() {
               <span className="spinner" aria-hidden="true" />
               {t("iptv.loadingGuide")}
             </div>
+          ) : customView && !custom.playlists.length ? (
+            <div className="iptv-guide__message" role="status">
+              <strong>{t("iptv.custom.empty")}</strong>
+              <span>{t("iptv.custom.emptyHint")}</span>
+            </div>
           ) : !matches.length ? (
             <div className="iptv-guide__message" role="status">
               <strong>
@@ -532,7 +825,10 @@ export default function IPTVPage() {
               </span>
             </div>
           ) : (
-            <div className="iptv-guide__scroll" key={`${view}:${sourceId}`}>
+            <div
+              className="iptv-guide__scroll"
+              key={`${view}:${customView ? customId : sourceId}`}
+            >
               <ul className="iptv-channels" aria-label={t("iptv.guide")}>
                 {matches.slice(0, limit).map((channel) => (
                   <StationRow

@@ -5,13 +5,14 @@ import {
   SIGNAL_PREFIX,
   applyToAllFrames,
   attach,
+  readState,
 } from "../src/ipc/fullscreenBridge.js";
 
 // The bridge is injected into provider pages, so it is exercised here against a
 // minimal stand-in for a browser frame: the point is the contract (a request is
 // reported, the page's own fullscreen state stays coherent, the native API is
 // never called), not the DOM.
-function makeFrame() {
+function makeFrame({ stubLog = false } = {}) {
   const events = [];
   const logs = [];
   let nativeEnter = 0;
@@ -43,12 +44,13 @@ function makeFrame() {
     return true;
   };
 
+  const record = (message) => logs.push(message);
   const window = {
     console: {
-      log: (message) => logs.push(message),
-      info: (message) => logs.push(message),
-      warn: (message) => logs.push(message),
-      error: (message) => logs.push(message),
+      log: stubLog ? function () {} : record,
+      info: record,
+      warn: record,
+      error: record,
     },
   };
 
@@ -73,6 +75,12 @@ function makeFrame() {
   };
 }
 
+/** The distinct signals a frame reported, in order. */
+const signalsOf = (logs) =>
+  logs
+    .filter((message) => message.startsWith(SIGNAL_PREFIX))
+    .filter((message, index, all) => index === 0 || all[index - 1] !== message);
+
 test("a fullscreen request is reported and the native API is never called", async () => {
   const frame = makeFrame();
   frame.inject();
@@ -80,7 +88,7 @@ test("a fullscreen request is reported and the native API is never called", asyn
   const element = frame.element();
   await element.requestFullscreen();
 
-  assert.deepEqual(frame.logs, [`${SIGNAL_PREFIX}enter`]);
+  assert.deepEqual(signalsOf(frame.logs), [`${SIGNAL_PREFIX}enter`]);
   assert.equal(frame.document.fullscreenElement, element);
   assert.equal(frame.document.webkitFullscreenElement, element);
   assert.ok(frame.events.includes("fullscreenchange"));
@@ -94,7 +102,10 @@ test("leaving fullscreen is reported and clears the page's state", async () => {
   await frame.element().requestFullscreen();
   await frame.document.exitFullscreen();
 
-  assert.deepEqual(frame.logs, [`${SIGNAL_PREFIX}enter`, `${SIGNAL_PREFIX}exit`]);
+  assert.deepEqual(signalsOf(frame.logs), [
+    `${SIGNAL_PREFIX}enter`,
+    `${SIGNAL_PREFIX}exit`,
+  ]);
   assert.equal(frame.document.fullscreenElement, null);
   assert.deepEqual(frame.nativeCalls(), { enter: 0, exit: 0 });
 });
@@ -108,7 +119,19 @@ test("repeated requests and exits are not reported twice", async () => {
   await frame.document.exitFullscreen();
   await frame.document.exitFullscreen();
 
-  assert.deepEqual(frame.logs, [`${SIGNAL_PREFIX}enter`, `${SIGNAL_PREFIX}exit`]);
+  assert.deepEqual(signalsOf(frame.logs), [
+    `${SIGNAL_PREFIX}enter`,
+    `${SIGNAL_PREFIX}exit`,
+  ]);
+});
+
+test("a provider that stubs console.log still gets its request reported", async () => {
+  const frame = makeFrame({ stubLog: true });
+  frame.inject();
+
+  await frame.element().requestFullscreen();
+
+  assert.deepEqual(signalsOf(frame.logs), [`${SIGNAL_PREFIX}enter`]);
 });
 
 test("the host can tell the frame that fullscreen changed", () => {
@@ -136,7 +159,7 @@ test("the bridge installs once per frame", async () => {
   frame.inject();
   assert.equal(frame.element().requestFullscreen, first);
   await frame.element().requestFullscreen();
-  assert.deepEqual(frame.logs, [`${SIGNAL_PREFIX}enter`]);
+  assert.deepEqual(signalsOf(frame.logs), [`${SIGNAL_PREFIX}enter`]);
 });
 
 test("a frame without the vendor methods is left alone", () => {
@@ -162,6 +185,10 @@ function makeWebContents(frames = []) {
       handlers.set(event, handler);
       return this;
     },
+    once(event, handler) {
+      handlers.set(`once:${event}`, handler);
+      return this;
+    },
     emit(event, ...args) {
       const handler = handlers.get(event);
       if (handler) handler(...args);
@@ -172,23 +199,37 @@ function makeWebContents(frames = []) {
 test("the script is applied to every frame, skipping dead ones", () => {
   const executed = [];
   const frames = [
-    { executeJavaScript: (code) => (executed.push("a"), Promise.resolve()) },
+    { executeJavaScript: () => (executed.push("a"), Promise.resolve()) },
     {
       isDestroyed: () => true,
       executeJavaScript: () => (executed.push("dead"), Promise.resolve()),
     },
     { detached: true, executeJavaScript: () => (executed.push("detached"), Promise.resolve()) },
-    { executeJavaScript: (code) => (executed.push("b"), Promise.resolve()) },
+    { executeJavaScript: () => (executed.push("b"), Promise.resolve()) },
   ];
   const wc = makeWebContents(frames);
   applyToAllFrames(wc);
   assert.deepEqual(executed, ["a", "b"]);
 });
 
+test("a frame injected while the app is fullscreen is told so", () => {
+  const executed = [];
+  const frames = [
+    {
+      executeJavaScript: (code) => {
+        executed.push(code.includes("state.sync(true)") ? "sync" : "bridge");
+        return Promise.resolve();
+      },
+    },
+  ];
+  applyToAllFrames(makeWebContents(frames), true);
+  assert.deepEqual(executed, ["bridge", "sync"]);
+});
+
 test("console messages from the guest are turned into requests", () => {
   const requests = [];
   const wc = makeWebContents();
-  attach(wc, (want) => requests.push(want));
+  attach(wc, (want) => requests.push(want), { pollMs: 0 });
 
   const onConsole = wc.handlers.get("console-message");
   assert.equal(typeof onConsole, "function");
@@ -206,9 +247,49 @@ test("console messages from the guest are turned into requests", () => {
   assert.deepEqual(requests, [true, false, true]);
 });
 
+test("a frame's own state is read back and reported once per change", async () => {
+  const requests = [];
+  const state = { active: false };
+  const frame = {
+    executeJavaScript: (code) =>
+      Promise.resolve(
+        code.includes("__streambertFullscreen") ? (code.includes("sync(true)") ? null : state.active) : null,
+      ),
+  };
+  const wc = makeWebContents([frame]);
+  const handle = attach(wc, (want) => requests.push(want), { pollMs: 0 });
+
+  assert.deepEqual(await handle.poll(), { active: false, known: true });
+  assert.deepEqual(requests, [], "no change, no request");
+
+  state.active = true;
+  assert.deepEqual(await handle.poll(), { active: true, known: true });
+  assert.deepEqual(requests, [true]);
+
+  await handle.poll();
+  assert.deepEqual(requests, [true], "the same state is not reported twice");
+
+  state.active = false;
+  await handle.poll();
+  assert.deepEqual(requests, [true, false]);
+});
+
+test("a frame without the bridge (a navigation in flight) says nothing", async () => {
+  const requests = [];
+  const wc = makeWebContents([
+    { executeJavaScript: () => Promise.resolve(null) },
+    { executeJavaScript: () => Promise.reject(new Error("frame gone")) },
+  ]);
+  const handle = attach(wc, (want) => requests.push(want), { pollMs: 0 });
+
+  assert.deepEqual(await handle.poll(), { active: false, known: false });
+  assert.deepEqual(await readState(wc), { active: false, known: false });
+  assert.deepEqual(requests, []);
+});
+
 test("attach registers the frame hooks", () => {
   const wc = makeWebContents();
-  attach(wc, () => {});
+  attach(wc, () => {}, { pollMs: 0 });
   for (const event of [
     "dom-ready",
     "did-frame-navigate",

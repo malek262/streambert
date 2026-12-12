@@ -161,6 +161,78 @@ export function fetchDiscover(type, filters, apiKey, options = {}) {
   return tmdbFetch(discoverPath(type, filters), apiKey, options);
 }
 
+// ── Alternative titles ────────────────────────────────────────────────────────
+// The title-resolved sources are searched by name, and these sites index a show
+// under the name its own audience uses: Akwam's series index is ~93% Arabic
+// titles, so an English query can never match most of it. TMDB's alternative
+// titles for the Arabic-speaking markets supply the names to search for.
+const ARABIC_TITLE_COUNTRIES = new Set([
+  "EG", "SA", "AE", "KW", "QA", "BH", "OM", "JO", "LB", "SY",
+  "IQ", "MA", "DZ", "TN", "LY", "SD", "PS", "YE",
+]);
+const ALT_TITLES_TTL = 7 * 24 * 60 * 60 * 1000;
+const ALT_TITLES_RETRY_TTL = 60 * 1000;
+const _altTitlesCache = new Map(); // "tv:1396" -> { titles, expiresAt }
+
+/**
+ * TMDB's Arabic alternative titles for a movie / show.
+ * Best effort by contract: a failure or a timeout answers with an empty list,
+ * because playback must never wait for metadata.
+ * @param {"movie"|"tv"} type
+ * @param {number|string} tmdbId
+ * @param {string} apiKey
+ * @param {{timeoutMs?: number}} [options]
+ * @returns {Promise<string[]>}
+ */
+export async function fetchArabicTitles(
+  type,
+  tmdbId,
+  apiKey,
+  { timeoutMs = 3000 } = {},
+) {
+  if (!apiKey || tmdbId == null) return [];
+  const kind = type === "movie" ? "movie" : "tv";
+  const key = `${kind}:${tmdbId}`;
+  const cached = _altTitlesCache.get(key);
+  if (cached && Date.now() < cached.expiresAt) return cached.titles;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const data = await tmdbFetch(`/${kind}/${tmdbId}/alternative_titles`, apiKey, {
+      signal: controller.signal,
+    });
+    const rows = Array.isArray(data?.results)
+      ? data.results
+      : Array.isArray(data?.titles)
+        ? data.titles
+        : [];
+    const titles = [];
+    for (const row of rows) {
+      if (!ARABIC_TITLE_COUNTRIES.has(String(row?.iso_3166_1 || "").toUpperCase()))
+        continue;
+      const text = String(row?.title ?? "").trim();
+      if (text && !titles.includes(text)) titles.push(text);
+      if (titles.length >= 6) break;
+    }
+    _altTitlesCache.set(key, {
+      titles,
+      expiresAt: Date.now() + ALT_TITLES_TTL,
+    });
+    return titles;
+  } catch {
+    // A miss is cached briefly so a dead key does not turn every resolve into
+    // a TMDB round trip.
+    _altTitlesCache.set(key, {
+      titles: [],
+      expiresAt: Date.now() + ALT_TITLES_RETRY_TTL,
+    });
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ── Player sources ────────────────────────────────────────────────────────────
 // Kept in a pure module so source URL generation and provider capabilities can
 // be tested without loading the renderer-only TMDB API module.

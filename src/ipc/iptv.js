@@ -38,9 +38,60 @@ async function getJson(fetchImpl, url, maxBytes, timeout = 8_000) {
   }
 }
 
+/**
+ * The optional IPTV-org metadata lookup, shared by every consumer so the
+ * (large) directory is downloaded once a day at most.
+ */
+function createLanguageLookup({ fetchImpl = globalThis.fetch, now = Date.now } = {}) {
+  let languageIndex;
+  let nextRefresh = 0;
+  let loadingIndex;
+
+  async function get() {
+    if (loadingIndex) return loadingIndex;
+    if (now() < nextRefresh) return languageIndex;
+    const metadata = "https://iptv-org.github.io/api";
+    loadingIndex = Promise.all([
+      getJson(fetchImpl, `${metadata}/channels.json`, LANGUAGE_LIMIT, 12_000),
+      getJson(fetchImpl, `${metadata}/feeds.json`, LANGUAGE_LIMIT, 12_000),
+    ]).then(([rows, feeds]) => {
+      languageIndex = createLanguageIndex(rows, feeds);
+      nextRefresh = now() + LANGUAGE_TTL_MS;
+      return languageIndex;
+    }).catch(() => {
+      nextRefresh = now() + LANGUAGE_RETRY_MS;
+      return languageIndex;
+    }).finally(() => { loadingIndex = null; });
+    return loadingIndex;
+  }
+
+  return { get };
+}
+
+const sharedLookup = createLanguageLookup();
+
+/**
+ * Audio languages for rows that carry none, from the IPTV-org station/feed
+ * metadata. This lookup never delays a guide and never fetches stream URLs;
+ * only a station that matches unambiguously contributes a tag.
+ */
+async function languagesForRows(rows) {
+  const pending = (rows || []).filter((row) => row && !row.languages?.length);
+  if (!pending.length) return {};
+  const lookup = await sharedLookup.get();
+  if (!lookup) return {};
+  const out = {};
+  for (const row of pending) {
+    const codes = lookup(row);
+    if (codes.length) out[row.key] = codes;
+  }
+  return out;
+}
+
 function createDirectory({ fetchImpl = globalThis.fetch, now = Date.now } = {}) {
   const cache = new Map();
   const pending = new Map();
+  const languageLookup = createLanguageLookup({ fetchImpl, now });
 
   function cached(key, load) {
     if (pending.has(key)) return pending.get(key);
@@ -74,31 +125,10 @@ function createDirectory({ fetchImpl = globalThis.fetch, now = Date.now } = {}) 
 
   // This optional lookup never delays the channel guide and never fetches
   // stream URLs. Only a successfully matched station/feed contributes a tag.
-  let languageIndex;
-  let nextRefresh = 0;
-  let loadingIndex;
-  async function getLanguageIndex() {
-    if (loadingIndex) return loadingIndex;
-    if (now() < nextRefresh) return languageIndex;
-    const metadata = "https://iptv-org.github.io/api";
-    loadingIndex = Promise.all([
-      getJson(fetchImpl, `${metadata}/channels.json`, LANGUAGE_LIMIT, 12_000),
-      getJson(fetchImpl, `${metadata}/feeds.json`, LANGUAGE_LIMIT, 12_000),
-    ]).then(([rows, feeds]) => {
-      languageIndex = createLanguageIndex(rows, feeds);
-      nextRefresh = now() + LANGUAGE_TTL_MS;
-      return languageIndex;
-    }).catch(() => {
-      nextRefresh = now() + LANGUAGE_RETRY_MS;
-      return languageIndex;
-    }).finally(() => { loadingIndex = null; });
-    return loadingIndex;
-  }
-
   async function languages(id) {
     const { channels: rows } = await channels(id);
     if (rows.every((row) => row.languages.length > 0)) return { languages: {} };
-    const lookup = await getLanguageIndex();
+    const lookup = await languageLookup.get();
     if (!lookup) return { languages: {}, incomplete: true };
     return { languages: Object.fromEntries(rows.flatMap((row) => {
       if (row.languages.length) return [];
@@ -129,4 +159,4 @@ function register(ipcMain, getMainWindow) {
   }
 }
 
-module.exports = { ...catalog, createDirectory, register };
+module.exports = { ...catalog, createDirectory, createLanguageLookup, languagesForRows, register };

@@ -999,6 +999,10 @@ export default function TVPage({
                   season: selectedSeason,
                   episode: epNum,
                   candidate: pickedCandidateRef.current,
+                  // The site's own name for this show is fetched from TMDB in
+                  // the flow; the key never leaves the renderer.
+                  tmdbId: item.id,
+                  apiKey,
                 },
             { startTime, isCurrent },
           );

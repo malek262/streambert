@@ -216,7 +216,12 @@ function createLayer(options = {}) {
         /^https?:\/\//i.test(String(candidate?.url ?? "")) &&
         !mods.looksLikeUrl(String(candidate?.title ?? "")),
     );
-    const result = mods.pickBestCandidate(pool, queries, opts);
+    const result = mods.pickBestCandidate(pool, queries, {
+      ...opts,
+      // The title the viewer asked for decides whenever it is there; the
+      // provider's own names for it only answer when it is not.
+      primaryCount: ctx?.primaryQueries || 0,
+    });
     let picked = result.best;
     // Only a title the *user* chose in the disambiguation picker bypasses
     // scoring. Internal retries must keep clearing the threshold, otherwise a
@@ -1021,6 +1026,66 @@ function createLayer(options = {}) {
   // The resolver returns the player URL and the renderer reads the config from
   // the real webview, then plays the stream in the app's own player.
 
+  /**
+   * A FaselHD page, retried through its rate limit.
+   * The host answers 429 after a burst of searches and recovers in seconds; a
+   * page that is rate-limited must not look like a title that is not there.
+   */
+  async function faselGetText(ctx, url) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await ctx.http.getText(url, { jar: ctx.jar });
+      } catch (error) {
+        if (error?.status !== 429 || attempt === 2) throw error;
+        await sleep(1500 * (attempt + 1));
+      }
+    }
+    throw new Error("unreachable");
+  }
+
+  /**
+   * The episode page of a season, across every seasons page the search offered
+   * for this title: a hub links to its seasons, a single-season page renders
+   * its episodes itself, and the best-scoring hit is not always the season the
+   * viewer asked for.
+   */
+  async function faselEpisodePage(ctx, pages, season, episode) {
+    const tried = new Set();
+    for (const page of pages) {
+      if (!page?.url || tried.has(page.url)) continue;
+      tried.add(page.url);
+      let html;
+      try {
+        html = await faselGetText(ctx, page.url);
+      } catch {
+        continue;
+      }
+
+      const seasonLink = pickSeason(mods.parseFaselSeasons(html, ctx.base), season);
+      if (seasonLink) {
+        try {
+          const seasonHtml = await faselGetText(ctx, seasonLink.url);
+          const wanted = mods
+            .parseFaselEpisodes(seasonHtml, ctx.base)
+            .find((entry) => Number(entry.number) === episode);
+          if (wanted) return wanted.url;
+        } catch {
+          // fall back to what this page renders itself
+        }
+      }
+
+      const direct = mods
+        .parseFaselDirectEpisodes(html, ctx.base)
+        .find(
+          (entry) =>
+            Number(entry.number) === episode &&
+            (entry.season == null || Number(entry.season) === season),
+        );
+      if (direct) return direct.url;
+    }
+    return null;
+  }
+
   async function resolveFaselhd(args, ctx) {
     const { type, queries } = args;
     const season = Number(args.season ?? 1);
@@ -1075,42 +1140,26 @@ function createLayer(options = {}) {
       if (type === "tv") {
         ctx.report("episodes");
         const entryBase = mods.parseTitleParts(entry.title).base;
-        const seasonsEntry =
-          entry.kind === "seasons"
-            ? entry
-            : all.find(
-                (candidate) =>
-                  candidate.kind === "seasons" &&
-                  mods.parseTitleParts(candidate.title).base === entryBase,
-              );
-        if (!seasonsEntry) return null;
-
-        const seasonsHtml = await ctx.http.getText(seasonsEntry.url, { jar: ctx.jar });
-        // /seasons/<slug> renders the episodes itself; the /series/<name>-الموسم-…
-        // hop is only needed when it does not.
-        const direct = mods.parseFaselDirectEpisodes(seasonsHtml, ctx.base);
-        const directHit = direct.find(
-          (e) =>
-            Number(e.number) === episode &&
-            (e.season == null || Number(e.season) === season),
-        );
-        if (directHit) {
-          pageUrl = directHit.url;
-        } else {
-          const seasons = mods.parseFaselSeasons(seasonsHtml, ctx.base);
-          const seasonLink = pickSeason(seasons, season);
-          if (!seasonLink) return null;
-
-          const seasonHtml = await ctx.http.getText(seasonLink.url, { jar: ctx.jar });
-          const episodes = mods.parseFaselEpisodes(seasonHtml, ctx.base);
-          const wanted = episodes.find((e) => e.number === episode);
-          if (!wanted) return null;
-          pageUrl = wanted.url;
-        }
+        const seasonPages = [
+          ...(entry.kind === "seasons" ? [entry] : []),
+          ...all.filter(
+            (candidate) =>
+              candidate.kind === "seasons" &&
+              candidate.url !== entry.url &&
+              mods.parseTitleParts(candidate.title).base === entryBase,
+          ),
+        ];
+        const found = seasonPages.length
+          ? await faselEpisodePage(ctx, seasonPages, season, episode)
+          : matchesEpisode(entry, season, episode)
+            ? entry.url
+            : null;
+        if (!found) return null;
+        pageUrl = found;
       }
 
       ctx.report("stream");
-      const pageHtml = await ctx.http.getText(pageUrl, { jar: ctx.jar });
+      const pageHtml = await faselGetText(ctx, pageUrl);
       const players = mods.parseFaselPlayerUrls(pageHtml, ctx.base);
       if (!players.length) return null;
 
@@ -1488,7 +1537,8 @@ function createLayer(options = {}) {
   /**
    * Resolve a playable stream for a TMDB title.
    * @param {{sourceId: string, type: "movie"|"tv", title?: string, originalTitle?: string,
-   *          year?: number|string|null, season?: number|null, episode?: number|null,
+   *          altTitles?: string[], year?: number|string|null, season?: number|null,
+   *          episode?: number|null,
    *          candidate?: {url: string, title?: string, kind?: string|null, season?: number|null}}} args
    * @param {{jar?: Map, report?: (stage: string) => void}} [context]
    */
@@ -1498,29 +1548,45 @@ function createLayer(options = {}) {
     if (!resolver) return { ok: false, error: `Unknown source: ${sourceId}` };
 
     const isTv = args?.type === "tv";
-    const queries = mods.buildQueryTitles({
+    // TMDB's alternative titles for the same work: these sites index a show
+    // under the name its own audience uses (93% of Akwam's series index is
+    // Arabic-titled), and an English query can never match those.
+    const altTitles = (Array.isArray(args?.altTitles) ? args.altTitles : [])
+      .map((value) => String(value ?? "").trim())
+      .filter(Boolean)
+      .slice(0, 6);
+    const base = {
       title: args?.title,
       originalTitle: args?.originalTitle,
       year: args?.year,
       season: isTv ? args?.season : null,
       episode: isTv ? args?.episode : null,
-    });
-    const bareQueries = mods.buildBareQueryTitles({
-      title: args?.title,
-      originalTitle: args?.originalTitle,
-    });
+    };
+    const queries = mods.buildQueryTitles(base);
+    const allQueries = mods.buildQueryTitles({ ...base, altTitles });
+    const bareQueries = mods.buildBareQueryTitles(base);
+    const allBareQueries = mods.buildBareQueryTitles({ ...base, altTitles });
     if (!queries.length && !args?.candidate?.url) {
       return { ok: false, error: "Missing title" };
     }
+    // How many leading queries are the title the viewer asked for.
+    const primaryCount = new Set(
+      [args?.originalTitle, args?.title]
+        .map((value) => String(value ?? "").trim())
+        .filter(Boolean),
+    ).size;
 
-    const ctx = createContext(context, sourceId);
-    ctx.userPicked = args?.candidate?.url || null;
+    /** One pass: resolve, verify, and retry the provider's own alternates. */
+    const runPass = async (passQueries, passBare) => {
+      const ctx = createContext(context, sourceId);
+      ctx.userPicked = args?.candidate?.url || null;
+      ctx.primaryQueries = primaryCount;
 
-    try {
-      let result = await resolver({ ...args, queries, bareQueries }, ctx);
+      let result = await resolver({ ...args, queries: passQueries, bareQueries: passBare }, ctx);
       const tried = new Set();
       if (ctx.pickedUrl) tried.add(ctx.pickedUrl);
       let attempt = 0;
+      let sawStream = !!result && !result.needsPicker;
 
       for (;;) {
         if (result?.needsPicker) {
@@ -1528,12 +1594,11 @@ function createLayer(options = {}) {
             ok: false,
             needsPicker: true,
             candidates: result.candidates || [],
+            sawStream,
           };
         }
         const verified = result ? await verifyWithQualities(result, ctx) : null;
-        if (verified) {
-          return { ok: true, source: sourceId, ...verified };
-        }
+        if (verified) return { ok: true, source: sourceId, ...verified, sawStream };
 
         // Dead stream (expired / IP-bound token, broken post) or no usable entry:
         // try the next best title this provider offered, never an unrelated one.
@@ -1543,10 +1608,32 @@ function createLayer(options = {}) {
         attempt += 1;
         ctx.userPicked = null;
         log(`${sourceId}: retrying with "${next.title}" (score ${next.score})`);
-        result = await resolver({ ...args, queries, bareQueries, candidate: next }, ctx);
+        result = await resolver(
+          { ...args, queries: passQueries, bareQueries: passBare, candidate: next },
+          ctx,
+        );
+        if (result && !result.needsPicker) sawStream = true;
       }
 
-      return { ok: false, error: "No playable stream found" };
+      return { ok: false, error: "No playable stream found", sawStream };
+    };
+
+    const strip = ({ sawStream: _sawStream, ...rest }) => rest;
+
+    try {
+      const first = await runPass(queries, bareQueries);
+      // A title the provider does not carry under the name the viewer knows is
+      // looked up again under the names its own audience uses. A dead stream
+      // or an explicit pick is never retried this way.
+      const retryWithAltNames =
+        !first.ok &&
+        !first.needsPicker &&
+        !first.sawStream &&
+        altTitles.length > 0 &&
+        !args?.candidate?.url;
+      if (!retryWithAltNames) return strip(first);
+      log(`${sourceId}: retrying with the provider's own titles (${altTitles.join(" / ")})`);
+      return strip(await runPass(allQueries, allBareQueries));
     } catch (error) {
       return { ok: false, error: String(error?.message || error).slice(0, 200) };
     }
@@ -1628,6 +1715,22 @@ function createLayer(options = {}) {
 
       if (sourceId === "faselhd") {
         const html = await get(url);
+        // A hub links to its seasons; a single-season page renders its episodes.
+        const seasons = mods.parseFaselSeasons(html, url).slice(0, 12);
+        if (seasons.length) {
+          const out = [];
+          for (const season of seasons) {
+            const seasonHtml = await get(season.url);
+            out.push({
+              number: season.number,
+              label: season.label,
+              episodes: mods
+                .parseFaselEpisodes(seasonHtml, season.url)
+                .map((e) => ({ number: e.number, url: e.url })),
+            });
+          }
+          return { ok: true, seasons: out };
+        }
         const direct = mods.parseFaselDirectEpisodes(html, url);
         if (direct.length) {
           const bySeason = new Map();
@@ -1645,19 +1748,7 @@ function createLayer(options = {}) {
             })),
           };
         }
-        const seasons = mods.parseFaselSeasons(html, url).slice(0, 12);
-        const out = [];
-        for (const season of seasons) {
-          const seasonHtml = await get(season.url);
-          out.push({
-            number: season.number,
-            label: season.label,
-            episodes: mods
-              .parseFaselEpisodes(seasonHtml, season.url)
-              .map((e) => ({ number: e.number, url: e.url })),
-          });
-        }
-        return { ok: true, seasons: out };
+        return { ok: true, seasons: [] };
       }
 
       if (sourceId === "shahid4u") {
@@ -1751,6 +1842,9 @@ function register() {
         type: args.type === "tv" ? "tv" : "movie",
         title: asString(args.title),
         originalTitle: asString(args.originalTitle),
+        altTitles: Array.isArray(args.altTitles)
+          ? args.altTitles.slice(0, 8).map((value) => asString(value, 160)).filter(Boolean)
+          : [],
         year: asString(args.year, 10) || null,
         season: asPosInt(args.season, 1),
         episode: asPosInt(args.episode, 1),

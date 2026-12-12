@@ -10,6 +10,7 @@
 // only starts the local player with what it was given.
 import { PLAYER_SOURCES } from "./playerSources.mjs";
 import { playerPageOptions } from "./playerPageOptions.mjs";
+import { fetchArabicTitles } from "./api";
 
 /** Forget a local player page that is no longer going to be shown. */
 async function discardLocalPlayer(playerUrl) {
@@ -37,7 +38,17 @@ export async function resolveArabicFlow(args, { startTime = 0, isCurrent = null 
     return { ok: false, error: "Resolver unavailable" };
   }
 
-  const res = await api.resolveArabicSource(args);
+  // The site's own name for the title (TMDB alternative titles) is what these
+  // providers index; it is fetched here so the key never leaves the renderer
+  // and a slow metadata call can only cost a short, bounded wait.
+  const { tmdbId, apiKey, altTitles, ...payload } = args || {};
+  const names = Array.isArray(altTitles)
+    ? altTitles
+    : tmdbId != null && apiKey
+      ? await fetchArabicTitles(payload.type, tmdbId, apiKey)
+      : [];
+
+  const res = await api.resolveArabicSource({ ...payload, altTitles: names });
   if (!res) return { ok: false, error: "No response from resolver" };
   // The viewer moved on while the resolver was working: nothing to start.
   if (isCurrent && !isCurrent()) return abandoned();

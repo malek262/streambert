@@ -80,6 +80,20 @@ function buildPlayerHtml(config, nonce, token = _latestToken) {
 
 const MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
 
+/**
+ * http(s) only, without the public-address check.
+ * Used for a stream that comes from the viewer's own playlist: a LAN or
+ * loopback address is theirs, and the renderer can only reach these URLs
+ * through a channel that exists in a playlist they imported.
+ */
+function parseHttpUrl(value) {
+  const parsed = new URL(String(value));
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("Blocked protocol");
+  }
+  return parsed;
+}
+
 /** SRT (and any cue list without a WebVTT header) → WebVTT, which is what a
  *  <track> element is guaranteed to render. */
 function toWebVtt(text) {
@@ -99,7 +113,9 @@ function toWebVtt(text) {
 async function proxyRequest(target, req, res, config, hops = 0) {
   let targetUrl;
   try {
-    targetUrl = await assertPublicUrl(target);
+    targetUrl = config.allowPrivate
+      ? parseHttpUrl(target)
+      : await assertPublicUrl(target);
   } catch {
     res.writeHead(403);
     res.end();
@@ -380,14 +396,18 @@ const asString = (value, max = 4096) =>
 async function setPlayerVideo(args = {}) {
   const url = asString(args.url);
   if (!url) throw new Error("Missing stream url");
-  await assertPublicUrl(url);
+  // `allowPrivate` is a main-process-only flag (the custom IPTV playlists); the
+  // renderer-facing handler never forwards it.
+  const allowPrivate = args.allowPrivate === true;
+  const check = allowPrivate ? parseHttpUrl : assertPublicUrl;
+  await check(url);
 
   const headers = {};
   for (const [key, value] of Object.entries(args.headers || {})) {
     if (typeof value === "string" && value) headers[key] = value.slice(0, 2048);
   }
   const subtitle = asString(args.subtitle) || null;
-  if (subtitle) await assertPublicUrl(subtitle);
+  if (subtitle) await check(subtitle);
 
   // The source's own subtitle tracks: they are timed for this exact file, so
   // they are offered next to the app's searched subtitles.
@@ -396,7 +416,7 @@ async function setPlayerVideo(args = {}) {
     const entryUrl = asString(entry?.url ?? entry);
     if (!entryUrl || entryUrl === subtitle) continue;
     try {
-      await assertPublicUrl(entryUrl);
+      await check(entryUrl);
     } catch {
       continue;
     }
@@ -416,7 +436,7 @@ async function setPlayerVideo(args = {}) {
     const entryUrl = asString(entry?.url);
     if (!entryUrl) continue;
     try {
-      await assertPublicUrl(entryUrl);
+      await check(entryUrl);
     } catch {
       continue;
     }
@@ -436,6 +456,7 @@ async function setPlayerVideo(args = {}) {
     url,
     kind: args.kind === "m3u8" ? "m3u8" : "mp4",
     headers,
+    allowPrivate,
     followRedirects: args.followRedirects !== false,
     startTime: Number.isFinite(Number(args.startTime))
       ? Math.max(0, Number(args.startTime))

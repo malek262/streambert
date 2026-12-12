@@ -8,6 +8,15 @@
 > is in `docs/SOURCES_AUDIT_REPORT.md`. The site-shape knowledge here is still
 > accurate for the parsers.
 
+> **Superseded in part again (2026-12-12).** Two shapes below have drifted and
+> are corrected in `docs/SOURCES_REPORT.md` §3.2/§3.3: FaselHD now serves
+> content under category-prefixed paths (`/asian-series/`, `/asian-episodes/`)
+> next to the plain ones, and its season ordinal must be read from the slug
+> rather than the title block; Akwam links most episodes as `/episode/<id>`
+> without a slug. The app also searches a title's TMDB Arabic alternative
+> names in a second pass, because these sites index a show under its local
+> name.
+
 Date: 2026-12-03. Everything marked **VERIFIED** was checked live from this machine
 (curl / real Chromium) in this session — either by me or by the research passes, both noted.
 No application code was changed for this report. YouTube is deliberately excluded.

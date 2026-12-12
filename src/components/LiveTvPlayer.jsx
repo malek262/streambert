@@ -6,6 +6,8 @@ import {
   genreId,
   stepPlayback,
 } from "../utils/iptvDirectory.mjs";
+import usePlayerFullscreen from "../utils/usePlayerFullscreen";
+import { playerPageOptions } from "../utils/playerPageOptions.mjs";
 
 // Read only the visible official player's public DOM state (#player video),
 // never a thumbnail, an ad video, a URL, credentials or the playlist. An HTML
@@ -27,6 +29,24 @@ const VIDEO_STATE = `(() => {
   };
 })()`;
 
+// The same reading for the app's own player page, which plays a stream from the
+// viewer's own playlist. There is no name plate there, so identity stays
+// unverified instead of being guessed.
+const DIRECT_STATE = `(() => {
+  const media = document.getElementById('v');
+  const error = document.getElementById('error');
+  return {
+    player: !!media,
+    failed: !!(media?.error || (error && !error.hidden && error.getClientRects().length)),
+    time: media ? media.currentTime : null,
+    ready: media ? media.readyState : 0,
+    paused: media ? media.paused : true,
+    seeking: media ? media.seeking : false,
+    starting: !!(media && !media.paused),
+    name: null,
+  };
+})()`;
+
 function SignalIcon() {
   return (
     <svg viewBox="0 0 144 144" fill="none" aria-hidden="true">
@@ -45,14 +65,76 @@ function SignalIcon() {
   );
 }
 
-function PlaybackAttempt({ channel, onResult, onRetry, onStop }) {
+/**
+ * One attempt at playing a channel.
+ * `channel.embed` is the broadcaster's published player (the public guide);
+ * `channel.playlistId` is a channel from the viewer's own playlist, which is
+ * played by the app's own player page. Both are verified the same way: a real
+ * clock that advances twice without a seek, on the visible video element.
+ */
+function PlaybackAttempt({ channel, onResult, onRetry, onStop, wrapRef, fullscreen }) {
   const { t } = useTranslation();
   const guestRef = useRef(null);
   const [phase, setPhase] = useState("opening");
-  const expected = channel.displayName || channel.name;
+  const [playerUrl, setPlayerUrl] = useState(null);
+  const direct = !channel.embed && !!channel.playlistId;
+  const expected = direct ? "" : channel.displayName || channel.name;
+  const source = direct ? playerUrl : channel.embed;
+
+  useEffect(() => {
+    if (!direct) return undefined;
+    let cancelled = false;
+    // Starting the app's own player page is bounded too: a hung request must
+    // not leave the monitor on "opening" forever.
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      setPhase("failed");
+      onResult(channel.key, "failed");
+    }, 15_000);
+    window.electron
+      ?.playIptvCustomChannel?.({
+        playlistId: channel.playlistId,
+        key: channel.key,
+        ...playerPageOptions(),
+      })
+      .then((res) => {
+        clearTimeout(timer);
+        if (cancelled) return;
+        if (!res?.ok || !res.playerUrl) {
+          setPhase("failed");
+          onResult(channel.key, "failed");
+          return;
+        }
+        setPlayerUrl(res.playerUrl);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        if (cancelled) return;
+        setPhase("failed");
+        onResult(channel.key, "failed");
+      });
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [channel.key, channel.playlistId, direct, onResult]);
+
+  // The player page of an attempt that is over must not keep its stream alive.
+  useEffect(() => {
+    if (!direct || !playerUrl) return undefined;
+    return () => {
+      try {
+        const token = new URL(playerUrl).searchParams.get("t");
+        if (token) window.electron?.closeArabicPlayer?.(token);
+      } catch {
+        // a malformed URL only leaks one page
+      }
+    };
+  }, [direct, playerUrl]);
 
   useEffect(() => {
     const guest = guestRef.current;
+    if (!guest || !source) return undefined;
     let closed = false;
     let loadTimer;
     let pollTimer;
@@ -71,8 +153,8 @@ function PlaybackAttempt({ channel, onResult, onRetry, onStop }) {
       if (closed) return;
       let state;
       try {
-        if (guest.getURL() !== channel.embed) return fail();
-        state = await guest.executeJavaScript(VIDEO_STATE);
+        if (guest.getURL() !== source) return fail();
+        state = await guest.executeJavaScript(direct ? DIRECT_STATE : VIDEO_STATE);
       } catch {
         // An unreadable guest counts as a missing player and stays bounded.
         state = null;
@@ -99,6 +181,13 @@ function PlaybackAttempt({ channel, onResult, onRetry, onStop }) {
     guest.addEventListener("did-fail-load", onFail);
     guest.addEventListener("render-process-gone", fail);
     loadTimer = setTimeout(fail, 16_000);
+    // The guest may already be on the source (its src was set before this
+    // effect ran), in which case dom-ready will not fire again.
+    try {
+      if (guest.getURL() === source) ready();
+    } catch {
+      // not attached yet: dom-ready will start it
+    }
     return () => {
       closed = true;
       clearTimeout(loadTimer);
@@ -107,9 +196,9 @@ function PlaybackAttempt({ channel, onResult, onRetry, onStop }) {
       guest.removeEventListener("did-fail-load", onFail);
       guest.removeEventListener("render-process-gone", fail);
     };
-  }, [channel.embed, channel.key, expected, onResult]);
+  }, [source, channel.key, direct, expected, onResult]);
 
-  const group = channel.groups[0];
+  const group = channel.groups?.[0];
   const groupKey = genreId(group);
   const groupLabel = groupKey
     ? t(`iptv.genre.${groupKey}`, { defaultValue: group })
@@ -117,12 +206,20 @@ function PlaybackAttempt({ channel, onResult, onRetry, onStop }) {
 
   return (
     <>
-      <div className="iptv-screen__viewport player-wrap">
+      <div
+        className={`iptv-screen__viewport player-wrap${
+          fullscreen ? " player-wrap--fullscreen" : ""
+        }`}
+        ref={wrapRef}
+      >
         {phase !== "failed" && (
           <webview
             ref={guestRef}
-            src={channel.embed}
-            partition="iptv"
+            // The app's own player page lives on 127.0.0.1, which the webview
+            // guard refuses at attach time: the guest is attached blank and
+            // then pointed at it, exactly as the film and series players do.
+            src={direct ? playerUrl || "about:blank" : channel.embed}
+            partition={direct ? "persist:player" : "iptv"}
             allowfullscreen="true"
             aria-label={channel.name}
           />
@@ -148,7 +245,8 @@ function PlaybackAttempt({ channel, onResult, onRetry, onStop }) {
         <div className="iptv-screen__channel">
           <strong>{channel.name}</strong>
           <span>
-            {[groupLabel, channel.quality].filter(Boolean).join(" · ") || "NgoLiveTV"}
+            {[groupLabel, channel.quality].filter(Boolean).join(" · ") ||
+              (direct ? t("iptv.custom.playlist") : "NgoLiveTV")}
           </span>
         </div>
         <span
@@ -173,6 +271,9 @@ function PlaybackAttempt({ channel, onResult, onRetry, onStop }) {
 
 export default function LiveTvPlayer({ attempt, onResult, onRetry, onStop }) {
   const { t } = useTranslation();
+  const wrapRef = useRef(null);
+  const fullscreen = usePlayerFullscreen({ active: !!attempt, wrapRef });
+
   return (
     <section className="iptv-screen" aria-label={t("iptv.player")}>
       {attempt ? (
@@ -182,6 +283,8 @@ export default function LiveTvPlayer({ attempt, onResult, onRetry, onStop }) {
           onResult={onResult}
           onRetry={onRetry}
           onStop={onStop}
+          wrapRef={wrapRef}
+          fullscreen={fullscreen}
         />
       ) : (
         <>

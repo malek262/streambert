@@ -894,3 +894,105 @@ test("a decorative anchor whose only label is its own link is not a title", () =
   );
   assert.equal(selection.picked.url, "https://site.test/1");
 });
+
+// ── The provider's own name for a title ─────────────────────────────────────
+
+function arabicNamedAkwamHttp({ latin = false, deadLatin = false } = {}) {
+  const base = "https://akwam.ss";
+  return stubHttp((url) => {
+    if (url === `${base}/sitemap.xml`) {
+      return {
+        body: `<sitemapindex><sitemap><loc>${base}/sitemap/series-0.xml</loc></sitemap></sitemapindex>`,
+      };
+    }
+    if (url === `${base}/sitemap/series-0.xml`) {
+      return {
+        body: `<urlset>
+          <url><loc>${base}/series/77/alrafaq-الموسم-الاول</loc>
+            <image:image><image:title>الرفاق الموسم الاول</image:title></image:image></url>
+          ${
+            latin
+              ? `<url><loc>${base}/series/78/the-boys-الموسم-الاول</loc>
+            <image:image><image:title>The Boys الموسم الاول</image:title></image:image></url>`
+              : ""
+          }
+        </urlset>`,
+      };
+    }
+    if (url.includes("/series/77/")) {
+      return { body: `<a href="${base}/episode/701/alrafaq-الحلقة-1">الحلقة 1</a>` };
+    }
+    if (url.includes("/series/78/")) {
+      return { body: `<a href="${base}/episode/801/the-boys-الحلقة-1">الحلقة 1</a>` };
+    }
+    if (url.includes("/episode/701/")) {
+      return { body: `<a href="${base}/watch/9100/701/alrafaq-s01e01">مشاهدة</a>` };
+    }
+    if (url.includes("/episode/801/")) {
+      return { body: `<a href="${base}/watch/9200/801/the-boys-s01e01">مشاهدة</a>` };
+    }
+    if (url.includes("/watch/9100/")) {
+      return {
+        body: `<script type="application/ld+json">{"@type":"VideoObject","contentUrl":"https://s301d1.downet.net/download/tok/hash/The.Boys.S01E01.arabic.mp4"}</script>`,
+      };
+    }
+    if (url.includes("/watch/9200/")) {
+      return {
+        body: `<script type="application/ld+json">{"@type":"VideoObject","contentUrl":"https://s301d1.downet.net/download/tok/hash/The.Boys.S01E01.latin.mp4"}</script>`,
+      };
+    }
+    if (url.startsWith("https://s301d1.downet.net/")) {
+      return { status: deadLatin ? 404 : 206 };
+    }
+    return null;
+  });
+}
+
+test("a title the provider only knows under its own name is resolved on the second pass", async () => {
+  const http = arabicNamedAkwamHttp();
+  const layer = fastLayer({
+    http,
+    domains: fixedDomains("https://akwam.ss"),
+    cache: createCache(),
+  });
+  const args = {
+    sourceId: "akwam",
+    type: "tv",
+    title: "The Boys",
+    originalTitle: "The Boys",
+    year: 2019,
+    season: 1,
+    episode: 1,
+  };
+
+  const without = await layer.resolveArabicSource(args);
+  assert.equal(without.ok, false, "the English name matches nothing in an Arabic index");
+
+  const withAlt = await layer.resolveArabicSource({ ...args, altTitles: ["الرفاق"] });
+  assert.equal(withAlt.ok, true);
+  assert.match(withAlt.url, /The\.Boys\.S01E01\.arabic\.mp4$/);
+  assert.equal(withAlt.matched.title, "الرفاق الموسم الاول");
+});
+
+test("a dead stream is not retried under the provider's own name", async () => {
+  const http = arabicNamedAkwamHttp({ latin: true, deadLatin: true });
+  const layer = fastLayer({
+    http,
+    domains: fixedDomains("https://akwam.ss"),
+    cache: createCache(),
+  });
+  const res = await layer.resolveArabicSource({
+    sourceId: "akwam",
+    type: "tv",
+    title: "The Boys",
+    originalTitle: "The Boys",
+    altTitles: ["الرفاق"],
+    season: 1,
+    episode: 1,
+  });
+
+  assert.equal(res.ok, false);
+  // The title was there and its stream failed: a second pass would only repeat it.
+  assert.equal(http.calls.filter((call) => call.url.includes("/series/78/")).length, 1);
+  assert.equal(http.calls.filter((call) => call.url.includes("/series/77/")).length, 0);
+});

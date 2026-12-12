@@ -545,3 +545,52 @@ test("reads how many hits a Cinemana query holds", () => {
   assert.equal(parseCinemanaFound("{}"), null);
   assert.equal(parseCinemanaFound("not json"), null);
 });
+
+test("FaselHD category-prefixed paths, share links and slug seasons", () => {
+  const base = "https://web12120x.faselhdx.life";
+
+  // /asian-series/ and /asian-episodes/ are the live paths next to the plain ones
+  const results = parseFaselSearch(
+    `<div class="postDiv"><a href="${base}/asian-series/%d9%85%d8%b3%d9%84%d8%b3%d9%84-manipulated-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%a7%d9%88%d9%84">
+       <div class="imgdiv-class"><img alt="مسلسل The Manipulated الموسم الاول"/></div>
+       <div class="h1">مسلسل The Manipulated الموسم الاول</div>
+     </a></div>`,
+    base,
+  );
+  assert.deepEqual(results, [
+    {
+      url: `${base}/asian-series/%d9%85%d8%b3%d9%84%d8%b3%d9%84-manipulated-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%a7%d9%88%d9%84`,
+      kind: "seasons",
+      title: "مسلسل The Manipulated الموسم الاول",
+    },
+  ]);
+
+  const episodes = parseFaselEpisodes(
+    `<a href="${base}/asian-episodes/%d9%85%d8%b3%d9%84%d8%b3%d9%84-manipulated-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-8">الحلقة 8</a>
+     <a href="https://telegram.me/share/url?url=${base}/asian-episodes/%d9%85%d8%b3%d9%84%d8%b3%d9%84-manipulated-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-9">شارك</a>`,
+    base,
+  );
+  assert.equal(episodes.length, 1, "a share link is not an episode");
+  assert.equal(episodes[0].number, 8);
+  assert.match(episodes[0].url, /\/asian-episodes\//);
+
+  // The season ordinal comes from the slug: the title block above the script
+  // belongs to the previous season on these pages.
+  const seasons = parseFaselSeasons(
+    `<div class="title">مسلسل breaking bad الموسم الأول</div>
+     <script>window.location.href = '${base}/series/breaking-bad-الموسم-الأول'</script>
+     <div class="title">موسم 1</div>
+     <script>window.location.href = '${base}/series/breaking-bad-الموسم-الثاني'</script>`,
+    base,
+  );
+  assert.deepEqual(
+    seasons.map((season) => season.number),
+    [1, 2],
+  );
+
+  const direct = parseFaselDirectEpisodes(
+    `<a href="${base}/asian-episodes/%d9%85%d8%b3%d9%84%d8%b3%d9%84-manipulated-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%a7%d9%88%d9%84-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-8">الحلقة 8</a>`,
+    base,
+  );
+  assert.deepEqual(direct.map((entry) => [entry.season, entry.number]), [[1, 8]]);
+});

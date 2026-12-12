@@ -174,6 +174,23 @@ host tells the guest's frames what happened so a player that reads
 `document.fullscreenElement` stays correct. A guest that still goes native (a
 frame the bridge did not reach) falls back to a CSS overlay.
 
+- **Reporting is redundant on purpose.** The first version reported through
+  `console.log` only, and a provider that replaces every console method with a
+  stub silenced it: on `bingeapi.st` all of `log`, `info`, `warn`, `error`,
+  `debug`, `trace` and `dir` are `function(){}`, so the button flipped the
+  page's own fullscreen state (the icon changed) while the app never heard
+  about it. The signal now goes out through **every** console method, and the
+  main process also **polls** the frames' own state (`window.__streambertFullscreen.active`,
+  every 900 ms) and reports a change whichever channel notices it first.
+- **A frame that is (re)injected while the app is fullscreen is told so**, so a
+  server switch does not read as a request to leave fullscreen, and a frame
+  that carries no bridge at all (a navigation in flight) says nothing.
+- **Verified live** on `bingeapi.st/embed/tv/239385/1/8`: clicking the player's
+  own `aria-label="Fullscreen"` button reports enter and exit to the app with
+  the console completely stubbed; the wrapper fullscreen path itself was
+  exercised with the same bridge against a real guest (window `isFullScreen()`
+  true on enter, false on exit).
+
 ### 1.6 Native EmbedWave resolver (`web.nxsha.app`)
 
 `src/ipc/embedwave.js`, source id `embedwaveNative`. The provider's own player
@@ -297,6 +314,18 @@ as well as Arabic content.
    qualified query is an **addition**, never a replacement: these search engines
    treat the extra tokens as OR terms and re-rank. Wecima's live search is
    AND-style and receives the bare titles only (`buildBareQueryTitles`).
+   - **The provider's own name for the title.** These sites index a show under
+     the name its audience uses: 5 320 of the 5 734 series in Akwam's sitemap
+     index are Arabic-titled, and an English query cannot match any of them.
+     The renderer therefore fetches TMDB's alternative titles for the
+     Arabic-speaking markets (`/tv| movie/{id}/alternative_titles`, cached a
+     week, never allowed to delay playback) and passes them as `altTitles`.
+   - **Second pass, never a downgrade.** A resolve runs with the title the
+     viewer knows first. Only when it finds nothing at all — no title, no
+     stream — does it run again with the alternative titles added. A dead
+     stream, an ambiguous pick or a title the viewer chose is never retried
+     this way, and when the asked title matches cleanly it always decides, so
+     an alternative title can never outrank or muddy it.
 2. **Domain** — every provider keeps a short list of **stable seeds**
    (`arabicDomains.js`): hosts that only redirect, never a versioned host as the
    fixed base. On a resolve the app fetches a seed with redirects followed and
@@ -355,7 +384,7 @@ as well as Arabic content.
 | **AlooyTV** | `bt.alooy-tv.xyz` | `GET {base}/search?q=<query>` (`Referer: {base}/`); `/?s=` is ignored by the site and answers with its homepage | HTML → `parseAlooySearch` |
 | **Wecima** | `wecima.digital`, `wecima.energy` | `GET {base}/` for `var WecimaPro = {ajax, nonce}`, then `POST <ajax>` form `action=wecima_live_search&nonce=<nonce>&q=<query>`; bare titles only, cap 8, no paging | `{"success":true,"data":{"items":[{id,title,url,image,year,quality}]}}` → `parseWecimaSearch` |
 | **Mycima** | `mycima.directory`, `mycima.house` | `POST {base}/filtering/` form `keywords=<query>` (`Referer`, `Origin`, `X-Requested-With`); GET on that path is Cloudflare-403 | HTML `#MainFiltar` block → `parseMycimaSearch` |
-| **FaselHD** | `faselhd.pro` (redirects to the current `webNNNNNx` host) | homepage warm-up, then `POST {base}/wp-admin/admin-ajax.php` form `action=dtc_live&trsearch=<query>` at ~1 request/s with a 429 retry | HTML fragment → `parseFaselSearch` |
+| **FaselHD** | `faselhd.pro` (redirects to the current `webNNNNNx` host) | homepage warm-up, then `POST {base}/wp-admin/admin-ajax.php` form `action=dtc_live&trsearch=<query>` at ~1 request/s with a 429 retry (page reads retry the same way) | HTML fragment → `parseFaselSearch`. Cards link to `/movies/`, `/seasons/`, `/series/`, `/episodes/` **or a category-prefixed variant** (`/asian-series/`, `/asian-episodes/`, …); the pathname is matched, never the raw href, because the share links embed a whole episode URL in their query string |
 | **Lodynet** (switched off) | `lodynet.watch` | `GET {base}/?s=<query>` → `/search/<query>/` (+ `/page/<n>/`) | HTML → `parseLodynetSearchPage` |
 | **Shahid4u** | `shahid4u.top`, `shhed4u.net`, `shahied-4u.net` | `GET {base}/?s=<query>` → `/search/<query>/` (+ `/page/<n>/`) | HTML `.holdposts` → `parseShahidSearch` |
 
@@ -364,11 +393,11 @@ as well as Arabic content.
 | Provider | Series → episode | Stream |
 |---|---|---|
 | **Cinemana** | Every episode is its own post, and every episode page renders the whole series index: `parseCinemanaSeasons` reads the season buttons and the `watch=<id>` anchors. Long seasons are paged with `POST admin-ajax.php action=load_more_episodes&season_id&page&current_post_id`; older posts without an index fall back to searching the exact episode title | `POST {base}/wp-content/themes/EEE/Inc/Ajax/Single/Server.php` form `post_id=<id>` → player HTML → `parseCinemanaServer` (direct URL, HLS, an `acm.php` embed that is fetched and parsed again, a legacy PHP dump). A plain `RE_RENDER_NOW` means no stream. An HLS URL is played through the site's own proxy `{base}/cinema-stream?url=<encoded>`: the raw CDN URL carries the site's egress IP in its path and answers 403 from the app, while the proxy rewrites master, variants and segments |
-| **Akwam** | Series page → `parseAkwamEpisodes` (`الحلقة-N` links) → episode page → `parseAkwamWatchLink` → watch page | JSON-LD `contentUrl` (`parseAkwamContentUrl`) plus `parseAkwamQualities` for the quality menu, over `https` |
+| **Akwam** | Series page → `parseAkwamEpisodes` → episode page → `parseAkwamWatchLink` → watch page. The episode links come in two shapes — `/episode/<id>` and `/episode/<id>/<series>/الحلقة-<N>` — and each episode is rendered twice (a text row and its thumbnail), so the number is read from the row text, then the thumbnail `alt`, then the slug, and rows are deduplicated by URL | JSON-LD `contentUrl` (`parseAkwamContentUrl`) plus `parseAkwamQualities` for the quality menu, over `https` |
 | **AlooyTV** | Watch page → `parseAlooyWatch` (season blocks labelled `s12` / `s 13` and episode links); the chosen episode's page is fetched | `<video><source src>` from that page; truncated URLs are skipped. The file is a real MP4 served as `image/jpeg` with a `.jpg` name, so the site `Referer` is always sent, **redirects are never followed** (the host 302s to an archive.org decoy without it) and the local player forces `Content-Type: video/mp4` |
 | **Wecima** | Series page → `parseWecimaSeasons` → season page → `parseWecimaEpisodes` | Episode page → `parseWecimaServers` → the `okstream.online` server (the visible labels are shuffled) → its embed HTML → `parseOkstreamEmbed` (packed JW config) → master `.m3u8` and any subtitle tracks. That host refuses any `Referer`, so none is sent. Its current player host answers 522, so the stream step fails and is reported |
 | **Mycima** | Only per-episode pages exist; the chosen candidate must carry exactly the requested season and episode (`matchesEpisode`) | Watch page → `parseMycimaWatch` (`?edn_player=` URL, else the first `data-watch`) → player page (`Referer` = watch page) → `parseMycimaPlayer` (`const videoUrl`). The current player is a JavaScript shell, so the stream step fails and is reported |
-| **FaselHD** | `/seasons/<slug>` renders the episodes directly (`parseFaselDirectEpisodes`, season in the slug), so the `/series/<name>-الموسم-…` hop is only used when it does not | Episode page → `parseFaselPlayerUrls` (`video_player?player_token=…`). The stream is **not** in the HTML: the resolver returns `kind: "webview"`, the renderer loads that page in the webview, reads `jwplayer().getPlaylistItem().file` (`extractJwFile` in `src/utils/arabicSourceFlow.js`) and plays it in the local player. The URL is IP- and time-bound |
+| **FaselHD** | A seasons page either links to its seasons (`window.location.href = '…/series/<name>-الموسم-…'`, read by `parseFaselSeasons`) or renders its episodes itself (`parseFaselDirectEpisodes`, season in the slug). The **season number comes from the slug**, never from the title block above the script, which belongs to the previous season and numbered every season one too high. Every seasons page the search offered for the same title is tried in turn, so a hub that only lists season 1 does not hide season 2 | Episode page → `parseFaselPlayerUrls` (`video_player?player_token=…`). The stream is **not** in the HTML: the resolver returns `kind: "webview"`, the renderer loads that page in the webview, reads `jwplayer().getPlaylistItem().file` (`extractJwFile` in `src/utils/arabicSourceFlow.js`) and plays it in the local player. The URL is IP- and time-bound |
 | **Lodynet** (switched off) | Search results would be per-episode posts; the candidate must match the requested season and episode | Page → `parseLodynetServers` (base64 embeds in `PostData.ServersWatch`) → the `vinovo` server → the Vinovo chain (3.4). `ServersWatch` is now empty in the HTML and filled in by the site's own JavaScript behind a login check, and Vinovo is gone from the server list, so the source is switched off in the picker |
 | **Shahid4u** | Post page → `parseShahidEpisodes` (`ul.episodes-list`, `aria-label="الحلقة N"`) reaches the requested episode even when the search returned another one → `parseShahidWatchLink` → watch page → `parseShahidWatchMeta` (key, CSRF token, resolve URL, servers, honeypot tokens) | `POST {resolveUrl}` JSON `{key, token, human_signal: null}` with `X-CSRF-TOKEN`, `X-Requested-With`, `X-FP-Event-ID`, `Origin`, `Referer` and the session cookie → `{ok, url}` → wrapper page → `parseShahidWrapper` (iframe) → the Vinovo chain. A `data-honeytoken` token is never used. The server list is now empty and `admin-ajax` sits behind a Cloudflare interstitial, so the stream step fails and is reported |
 
@@ -471,7 +500,8 @@ failure from a missing post.
 | Native EmbedWave resolver and picker | `src/ipc/embedwave.js`, `src/utils/arabicSourceFlow.js`, `src/components/EmbedwaveSourcePicker.jsx`, `src/utils/embedwaveSort.mjs`, `src/utils/sourceServerStore.js` |
 | Shared local player | `src/ipc/arabicPlayer.js`, `src/ipc/playerPage.js` |
 | Arabic tier | `src/ipc/arabicSources.js`, `arabicDomains.js`, `arabicCache.js`, `arabicHttp.js`, `arabicTitle.js`, `arabicMatch.js`, `arabicParsers.js`, `arabicHtml.js`, `arabicPlayer.js`, `src/utils/arabicSourceFlow.js`, `src/components/ArabicSourcePicker.jsx`, `src/components/ArabicSourceLoader.jsx` |
-| IPTV directory and player | `src/pages/IPTVPage.jsx`, `src/components/LiveTvPlayer.jsx`, `src/ipc/iptv.js`, `src/ipc/iptvCatalog.js`, `src/ipc/iptvGuest.js`, `src/utils/iptvDirectory.mjs` |
+| IPTV directory and player | `src/pages/IPTVPage.jsx`, `src/components/LiveTvPlayer.jsx`, `src/ipc/iptv.js`, `src/ipc/iptvCatalog.js`, `src/ipc/iptvGuest.js`, `src/utils/iptvDirectory.mjs`, `src/utils/usePlayerFullscreen.js` |
+| The viewer's own IPTV playlists | `src/ipc/iptvCustom.js` (M3U parsing, storage, playback) |
 | Historical endpoint evidence | `docs/SOURCES_AUDIT_REPORT.md` (2026-12-10), `docs/EMBEDWAVE_NXHSA_PLAN.md` (2026-12-11), `docs/ARABIC_SOURCES_REPORT.md` (2026-12-03, superseded where the audit found drift) |
 
 ---
@@ -502,6 +532,19 @@ failure from a missing post.
 - **Favourites.** Any channel can be starred. The favourites list keeps its own
   copy of the row, so it spans every playlist and answers the same filters
   (search, language, category, country, playback status) as the guide.
+- **The viewer's own playlists.** A third list next to the guide and the
+  favourites: an M3U URL or a file the viewer picks in the app's own dialog.
+  `src/ipc/iptvCustom.js` parses `#EXTINF` (`tvg-name`, `tvg-logo`,
+  `tvg-language`, `tvg-country`, `group-title`), `#EXTGRP` and `#EXTVLCOPT`
+  headers into the same row shape, so the guide, its filters, the language
+  lookup and the favourites list work on them unchanged. Playback is the app's
+  own player page: the renderer asks for a channel by `playlistId` + `key` and
+  the main process resolves the stream from the stored playlist, so no stream
+  URL ever crosses the renderer boundary; only `http(s)` is accepted, and a
+  LAN or loopback address is allowed because the playlist is the viewer's own.
+  HLS is detected from the URL, the content type or the first bytes. This is
+  the viewer's own content, so the public-guide rules above (no arbitrary
+  playlist passthrough for the NgoLiveTV catalog) do not apply to it.
 - **Subtitle delivery.** The `/proxy` route treats a subtitle as data, not as
   the stream: it drops the stream's headers, always follows the OpenSubtitles
   redirect even when the stream itself must not be redirected, never raises the

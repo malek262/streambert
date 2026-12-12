@@ -652,6 +652,10 @@ export default function MoviePage({
                   season: 1,
                   episode: 1,
                   candidate: pickedCandidateRef.current,
+                  // The site's own name for this film is fetched from TMDB in
+                  // the flow; the key never leaves the renderer.
+                  tmdbId: item.id,
+                  apiKey,
                 },
             { startTime, isCurrent },
           );

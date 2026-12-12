@@ -1375,7 +1375,22 @@
     "addFavorite": "Zu Favoriten hinzufügen",
     "removeFavorite": "Aus Favoriten entfernen",
     "noFavorites": "Noch keine Favoriten.",
-    "noFavoritesHint": "Markiere einen Sender in der Übersicht, damit er hier erscheint."
+    "noFavoritesHint": "Markiere einen Sender in der Übersicht, damit er hier erscheint.",
+    "custom": {
+      "title": "Eigene",
+      "hint": "Deine eigene Liste, mit demselben Guide und denselben Filtern. Ein roter Punkt bleibt eine echte Uhr.",
+      "url": "Listen-URL (M3U)",
+      "name": "Name (optional)",
+      "add": "Hinzufügen",
+      "chooseFile": "Datei wählen…",
+      "added": "Liste hinzugefügt",
+      "failed": "Die Liste konnte nicht hinzugefügt werden",
+      "refresh": "Liste neu laden",
+      "remove": "Liste entfernen",
+      "playlist": "Eigene Liste",
+      "empty": "Noch keine Liste",
+      "emptyHint": "Füge eine M3U-URL ein oder wähle eine Listendatei, dann erscheinen ihre Sender hier."
+    }
   },
   "playerPage": {
     "loading": "Wird geladen…",

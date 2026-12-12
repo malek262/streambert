@@ -35,29 +35,38 @@ const AMBIGUOUS_DELTA = 0.07;
 function buildQueryTitles({
   title,
   originalTitle,
+  altTitles,
   year,
   season,
   episode,
   qualified = true,
 } = {}) {
-  const base = [];
-  const push = (value) => {
+  const primary = [];
+  const push = (list, value) => {
     const text = String(value ?? "").trim();
-    if (text && !base.includes(text)) base.push(text);
+    if (text && !list.includes(text)) list.push(text);
   };
-  push(originalTitle);
-  push(title);
+  push(primary, originalTitle);
+  push(primary, title);
 
-  const out = [...base];
+  // Alternative titles (TMDB's Arabic names for the same work) are searched
+  // bare: a provider indexes a show under the name its audience uses, and the
+  // year/season-qualified forms would only multiply requests.
+  const alt = [];
+  for (const value of Array.isArray(altTitles) ? altTitles : []) {
+    push(alt, value);
+  }
+  const out = [...primary, ...alt.filter((text) => !primary.includes(text))];
+
   if (year) {
-    for (const text of base) {
+    for (const text of primary) {
       const withYear = `${text} ${year}`;
       if (!out.includes(withYear)) out.push(withYear);
     }
   }
   if (qualified && season != null && episode != null) {
     const ordinal = arabicOrdinalWord(season);
-    for (const text of base) {
+    for (const text of primary) {
       const withSeason = `${text} الموسم ${ordinal} الحلقة ${episode}`;
       if (!out.includes(withSeason)) out.push(withSeason);
     }
@@ -69,8 +78,8 @@ function buildQueryTitles({
  * Only the bare titles. Providers whose search is AND-style (Wecima) return
  * nothing for a year- or season-qualified query, so they must never receive one.
  */
-function buildBareQueryTitles({ title, originalTitle } = {}) {
-  return buildQueryTitles({ title, originalTitle, qualified: false });
+function buildBareQueryTitles({ title, originalTitle, altTitles } = {}) {
+  return buildQueryTitles({ title, originalTitle, altTitles, qualified: false });
 }
 
 
@@ -167,19 +176,12 @@ function scoreCandidate(query, candidate, opts = {}) {
  * @param {string|string[]} queries
  * @param {object} opts  scoreCandidate options plus:
  *   threshold, delta, groupByBase (treat same-base results as one title, which
- *   is what series episode lists need)
+ *   is what series episode lists need) and primaryCount (how many leading
+ *   queries are the title the viewer asked for: when one of those matches
+ *   cleanly it decides, so an alternative title can never outrank or muddy it)
  * @returns {{best: object|null, ambiguous: boolean, ranked: Array, matched: object|null, reason: string|null}}
  */
-function pickBestCandidate(candidates, queries, opts = {}) {
-  const {
-    threshold = MATCH_THRESHOLD,
-    delta = AMBIGUOUS_DELTA,
-    groupByBase = false,
-  } = opts;
-  const queryList = (Array.isArray(queries) ? queries : [queries]).filter(
-    Boolean,
-  );
-
+function rankCandidates(candidates, queryList, opts = {}) {
   const ranked = [];
   for (const candidate of candidates || []) {
     let best = null;
@@ -201,7 +203,10 @@ function pickBestCandidate(candidates, queries, opts = {}) {
     }
   }
   ranked.sort((a, b) => b.score - a.score);
+  return ranked;
+}
 
+function decide(ranked, { threshold, delta, groupByBase }) {
   const top = ranked[0];
   if (!top || top.score < threshold) {
     return { best: null, ambiguous: false, ranked, matched: null, reason: "no-match" };
@@ -217,6 +222,30 @@ function pickBestCandidate(candidates, queries, opts = {}) {
   }
 
   return { best: top.candidate, ambiguous: false, ranked, matched: top, reason: null };
+}
+
+function pickBestCandidate(candidates, queries, opts = {}) {
+  const {
+    threshold = MATCH_THRESHOLD,
+    delta = AMBIGUOUS_DELTA,
+    groupByBase = false,
+    primaryCount = 0,
+  } = opts;
+  const queryList = (Array.isArray(queries) ? queries : [queries]).filter(
+    Boolean,
+  );
+  const rules = { threshold, delta, groupByBase };
+
+  const decision = decide(rankCandidates(candidates, queryList, opts), rules);
+  if (primaryCount <= 0 || primaryCount >= queryList.length) return decision;
+
+  // The title the viewer asked for wins whenever it is there: an alternative
+  // title may only answer when it is not.
+  const primary = decide(
+    rankCandidates(candidates, queryList.slice(0, primaryCount), opts),
+    rules,
+  );
+  return primary.best ? primary : decision;
 }
 
 /** How usable a candidate title is (letters beat punctuation, longer beats shorter). */

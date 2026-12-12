@@ -247,3 +247,49 @@ test("the provider's own year field counts when the title carries none", () => {
   );
   assert.ok(withField.score > wrongField.score);
 });
+
+test("alternative titles are searched bare and never outrank the asked title", () => {
+  assert.deepEqual(
+    buildQueryTitles({
+      title: "The Boys",
+      originalTitle: "The Boys",
+      altTitles: ["الرفاق", "The Boys"],
+      year: 2019,
+      season: 1,
+      episode: 1,
+    }),
+    [
+      "The Boys",
+      "الرفاق",
+      "The Boys 2019",
+      "The Boys الموسم الأول الحلقة 1",
+    ],
+  );
+  assert.deepEqual(
+    buildBareQueryTitles({ title: "The Boys", altTitles: ["الرفاق"] }),
+    ["The Boys", "الرفاق"],
+  );
+
+  const candidates = [
+    { title: "The Boys الموسم الاول", url: "a" },
+    { title: "مسلسل الرفاق الموسم الاول", url: "b" },
+  ];
+  // Without the rule the Arabic name ties with the asked title and the viewer
+  // is asked to choose; with it the asked title decides.
+  const plain = pickBestCandidate(candidates, ["The Boys", "الرفاق"], { type: "tv" });
+  assert.equal(plain.ambiguous, true);
+
+  const primary = pickBestCandidate(candidates, ["The Boys", "الرفاق"], {
+    type: "tv",
+    primaryCount: 1,
+  });
+  assert.equal(primary.best?.url, "a");
+
+  // The provider's own name answers only when the asked title is not there.
+  const onlyArabic = pickBestCandidate(
+    [{ title: "مسلسل الرفاق الموسم الاول", url: "b" }],
+    ["The Boys", "الرفاق"],
+    { type: "tv", primaryCount: 1 },
+  );
+  assert.equal(onlyArabic.best?.url, "b");
+});

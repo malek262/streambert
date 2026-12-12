@@ -1,5 +1,46 @@
 # Streambert — Independent Audit of the Source Layer (Global + Arabic)
 
+> **Field report, 2026-12-12 (VERIFIED live).** Three defects reported from
+> the running app, each reproduced and fixed.
+>
+> **Arabic servers "not found".** Two independent causes, both confirmed
+> against the live sites.
+> - *FaselHD* serves its content under category-prefixed paths
+>   (`/asian-series/`, `/asian-episodes/`) next to the plain ones, and its
+>   search fragment links to them. The parser only accepted
+>   `/(movies|episodes|seasons|series)/`, so **every** search returned zero
+>   hits and the resolver reported "no playable stream" for titles the site
+>   has. Its season list also numbered every season one too high (the title
+>   block above the `window.location.href` script belongs to the previous
+>   season); the ordinal is now read from the slug. Verified: `The Manipulated`
+>   S1E8 resolves to its `/asian-episodes/…الحلقة-8` page, and `Breaking Bad`
+>   S2E5 resolves through the hub to `…الموسم-الثاني-الحلقة-5`.
+> - *Akwam* renders each episode twice and links it as `/episode/<id>` without
+>   a slug. The parser required `/episode/<id>/`, so most series pages listed
+>   only the one long-form link from a widget and the requested episode was
+>   never found. Verified: `المال والبنون` S1E3 resolves to its watch page.
+> - The systematic cause behind both: these sites index a show under the name
+>   its own audience uses (5 320 of 5 734 Akwam series are Arabic-titled) and
+>   the app only ever searched the TMDB English/original name. TMDB's
+>   alternative titles for the Arabic-speaking markets are now fetched in the
+>   renderer and used in a **second pass**, only when the first finds nothing.
+>
+> **BingeAPI fullscreen "does nothing".** `bingeapi.st` replaces every console
+> method with a stub (`console.log` is `function(){}`), so the fullscreen
+> bridge's console report never reached the app: the page's own state flipped
+> (its icon changed) while the window stayed windowed. The signal now uses every
+> console method, and the main process polls the frames' own state. Verified
+> live: the player's `aria-label="Fullscreen"` button reports enter and exit
+> with the console stubbed.
+>
+> **Custom IPTV playlists.** The viewer's own M3U (URL or a file chosen in the
+> app's dialog) is now a third list with the same guide, filters and favourites.
+> The stream URL never crosses the renderer boundary: a channel is played by
+> `playlistId` + `key`, and the main process resolves it from the stored
+> playlist. Verified with a playlist served from `127.0.0.1`: imported, parsed
+> (country, groups, language, quality) and played through the app's own player
+> page (`readyState 4`, clock advancing).
+>
 > **Follow-up (2026-12-11).** Native EmbedWave (`embedwaveNative`)
 > remains separate from the explicit web fallback (`embedwave`). The windowed
 > player keeps the resolved server and file visible after the controls fade;

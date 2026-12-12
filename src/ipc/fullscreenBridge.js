@@ -10,10 +10,16 @@
 // told what the host did. A player that reads document.fullscreenElement or
 // listens for fullscreenchange therefore still behaves correctly.
 //
-// The report travels as a console message: a guest has no preload and no IPC,
-// and console output is not governed by the page's CSP.
+// Reporting is deliberately redundant. The console is the fastest channel, but
+// a provider may replace every console method with a stub (measured on
+// bingeapi.st: `console.log` is `function(){}`), and then nothing the page
+// prints ever reaches the app. So the signal goes out through every console
+// method, and the main process also polls the frames' own state: a change is
+// reported whichever channel notices it first.
 
 const SIGNAL_PREFIX = "__streambert_fs:";
+/** How often the frames' own fullscreen state is read back. */
+const POLL_MS = 900;
 
 const BRIDGE_JS = `
 (() => {
@@ -24,13 +30,18 @@ const BRIDGE_JS = `
     sync: null,
   });
 
+  // Every console method, not just the first one that exists: a page that
+  // stubs \`log\` would otherwise swallow the report.
   const signal = (want) => {
-    try {
-      const c = window.console;
-      const fn = c && (c.log || c.info || c.warn || c.error);
-      if (typeof fn === "function")
-        fn.call(c, "${SIGNAL_PREFIX}" + (want ? "enter" : "exit"));
-    } catch (e) {}
+    const message = "${SIGNAL_PREFIX}" + (want ? "enter" : "exit");
+    const c = window.console;
+    if (!c) return;
+    for (const name of ["log", "info", "warn", "error", "debug", "trace", "dir"]) {
+      try {
+        const fn = c[name];
+        if (typeof fn === "function") fn.call(c, message);
+      } catch (e) {}
+    }
   };
 
   const emit = () => {
@@ -58,7 +69,8 @@ const BRIDGE_JS = `
   }
 
   // Called by the host when its own fullscreen state changes (Esc, or the app
-  // leaving fullscreen for any other reason).
+  // leaving fullscreen for any other reason), and when a frame is re-injected
+  // while the app is already fullscreen.
   state.sync = (active) => {
     const next = !!active;
     if (state.active === next) return;
@@ -101,17 +113,76 @@ const BRIDGE_JS = `
 })();
 `;
 
-function applyToAllFrames(wc) {
+/** Reads a frame's own view of fullscreen; null when the bridge is not there. */
+const STATE_JS = `(() => {
+  const state = window.__streambertFullscreen;
+  return state ? !!state.active : null;
+})()`;
+
+/** Tells a freshly injected frame that the app is already fullscreen. */
+const SYNC_JS = `(() => {
+  const state = window.__streambertFullscreen;
+  if (state && typeof state.sync === "function") state.sync(true);
+  return true;
+})()`;
+
+function framesOf(wc) {
+  try {
+    return wc?.mainFrame?.framesInSubtree ?? [];
+  } catch {
+    return [];
+  }
+}
+
+function liveFrames(wc) {
+  return framesOf(wc).filter((frame) => {
+    try {
+      return !frame.isDestroyed?.() && !frame.detached;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Inject the bridge into every frame of a guest.
+ * @param {object} wc the guest WebContents
+ * @param {boolean} [want] the state the app is currently in; a frame that is
+ *   (re)injected while the app is fullscreen is told so, so a server switch
+ *   does not look like a request to leave fullscreen.
+ */
+function applyToAllFrames(wc, want = false) {
   try {
     if (!wc || wc.isDestroyed()) return;
-    const frames = wc.mainFrame?.framesInSubtree ?? [];
-    for (const frame of frames) {
+    for (const frame of liveFrames(wc)) {
       try {
-        if (frame.isDestroyed?.() || frame.detached) continue;
         frame.executeJavaScript(BRIDGE_JS).catch(() => {});
+        if (want) frame.executeJavaScript(SYNC_JS).catch(() => {});
       } catch {}
     }
   } catch {}
+}
+
+/**
+ * Read the frames' own fullscreen state.
+ * @returns {Promise<{active: boolean, known: boolean}>} `known` is false while
+ *   no frame carries the bridge (a navigation in flight), so a reload cannot be
+ *   mistaken for a request to leave fullscreen.
+ */
+async function readState(wc) {
+  let active = false;
+  let known = false;
+  for (const frame of liveFrames(wc)) {
+    try {
+      const value = await frame.executeJavaScript(STATE_JS);
+      if (value === null || value === undefined) continue;
+      known = true;
+      if (value) active = true;
+    } catch {
+      // a frame that cannot be read says nothing either way
+    }
+  }
+  return { active, known };
 }
 
 /**
@@ -119,10 +190,22 @@ function applyToAllFrames(wc) {
  * @param {object} wc the guest WebContents
  * @param {(want: boolean) => void} [onRequest] called when the guest asks to
  *   enter (true) or leave (false) fullscreen
+ * @param {{pollMs?: number}} [options]
+ * @returns {{poll: () => Promise<object>, stop: () => void}}
  */
-function attach(wc, onRequest) {
-  if (!wc || wc.isDestroyed()) return;
-  const apply = () => applyToAllFrames(wc);
+function attach(wc, onRequest, { pollMs = POLL_MS } = {}) {
+  if (!wc || wc.isDestroyed()) return { poll: async () => ({ active: false, known: false }), stop() {} };
+
+  let last = false;
+  let timer = null;
+  const emit = (want) => {
+    const next = !!want;
+    if (next === last) return;
+    last = next;
+    onRequest?.(next);
+  };
+
+  const apply = () => applyToAllFrames(wc, last);
   wc.on("dom-ready", apply);
   wc.on("did-frame-navigate", apply);
   wc.on("did-navigate-in-page", apply);
@@ -134,8 +217,36 @@ function attach(wc, onRequest) {
     else if (typeof legacyMessage === "string") message = legacyMessage;
     if (typeof message !== "string" || !message.startsWith(SIGNAL_PREFIX))
       return;
-    onRequest?.(message.slice(SIGNAL_PREFIX.length) === "enter");
+    emit(message.slice(SIGNAL_PREFIX.length) === "enter");
   });
+
+  const poll = async () => {
+    const state = await readState(wc);
+    if (state.known) emit(state.active);
+    return state;
+  };
+
+  if (pollMs > 0) {
+    timer = setInterval(() => {
+      poll().catch(() => {});
+    }, pollMs);
+    if (typeof timer?.unref === "function") timer.unref();
+  }
+
+  const stop = () => {
+    if (timer) clearInterval(timer);
+    timer = null;
+  };
+  wc.once?.("destroyed", stop);
+
+  return { poll, stop };
 }
 
-module.exports = { attach, applyToAllFrames, BRIDGE_JS, SIGNAL_PREFIX };
+module.exports = {
+  attach,
+  applyToAllFrames,
+  readState,
+  BRIDGE_JS,
+  SIGNAL_PREFIX,
+  POLL_MS,
+};

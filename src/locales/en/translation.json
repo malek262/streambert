@@ -1542,7 +1542,22 @@
     "addFavorite": "Add to favorites",
     "removeFavorite": "Remove from favorites",
     "noFavorites": "No favorites yet.",
-    "noFavoritesHint": "Star a channel in the guide to keep it here."
+    "noFavoritesHint": "Star a channel in the guide to keep it here.",
+    "custom": {
+      "title": "Custom",
+      "hint": "Your own playlist, with the same guide and filters. A red dot still means a real clock.",
+      "url": "Playlist URL (M3U)",
+      "name": "Name (optional)",
+      "add": "Add",
+      "chooseFile": "Choose file…",
+      "added": "Playlist added",
+      "failed": "The playlist could not be added",
+      "refresh": "Reload playlist",
+      "remove": "Remove playlist",
+      "playlist": "Custom playlist",
+      "empty": "No playlist yet",
+      "emptyHint": "Paste an M3U URL or choose a playlist file, and its channels appear here."
+    }
   },
   "playerPage": {
     "loading": "Loading…",

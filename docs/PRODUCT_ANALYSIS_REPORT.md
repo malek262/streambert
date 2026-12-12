@@ -861,6 +861,49 @@ reached `readyState 4` while unpaused. That check does not cover the assembled
 app UI or every channel; catalog entries and geo-restrictions still decide what
 actually plays.
 
+### 11.13 Arabic servers that reported "not found", a fullscreen button that did nothing, and the viewer's own IPTV playlists
+
+Three field reports from the running app, all reproduced against the live
+services before anything was changed.
+
+- **Arabic servers.** Two different bugs produced the same message. FaselHD
+  moved its content to category-prefixed paths (`/asian-series/`,
+  `/asian-episodes/`), which the parser did not accept, so *every* search on
+  that provider returned nothing for titles the site has; its season list was
+  also numbered one too high, which sent a request for season 2 to season 3.
+  Akwam links most episodes as `/episode/<id>` without a slug, and the parser
+  required one, so the requested episode was rarely in the list. Both are fixed
+  and verified live (`The Manipulated` S1E8 and `Breaking Bad` S2E5 on FaselHD,
+  `المال والبنون` S1E3 on Akwam).
+- **The provider's own name for a title.** The deeper cause is that these sites
+  index a show under the name its audience uses — 93% of Akwam's series index
+  is Arabic-titled — while the app only searched the TMDB English/original
+  name. The renderer now fetches TMDB's Arabic alternative titles (cached a
+  week, never allowed to delay playback) and the resolver runs a **second
+  pass** with them, and only when the first pass found nothing at all: a clean
+  match on the title the viewer knows always wins, and a dead stream or an
+  explicit pick is never retried.
+- **Fullscreen.** BingeAPI stubs every console method, so the app's fullscreen
+  report never arrived: the player showed its own fullscreen state while the
+  window stayed windowed. The bridge now reports through every console method
+  *and* the main process polls the frames' own state, so a provider that
+  silences the console cannot break the button. Verified live on
+  `bingeapi.st` for both entering and leaving.
+- **Custom IPTV playlists.** A third list next to the guide and the favourites,
+  for an M3U URL or a file chosen in the app's own dialog. It is parsed into the
+  same rows, so the guide, every filter, the IPTV-org language lookup and the
+  favourites list work on it unchanged, and it is played by the app's own player
+  page. The stream URL never crosses the renderer boundary: a channel is played
+  by `playlistId` + `key` and resolved in the main process from the stored
+  playlist, `http(s)` only, with LAN and loopback addresses allowed because the
+  playlist is the viewer's own.
+
+**Verification.** `npm test` 423/423, ESLint 0 errors, `vite build` green. Live:
+both Arabic fixes resolved real episodes on the real sites; the BingeAPI
+fullscreen button reported enter and exit with the console stubbed; a playlist
+served from `127.0.0.1` was imported and one of its channels played in the app's
+own player page (`readyState 4`, clock advancing).
+
 ### 11.9 Hero composition and autoplay clock
 
 Reported from the running app: the hero read as too wide, the poster sat in the
