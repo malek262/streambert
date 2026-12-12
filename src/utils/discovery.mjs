@@ -1,3 +1,5 @@
+import { localDate, localDaysAgo } from "./dates.mjs";
+
 export const MOVIE_DISCOVER_SORTS = [
   "popularity.asc",
   "popularity.desc",
@@ -22,11 +24,54 @@ export const TV_DISCOVER_SORTS = [
   "first_air_date.asc",
 ];
 
-export const DISCOVER_SORTS = MOVIE_DISCOVER_SORTS;
+/**
+ * Sort values accepted by `buildDiscoverQuery`. Callers that know the media
+ * type should use `getDiscoverSorts(type)`; the flat export exists for the few
+ * places that only validate a value.
+ */
+export const DISCOVER_SORTS = [...new Set([...MOVIE_DISCOVER_SORTS, ...TV_DISCOVER_SORTS])];
 
 export function getDiscoverSorts(type) {
   return type === "tv" ? TV_DISCOVER_SORTS : MOVIE_DISCOVER_SORTS;
 }
+
+// TMDB's own vocabulary for the filters the model gained.
+export const CERTIFICATION_OPTIONS = [
+  { value: "G", label: "G" },
+  { value: "PG", label: "PG" },
+  { value: "PG-13", label: "PG-13" },
+  { value: "R", label: "R" },
+  { value: "NC-17", label: "NC-17" },
+  { value: "NR", label: "Not rated" },
+];
+
+export const RELEASE_TYPE_OPTIONS = [
+  { value: "1", label: "Premiere" },
+  { value: "2", label: "Theatrical (limited)" },
+  { value: "3", label: "Theatrical" },
+  { value: "4", label: "Digital" },
+  { value: "5", label: "Physical" },
+  { value: "6", label: "TV" },
+];
+
+export const TV_STATUS_OPTIONS = [
+  { value: "0", label: "Returning series" },
+  { value: "1", label: "Planned" },
+  { value: "2", label: "In production" },
+  { value: "3", label: "Ended" },
+  { value: "4", label: "Cancelled" },
+  { value: "5", label: "Pilot" },
+];
+
+export const TV_TYPE_OPTIONS = [
+  { value: "0", label: "Documentary" },
+  { value: "1", label: "News" },
+  { value: "2", label: "Miniseries" },
+  { value: "3", label: "Reality" },
+  { value: "4", label: "Scripted" },
+  { value: "5", label: "Talk show" },
+  { value: "6", label: "Video" },
+];
 
 export const MOVIE_GENRES = [
   { id: 28, name: "Action" },
@@ -141,8 +186,22 @@ const DEFAULT_FILTERS = {
   voteCountLte: "",
   releaseDateGte: "",
   releaseDateLte: "",
+  runtimeGte: "",
+  runtimeLte: "",
+  releasedOnly: false,
   includeAdult: false,
   genreMatch: "any",
+  // Filters the model gained: keywords, people, companies, certification,
+  // release type and the TV status / type enums.
+  withKeywords: "",
+  withoutKeywords: "",
+  withPeople: "",
+  withCompanies: "",
+  certification: "",
+  certificationCountry: "US",
+  releaseType: "",
+  tvStatus: "",
+  tvType: "",
 };
 
 function normalizeList(value) {
@@ -190,7 +249,8 @@ export function buildDiscoverQuery(type, filters = {}) {
   const isTv = type === "tv";
   const params = new URLSearchParams();
   const datePrefix = isTv ? "first_air_date" : "primary_release_date";
-  const normalized = normalizeDiscoverFilters(filters);
+  const normalized = normalizeDiscoverFilters(filters, type);
+  const today = localDate();
   const values = {
     page: normalizeNumber(filters.page || 1, 1, 500),
     sort_by: normalized.sortBy,
@@ -215,9 +275,24 @@ export function buildDiscoverQuery(type, filters = {}) {
     "vote_average.lte": normalized.voteAverageLte,
     "vote_count.gte": normalized.voteCountGte,
     "vote_count.lte": normalized.voteCountLte,
+    "with_runtime.gte": normalized.runtimeGte,
+    "with_runtime.lte": normalized.runtimeLte,
     [`${datePrefix}.gte`]: normalizeDate(normalized.releaseDateGte),
-    [`${datePrefix}.lte`]: normalizeDate(normalized.releaseDateLte, true),
+    // "Released only" hides anything that has not come out yet, which is what
+    // trending / popular shelves need (TMDB happily lists 2028 titles).
+    [`${datePrefix}.lte`]:
+      normalizeDate(normalized.releaseDateLte, true) ||
+      (normalized.releasedOnly ? today : ""),
     include_adult: normalized.includeAdult,
+    with_keywords: normalized.withKeywords,
+    without_keywords: normalized.withoutKeywords,
+    with_people: normalized.withPeople,
+    with_companies: normalized.withCompanies,
+    certification: normalized.certification,
+    certification_country: normalized.certification ? normalized.certificationCountry : "",
+    with_release_type: isTv ? "" : normalized.releaseType,
+    with_status: isTv ? normalized.tvStatus : "",
+    with_type: isTv ? normalized.tvType : "",
   };
 
   Object.entries(values).forEach(([key, value]) => {
@@ -235,8 +310,10 @@ export function discoverPath(type, filters = {}) {
   return `/discover/${kind}${query ? `?${query}` : ""}`;
 }
 
-export function normalizeDiscoverFilters(filters = {}) {
-  const sortValues = [...MOVIE_DISCOVER_SORTS, ...TV_DISCOVER_SORTS];
+export function normalizeDiscoverFilters(filters = {}, type = "movie") {
+  // A TV query must not accept a movie-only sort (`revenue`, `primary_release_date`)
+  // and vice versa: TMDB answers 400 for those.
+  const sortValues = getDiscoverSorts(type);
   const sortBy = sortValues.includes(filters.sortBy)
     ? filters.sortBy
     : DEFAULT_FILTERS.sortBy;
@@ -269,15 +346,32 @@ export function normalizeDiscoverFilters(filters = {}) {
     voteCountLte: normalizeNumber(filters.voteCountLte, 0, 100000000),
     releaseDateGte: normalizeYear(filters.releaseDateGte),
     releaseDateLte: normalizeYear(filters.releaseDateLte),
+    runtimeGte: normalizeNumber(filters.runtimeGte, 0, 600),
+    runtimeLte: normalizeNumber(filters.runtimeLte, 0, 600),
+    releasedOnly: filters.releasedOnly === true,
     includeAdult: filters.includeAdult === true,
     genreMatch: filters.genreMatch === "all" ? "all" : "any",
+    withKeywords: normalizeIdList(filters.withKeywords),
+    withoutKeywords: normalizeIdList(filters.withoutKeywords),
+    withPeople: normalizeIdList(filters.withPeople),
+    withCompanies: normalizeIdList(filters.withCompanies),
+    certification: normalizeList(filters.certification)
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, "")
+      .slice(0, 8),
+    certificationCountry: /^[A-Z]{2}$/.test(
+      String(filters.certificationCountry || "").toUpperCase(),
+    )
+      ? String(filters.certificationCountry).toUpperCase()
+      : DEFAULT_FILTERS.certificationCountry,
+    releaseType: normalizeIdList(filters.releaseType),
+    tvStatus: normalizeIdList(filters.tvStatus),
+    tvType: normalizeIdList(filters.tvType),
   };
 }
 
 function dateDaysAgo(days) {
-  const date = new Date();
-  date.setDate(date.getDate() - days);
-  return date.toISOString().slice(0, 10);
+  return localDaysAgo(days);
 }
 
 export function getDiscoverPresets(type, watchRegion = "US") {

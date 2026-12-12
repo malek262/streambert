@@ -10,6 +10,7 @@ import {
   clearAppCaches,
 } from "../utils/storage";
 import { clearTmdbCache } from "../utils/api";
+import { resetRendererCaches } from "../utils/cacheReset";
 import {
   ACCENT_PRESETS,
   applyAccentColor,
@@ -18,7 +19,6 @@ import {
   DEFAULT_CUSTOM_VARS,
 } from "../utils/appearance";
 import { SUBTITLE_LANGUAGES } from "../utils/subtitles";
-import { DEFAULT_INVIDIOUS_BASE } from "../components/TrailerModal";
 import { RATING_COUNTRIES } from "../utils/ageRating";
 import { WarningIcon } from "../components/Icons";
 import {
@@ -27,14 +27,21 @@ import {
   DEFAULT_UPDATE_SOURCE,
 } from "../utils/updates";
 import {
-  HOME_ROWS,
+  addCustomRow,
   loadHomeLayout,
   loadHomeViewMode,
+  removeRow,
   resetHomeLayout,
   saveHomeLayout,
   saveHomeViewMode,
+  setRowLabel,
+  updateCustomRow,
 } from "../utils/homeLayout";
+import MdblistSection from "../components/settings/MdblistSection";
+import AddRowModal from "../components/settings/AddRowModal";
 import { collectBackupData, restoreBackupData } from "../utils/backup";
+import { clearWatchEvents } from "../utils/watchStore";
+import { collectDiagnostics, logger } from "../utils/logger";
 import { formatBytes } from "../utils/storage";
 
 // ── Custom Select ─────────────────────────────────────────────────────────────
@@ -769,19 +776,24 @@ function VersionSection() {
 // ── Home Layout Section ───────────────────────────────────────────────────────
 function HomeLayoutSection() {
   const { t } = useTranslation();
-  const [order, setOrder] = useState(() => {
-    const { order: o } = loadHomeLayout();
-    return o;
-  });
-  const [visible, setVisible] = useState(() => {
-    const { visible: v } = loadHomeLayout();
-    return v;
-  });
+  const [layout, setLayout] = useState(() => loadHomeLayout());
+  const [order, setOrder] = useState(layout.order);
+  const [visible, setVisible] = useState(layout.visible);
   const [viewMode, setViewMode] = useState(() => loadHomeViewMode());
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [editing, setEditing] = useState(null); // { id, label, mediaType }
   const dragItem = useRef(null);
   const dragOver = useRef(null);
+
+  const reload = () => {
+    const next = loadHomeLayout();
+    setLayout(next);
+    setOrder(next.order);
+    setVisible(next.visible);
+    setDirty(false);
+  };
 
   const handleDragStart = (idx) => {
     dragItem.current = idx;
@@ -818,16 +830,39 @@ function HomeLayoutSection() {
   };
 
   const handleReset = () => {
-    const next = resetHomeLayout();
-    setOrder(next.order);
-    setVisible(next.visible);
-    setViewMode("carousel");
-    setDirty(false);
+    resetHomeLayout();
+    setViewMode("grid");
+    reload();
   };
 
-  const rowLabels = Object.fromEntries(
-    HOME_ROWS.map((r) => [r.id, r.labelKey ? t(r.labelKey) : r.label]),
-  );
+  const handleRemove = (id) => {
+    removeRow(id);
+    reload();
+  };
+
+  const handleAdd = (row) => {
+    addCustomRow(row);
+    setAddOpen(false);
+    reload();
+  };
+
+  const startEdit = (row) => {
+    const label = row.labelKey ? t(row.labelKey, row.label) : row.label;
+    setEditing({ id: row.id, label, mediaType: row.mediaType || "mixed" });
+  };
+
+  const commitEdit = () => {
+    if (!editing) return;
+    const row = layout.rowById[editing.id];
+    const label = editing.label.trim();
+    if (row?.custom) {
+      updateCustomRow(editing.id, { label: label || row.label, mediaType: editing.mediaType });
+    } else if (label) {
+      setRowLabel(editing.id, label);
+    }
+    setEditing(null);
+    reload();
+  };
 
   return (
     <div style={{ marginBottom: 40 }}>
@@ -862,25 +897,25 @@ function HomeLayoutSection() {
         <div style={{ display: "flex", gap: 10 }}>
           {[
             {
+              value: "grid",
+              label: t("settings.homeLayout.grid"),
+              desc: t("settings.homeLayout.gridDesc"),
+            },
+            {
               value: "carousel",
               label: t("settings.homeLayout.carousel"),
               desc: t("settings.homeLayout.carouselDesc"),
             },
-            {
-              value: "list",
-              label: t("settings.homeLayout.grid"),
-              desc: t("settings.homeLayout.gridDesc"),
-            },
           ].map(({ value, label, desc }) => (
             <button
               key={value}
-               onClick={() => {
-                 setViewMode(value);
-                 setDirty(true);
-               }}
+              onClick={() => {
+                setViewMode(value);
+                setDirty(true);
+              }}
               style={{
                 flex: 1,
-                maxWidth: 220,
+                maxWidth: 240,
                 padding: "10px 14px",
                 borderRadius: 8,
                 border: `2px solid ${viewMode === value ? "var(--red)" : "var(--border)"}`,
@@ -910,67 +945,168 @@ function HomeLayoutSection() {
           display: "flex",
           flexDirection: "column",
           gap: 8,
-          maxWidth: 480,
+          maxWidth: 520,
         }}
       >
-        {order.map((id, idx) => (
-          <div
-            key={id}
-            draggable
-            onDragStart={() => handleDragStart(idx)}
-            onDragEnter={() => handleDragEnter(idx)}
-            onDragEnd={handleDragEnd}
-            onDragOver={(e) => e.preventDefault()}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 12,
-              background: "var(--surface)",
-              border: "1px solid var(--border)",
-              borderRadius: 8,
-              padding: "10px 14px",
-              cursor: "grab",
-              opacity: visible[id] ? 1 : 0.45,
-              transition: "opacity 0.2s",
-              userSelect: "none",
-            }}
-          >
-            {/* Drag handle */}
-            <span
+        {order.map((id, idx) => {
+          const row = layout.rowById[id];
+          if (!row) return null;
+          const label = row.labelKey ? t(row.labelKey, row.label) : row.label;
+          return (
+            <div
+              key={id}
+              draggable
+              onDragStart={() => handleDragStart(idx)}
+              onDragEnter={() => handleDragEnter(idx)}
+              onDragEnd={handleDragEnd}
+              onDragOver={(e) => e.preventDefault()}
               style={{
-                color: "var(--text3)",
-                fontSize: 16,
-                lineHeight: 1,
-                flexShrink: 0,
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                background: "var(--surface)",
+                border: "1px solid var(--border)",
+                borderRadius: 8,
+                padding: "10px 14px",
+                cursor: "grab",
+                opacity: visible[id] ? 1 : 0.45,
+                transition: "opacity 0.2s",
+                userSelect: "none",
               }}
             >
-              ⠿
-            </span>
+              {/* Drag handle */}
+              <span
+                style={{
+                  color: "var(--text3)",
+                  fontSize: 16,
+                  lineHeight: 1,
+                  flexShrink: 0,
+                }}
+              >
+                ⠿
+              </span>
 
-            {/* Label */}
-            <span
-              style={{
-                flex: 1,
-                fontSize: 14,
-                fontWeight: 500,
-                color: "var(--text)",
-              }}
-            >
-              {rowLabels[id] || id}
-            </span>
+              {/* Label */}
+              {editing?.id === id ? (
+                <span style={{ flex: 1, display: "flex", gap: 6, minWidth: 0 }}>
+                  <input
+                    className="apikey-input"
+                    style={{ flex: 1, minWidth: 0, padding: "6px 8px", fontSize: 13 }}
+                    value={editing.label}
+                    autoFocus
+                    onChange={(event) =>
+                      setEditing((current) => ({ ...current, label: event.target.value }))
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") commitEdit();
+                      if (event.key === "Escape") setEditing(null);
+                    }}
+                  />
+                  {row.custom && (
+                    <select
+                      className="apikey-input"
+                      style={{ width: 96, padding: "6px 4px", fontSize: 12 }}
+                      value={editing.mediaType}
+                      onChange={(event) =>
+                        setEditing((current) => ({
+                          ...current,
+                          mediaType: event.target.value,
+                        }))
+                      }
+                    >
+                      <option value="movie">{t("common.movie")}</option>
+                      <option value="tv">{t("common.series")}</option>
+                      <option value="mixed">{t("settings.homeLayout.mixed")}</option>
+                    </select>
+                  )}
+                  <button className="btn btn-secondary" onClick={commitEdit}>
+                    {t("settings.common.save")}
+                  </button>
+                </span>
+              ) : (
+              <span
+                style={{
+                  flex: 1,
+                  fontSize: 14,
+                  fontWeight: 500,
+                  color: "var(--text)",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+                title={label}
+              >
+                {label}
+                {row.kind === "mdblist" && (
+                  <span
+                    style={{
+                      marginLeft: 8,
+                      fontSize: 10,
+                      fontWeight: 700,
+                      letterSpacing: "0.04em",
+                      color: "#f5c518",
+                      border: "1px solid color-mix(in srgb, #f5c518 45%, var(--border))",
+                      borderRadius: 4,
+                      padding: "1px 5px",
+                    }}
+                  >
+                    {t("settings.homeLayout.customBadge")}
+                  </span>
+                )}
+              </span>
+              )}
 
-            {/* Toggle */}
-            <Toggle
-              value={visible[id]}
-              onChange={() => toggleVisible(id)}
-              title={
-                visible[id]
-                  ? t("settings.homeLayout.hideRow")
-                  : t("settings.homeLayout.showRow")
-              }
-            />
-          </div>
-        ))}
+              {/* Edit */}
+              {editing?.id !== id && (
+                <button
+                  type="button"
+                  onClick={() => startEdit(row)}
+                  title={t("settings.homeLayout.editRow")}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    color: "var(--text3)",
+                    fontSize: 13,
+                    lineHeight: 1,
+                    cursor: "pointer",
+                    padding: "2px 4px",
+                  }}
+                >
+                  ✎
+                </button>
+              )}
+
+              {/* Toggle */}
+              <Toggle
+                value={visible[id]}
+                onChange={() => toggleVisible(id)}
+                title={
+                  visible[id]
+                    ? t("settings.homeLayout.hideRow")
+                    : t("settings.homeLayout.showRow")
+                }
+              />
+
+              {/* Remove */}
+              <button
+                type="button"
+                onClick={() => handleRemove(id)}
+                title={t("settings.homeLayout.removeRow")}
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: "var(--text3)",
+                  fontSize: 16,
+                  lineHeight: 1,
+                  cursor: "pointer",
+                  padding: "2px 4px",
+                }}
+              >
+                ×
+              </button>
+            </div>
+          );
+        })}
       </div>
 
       <div
@@ -979,10 +1115,14 @@ function HomeLayoutSection() {
           display: "flex",
           alignItems: "center",
           gap: 12,
+          flexWrap: "wrap",
         }}
       >
         <button className="btn btn-primary" onClick={handleSave}>
           {t("settings.homeLayout.save")}
+        </button>
+        <button className="btn btn-secondary" onClick={() => setAddOpen(true)}>
+          + {t("settings.homeLayout.addRow")}
         </button>
         <button className="btn btn-ghost" onClick={handleReset}>
           {t("settings.homeLayout.resetDefaults")}
@@ -998,6 +1138,10 @@ function HomeLayoutSection() {
           </span>
         )}
       </div>
+
+      {addOpen && (
+        <AddRowModal onAdd={handleAdd} onClose={() => setAddOpen(false)} />
+      )}
     </div>
   );
 }
@@ -1776,17 +1920,37 @@ function LibraryPrivacySection() {
     const v = storage.get(STORAGE_KEYS.HISTORY_ENABLED);
     return v === 0 || v === false ? false : true;
   });
+  const [hideWatched, setHideWatched] = useState(
+    () => storage.get(STORAGE_KEYS.HIDE_WATCHED) || "watched",
+  );
+  const [hiddenCount, setHiddenCount] = useState(
+    () => Object.keys(storage.get(STORAGE_KEYS.HIDDEN_TITLES) || {}).length,
+  );
   const [saved, setSaved] = useState(false);
 
   const handleSave = () => {
     storage.set(STORAGE_KEYS.LIBRARY_SORT, sort);
     storage.set(STORAGE_KEYS.HISTORY_ENABLED, historyEnabled ? 1 : 0);
+    storage.set(STORAGE_KEYS.HIDE_WATCHED, hideWatched);
     window.dispatchEvent(
       new CustomEvent("streambert:library-sort-changed", { detail: sort }),
     );
+    window.dispatchEvent(new CustomEvent("streambert:hide-watched-changed"));
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
+
+  const HIDE_OPTIONS = [
+    {
+      value: "watched",
+      label: t("settings.home.hideWatched.watched"),
+    },
+    {
+      value: "started",
+      label: t("settings.home.hideWatched.started"),
+    },
+    { value: "off", label: t("settings.home.hideWatched.off") },
+  ];
 
   const SORT_OPTIONS = [
     { value: "manual", label: t("settings.library.sortManual") },
@@ -1861,6 +2025,53 @@ function LibraryPrivacySection() {
           </div>
         )}
       </div>
+
+      {/* Hide watched titles from rows */}
+      <div style={{ marginBottom: 24 }}>
+        <div
+          style={{
+            fontSize: 13,
+            fontWeight: 600,
+            color: "var(--text2)",
+            marginBottom: 8,
+          }}
+        >
+          {t("settings.home.hideWatched")}
+        </div>
+        <div
+          style={{
+            fontSize: 13,
+            color: "var(--text3)",
+            marginBottom: 12,
+            lineHeight: 1.6,
+          }}
+        >
+          {t("settings.home.hideWatchedDesc")}
+        </div>
+        <SettingsSelect
+          value={hideWatched}
+          onChange={(v) => setHideWatched(v)}
+          options={HIDE_OPTIONS}
+        />
+      </div>
+
+      {/* Titles hidden from Home with the card menu */}
+      {hiddenCount > 0 && (
+        <div style={{ marginBottom: 24 }}>
+          <div style={{ fontSize: 13, color: "var(--text2)", marginBottom: 8 }}>
+            {t("settings.home.hiddenTitles")}: {hiddenCount}
+          </div>
+          <button
+            className="btn btn-secondary"
+            onClick={() => {
+              storage.remove(STORAGE_KEYS.HIDDEN_TITLES);
+              setHiddenCount(0);
+            }}
+          >
+            {t("settings.home.unhideAll")}
+          </button>
+        </div>
+      )}
 
       <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
         <button className="btn btn-primary" onClick={handleSave}>
@@ -2719,6 +2930,11 @@ const SECTION_NAV = [
       "pg",
       "fsk",
       "adults",
+      "mdblist",
+      "imdb",
+      "list",
+      "lists",
+      "api key",
     ],
   },
   {
@@ -2726,7 +2942,6 @@ const SECTION_NAV = [
     labelKey: "settings.nav.playback",
     icon: "▶",
     keywords: [
-      "invidious",
       "trailer",
       "youtube",
       "threshold",
@@ -3574,57 +3789,6 @@ export default function SettingsPage({
     setTimeout(() => setAgeSaved(false), 2000);
   };
 
-  // Invidious
-  const [invidiousBase, setInvidiousBase] = useState(
-    () => storage.get(STORAGE_KEYS.INVIDIOUS_BASE) || DEFAULT_INVIDIOUS_BASE,
-  );
-  const [invidiousStatus, setInvidiousStatus] = useState(null); // null | { ok: bool, msg: string }
-  const [invidiousChecking, setInvidiousChecking] = useState(false);
-  const [invidiousSaved, setInvidiousSaved] = useState(false);
-
-  const checkInvidious = async (baseUrl) => {
-    const clean = (baseUrl || "").trim().replace(/\/$/, "");
-    if (!clean) {
-      setInvidiousStatus({
-        ok: false,
-        msg: t("settings.playback.enterUrl"),
-      });
-      return;
-    }
-    setInvidiousChecking(true);
-    setInvidiousStatus(null);
-    try {
-      const url = `${clean}/api/v1/stats`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
-      if (res.ok) {
-        setInvidiousStatus({
-          ok: true,
-          msg: t("settings.playback.reachable"),
-        });
-      } else {
-        setInvidiousStatus({
-          ok: false,
-          msg: t("settings.playback.serverStatus", { status: res.status }),
-        });
-      }
-    } catch (e) {
-      setInvidiousStatus({
-        ok: false,
-        msg: t("settings.playback.unreachable"),
-      });
-    } finally {
-      setInvidiousChecking(false);
-    }
-  };
-
-  const saveInvidiousBase = () => {
-    const clean = (invidiousBase || "").trim().replace(/\/$/, "");
-    storage.set(STORAGE_KEYS.INVIDIOUS_BASE, clean || DEFAULT_INVIDIOUS_BASE);
-    setInvidiousBase(clean || DEFAULT_INVIDIOUS_BASE);
-    setInvidiousSaved(true);
-    setTimeout(() => setInvidiousSaved(false), 2000);
-  };
-
   // Storage sizes - null = loading, -1 = unavailable, ≥0 = real value
   const [sizes, setSizes] = useState({ cache: null, downloads: null });
 
@@ -3678,17 +3842,41 @@ export default function SettingsPage({
 
   // ── Clean handlers ─────────────────────────────────────────────────────────
 
+  const handleExportDiagnostics = async () => {
+    try {
+      logger.flush();
+      const data = await collectDiagnostics();
+      const blob = new Blob([JSON.stringify(data, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `streambert-diagnostics-${Date.now()}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      return { msg: t("settings.storage.diagnosticsExported") };
+    } catch (error) {
+      logger.error("diagnostics export failed", { message: String(error?.message || error) });
+      return { msg: t("settings.storage.diagnosticsFailed") };
+    }
+  };
+
   const handleClearCache = async () => {
     await clearAppCaches();
+    resetRendererCaches();
     setSizes((prev) => ({ ...prev, cache: 0 }));
     return { msg: t("settings.storage.cacheCleared") };
   };
 
   const handleClearWatchProgress = async () => {
-    storage.remove(STORAGE_KEYS.WATCH_PROGRESS);
-    storage.remove(STORAGE_KEYS.HISTORY);
-    storage.remove(STORAGE_KEYS.WATCHED);
-    if (isElectron) await window.electron.clearWatchData();
+    clearWatchEvents();
+    if (isElectron) {
+      await window.electron.clearWatchData();
+      await window.electron.clearUserState?.();
+    }
     setTimeout(() => window.location.reload(), 800);
     return { msg: t("settings.storage.watchDataCleared") };
   };
@@ -3711,11 +3899,16 @@ export default function SettingsPage({
 
   const handleResetApp = async () => {
     setShowResetConfirm(false);
-    if (isElectron) await window.electron.resetApp();
+    if (isElectron) {
+      await window.electron.resetApp();
+      await window.electron.clearUserState?.();
+    }
     storage.clearAll();
     // Clear non-prefixed localStorage caches
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith("dlDur_")) localStorage.removeItem(key);
+      if (key.startsWith("dlDur_") || key.startsWith("dlTime_")) {
+        localStorage.removeItem(key);
+      }
     }
     window.location.reload();
   };
@@ -3941,6 +4134,8 @@ export default function SettingsPage({
               </div>
             </div>
           </div>
+
+          <MdblistSection />
         </div>
 
         {/* ══════════════════════════════════════════════════════════════════ */}
@@ -3951,101 +4146,6 @@ export default function SettingsPage({
             title={t("settings.groups.playback.title")}
             subtitle={t("settings.groups.playback.subtitle")}
           />
-
-          {/* Invidious */}
-          <div style={{ marginBottom: 40 }}>
-            <div className="settings-section-title">
-              {t("settings.playback.invidiousTitle")}
-            </div>
-            <div
-              style={{
-                fontSize: 13,
-                color: "var(--text3)",
-                marginBottom: 16,
-                lineHeight: 1.6,
-              }}
-            >
-              <Trans
-                i18nKey="settings.playback.invidiousDesc"
-                values={{ defaultBase: DEFAULT_INVIDIOUS_BASE }}
-                components={{
-                  hl: <span style={{ color: "var(--text)", fontWeight: 600 }} />,
-                  code: <code style={{ fontSize: 12 }} />,
-                }}
-              />
-            </div>
-            <div
-              style={{
-                display: "flex",
-                gap: 12,
-                alignItems: "center",
-                flexWrap: "wrap",
-              }}
-            >
-              <input
-                className="apikey-input"
-                style={{ flex: 1, minWidth: 260, marginBottom: 0 }}
-                placeholder={DEFAULT_INVIDIOUS_BASE}
-                value={invidiousBase}
-                onChange={(e) => {
-                  setInvidiousBase(e.target.value);
-                  setInvidiousStatus(null);
-                }}
-              />
-              <button
-                className="btn btn-ghost"
-                disabled={invidiousChecking}
-                onClick={() => checkInvidious(invidiousBase)}
-                style={{ opacity: invidiousChecking ? 0.5 : 1 }}
-              >
-                {invidiousChecking
-                  ? t("settings.playback.checking")
-                  : t("settings.playback.check")}
-              </button>
-              <button className="btn btn-primary" onClick={saveInvidiousBase}>
-                {t("settings.common.save")}
-              </button>
-            </div>
-
-            {invidiousStatus && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  marginTop: 12,
-                }}
-              >
-                <div
-                  style={{
-                    width: 10,
-                    height: 10,
-                    borderRadius: "50%",
-                    flexShrink: 0,
-                    background: invidiousStatus.ok ? "#48c774" : "#ff3860",
-                    boxShadow: invidiousStatus.ok
-                      ? "0 0 6px rgba(72,199,116,0.6)"
-                      : "0 0 6px rgba(255,56,96,0.6)",
-                  }}
-                />
-                <span
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 500,
-                    color: invidiousStatus.ok ? "#48c774" : "#ff3860",
-                  }}
-                >
-                  {invidiousStatus.msg}
-                </span>
-              </div>
-            )}
-
-            {invidiousSaved && (
-              <div style={{ marginTop: 10, fontSize: 13, color: "#48c774" }}>
-                {t("settings.common.savedCheck")}
-              </div>
-            )}
-          </div>
 
           <Divider />
 
@@ -4545,6 +4645,18 @@ export default function SettingsPage({
                 buttonLabel={t("settings.storage.clearCacheBtn")}
                 onAction={handleClearCache}
                 sizeLabel={formatBytes(sizes.cache)}
+              />
+            </div>
+
+            <div style={{ height: 1, background: "var(--border)" }} />
+
+            {/* Diagnostics */}
+            <div style={{ padding: "22px 24px" }}>
+              <CleanRow
+                title={t("settings.storage.diagnosticsTitle")}
+                description={t("settings.storage.diagnosticsDesc")}
+                buttonLabel={t("settings.storage.diagnosticsBtn")}
+                onAction={handleExportDiagnostics}
               />
             </div>
 

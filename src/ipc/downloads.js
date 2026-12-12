@@ -177,6 +177,64 @@ function downloadSubtitleFile(url, destPath) {
 
 // ── IPC registration ──────────────────────────────────────────────────────────
 
+
+// ── Path guard ───────────────────────────────────────────────────────────────
+// `open-path`, `show-in-folder`, `file-exists` and `scan-directory` accepted
+// any string from the renderer, which turns a renderer compromise into
+// arbitrary filesystem probing. Paths are now confined to the directories the
+// app manages: the download folder, userData and the OS temp folder.
+const fsPath = require("fs");
+
+function allowedRoots() {
+  const { app } = require("electron");
+  const roots = new Set();
+  try {
+    roots.add(fsPath.realpathSync(app.getPath("userData")));
+  } catch {}
+  try {
+    roots.add(fsPath.realpathSync(app.getPath("downloads")));
+  } catch {}
+  try {
+    roots.add(fsPath.realpathSync(os.tmpdir()));
+  } catch {}
+  // Every folder the app has already written a download into.
+  for (const entry of downloads) {
+    for (const candidate of [entry.downloadPath, entry.filePath]) {
+      if (!candidate) continue;
+      const folder = path.dirname(candidate);
+      try {
+        roots.add(fsPath.realpathSync(folder));
+      } catch {}
+    }
+  }
+  return [...roots];
+}
+
+/** Resolve a path and confirm it stays inside one of the allowed roots. */
+function safePath(candidate) {
+  if (typeof candidate !== "string" || !candidate) return null;
+  if (candidate.includes("\u0000")) return null;
+  let real;
+  try {
+    real = fsPath.realpathSync(candidate);
+  } catch {
+    // Non-existent paths can still be probed: resolve the parent instead.
+    const parent = path.dirname(candidate);
+    try {
+      real = path.join(fsPath.realpathSync(parent), path.basename(candidate));
+    } catch {
+      return null;
+    }
+  }
+  const roots = allowedRoots();
+  const normalized = path.resolve(real);
+  return roots.some(
+    (root) => normalized === root || normalized.startsWith(root + path.sep),
+  )
+    ? normalized
+    : null;
+}
+
 function register(getMainWindow) {
   _getMainWindow = getMainWindow;
 
@@ -599,8 +657,10 @@ function register(getMainWindow) {
           if (code === 0 && downloads[idx].filePath) {
             try {
               const ext = path.extname(downloads[idx].filePath) || ".mp4";
+              // eslint-disable-next-line no-control-regex -- stripping control characters is the point
+              const UNSAFE_FILENAME_CHARS = /[<>:"/\\|?*\x00-\x1f]/g;
               const safeName = name
-                .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
+                .replace(UNSAFE_FILENAME_CHARS, "")
                 .replace(/\s+/g, " ")
                 .trim();
               if (safeName) {
@@ -792,13 +852,17 @@ function register(getMainWindow) {
   });
 
   ipcMain.handle("show-in-folder", (_, filePath) => {
-    if (filePath && fs.existsSync(filePath)) shell.showItemInFolder(filePath);
-    else shell.openPath(path.dirname(filePath || ""));
+    const safe = safePath(filePath);
+    if (!safe) return;
+    if (fs.existsSync(safe)) shell.showItemInFolder(safe);
+    else shell.openPath(path.dirname(safe));
   });
 
   ipcMain.handle("file-exists", (_, filePath) => {
+    const safe = safePath(filePath);
+    if (!safe) return false;
     try {
-      return fs.existsSync(filePath);
+      return fs.existsSync(safe);
     } catch {
       return false;
     }
@@ -823,18 +887,20 @@ function register(getMainWindow) {
     } catch {}
   });
   ipcMain.handle("open-path", (_, filePath) => {
+    const safe = safePath(filePath);
+    if (!safe) return;
     // If the path points to a file (e.g. an .asar archive or an executable),
     // open its containing folder instead so the OS file manager actually shows something
     try {
-      const stat = fs.statSync(filePath);
+      const stat = fs.statSync(safe);
       if (stat.isDirectory()) {
-        shell.openPath(filePath);
+        shell.openPath(safe);
       } else {
-        shell.showItemInFolder(filePath);
+        shell.showItemInFolder(safe);
       }
     } catch {
       // Path doesn't exist or stat failed
-      shell.openPath(filePath);
+      shell.openPath(safe);
     }
   });
   ipcMain.handle("get-install-path", () => {
@@ -851,7 +917,8 @@ function register(getMainWindow) {
 
   ipcMain.handle("scan-directory", (_, folderPath) => {
     try {
-      if (!folderPath || !fs.existsSync(folderPath)) return [];
+      const safe = safePath(folderPath);
+      if (!safe || !fs.existsSync(safe)) return [];
       const VIDEO_EXTS = [
         ".mp4",
         ".mkv",

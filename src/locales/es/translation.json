@@ -3,7 +3,9 @@
     "close": "",
     "save": "",
     "movie": "",
-    "series": ""
+    "series": "",
+    "previous": "",
+    "next": ""
   },
   "sidebar": {
     "back": "",
@@ -19,18 +21,53 @@
   "library": {
     "title": "",
     "subtitle": "",
-    "continueWatching": "",
     "watchlist": "",
-    "watchHistory": "",
     "removeFromHistory": "",
-    "emptyTitle": "",
-    "emptyText": "",
     "sort": {
       "manual": "",
       "title": "",
       "rating": "",
       "year": ""
-    }
+    },
+    "tabs": {
+      "history": "",
+      "continue": "",
+      "watchlist": "",
+      "watched": ""
+    },
+    "filters": {
+      "all": "",
+      "series": "",
+      "movies": "",
+      "documentaries": ""
+    },
+    "searchPlaceholder": "",
+    "noMatches": "",
+    "episodesWatched": "",
+    "empty": {
+      "history": {
+        "title": "",
+        "text": ""
+      },
+      "continue": {
+        "title": "",
+        "text": ""
+      },
+      "watchlist": {
+        "title": "",
+        "text": ""
+      },
+      "watched": {
+        "title": "",
+        "text": ""
+      }
+    },
+    "browse": "",
+    "clearFilters": "",
+    "lastEpisode": "",
+    "openLatest": "",
+    "markUnwatched": "",
+    "untitled": ""
   },
   "blocked": {
     "title": "",
@@ -211,14 +248,6 @@
       "maxAge": ""
     },
     "playback": {
-      "enterUrl": "",
-      "reachable": "",
-      "serverStatus": "",
-      "unreachable": "",
-      "invidiousTitle": "",
-      "invidiousDesc": "",
-      "checking": "",
-      "check": "",
       "thresholdTitle": "",
       "thresholdDesc": "",
       "seconds": "",
@@ -498,7 +527,8 @@
     "toast": {
       "controllerConnected": "",
       "removedFromWatchlist": "",
-      "addedToWatchlist": ""
+      "addedToWatchlist": "",
+      "removedFromContinueWatching": ""
     },
     "apiStatus": {
       "invalidToken": "",
@@ -708,6 +738,7 @@
   "movie": {
     "localPlayerFailed": "",
     "notFoundOnHiAnime": "",
+    "notFoundOnSource": "",
     "genericError": "",
     "runtimeMin": "",
     "inappropriateAge": "",
@@ -769,12 +800,11 @@
   "mediaCard": {
     "noImage": "",
     "unreleased": "",
-    "badgeSoon": "",
-    "badgeAnime": "",
-    "badgeTV": "",
-    "badgeHD": "",
     "markWatched": "",
-    "markUnwatched": ""
+    "markUnwatched": "",
+    "removeFromContinue": "",
+    "anime": "",
+    "moreActions": ""
   },
   "trending": {
     "ageRestricted": "",
@@ -786,21 +816,19 @@
     "goTo": ""
   },
   "cast": {
-    "ariaLabel": "",
-    "title": "",
     "creators": "",
     "directors": "",
     "writers": "",
     "cast": "",
-    "empty": ""
+    "showAll": "",
+    "showLess": "",
+    "more": ""
   },
   "trailer": {
-    "loading": "",
-    "allFailed": "",
-    "trying": "",
-    "officialTrailer": "",
-    "openInBrowserTitle": "",
-    "openInBrowser": ""
+    "title": "",
+    "openOnYouTube": "",
+    "embedBlocked": "",
+    "slowHint": ""
   },
   "hianimeLoader": {
     "lookingUpMovie": "",
@@ -910,6 +938,7 @@
     "errors": {
       "localPlayerFailed": "",
       "episodeNotFound": "",
+      "notFoundOnSource": "",
       "generic": "",
       "trySourceOrDub": "",
       "resolveIdFailed": "",
@@ -970,5 +999,96 @@
       "downloadingClickView": "",
       "downloadedClickView": ""
     }
+  },
+  "sources": {
+    "groups": {
+      "arabic": "",
+      "anime": "",
+      "foreign": ""
+    },
+    "resolving": "",
+    "steps": {
+      "search": "",
+      "match": "",
+      "episodes": "",
+      "stream": "",
+      "player": ""
+    },
+    "picker": {
+      "title": "",
+      "hint": "",
+      "cancel": "",
+      "season": "Temporada {{number}}"
+    },
+    "unavailable": "Este servidor no está disponible ahora",
+    "embedwave": {
+      "title": "Elegir un servidor",
+      "hint": "Cada proveedor que respondió para este título, con su mejor archivo.",
+      "sourceHint": "Elige el archivo para reproducir. La app lo comprueba antes de empezar.",
+      "loading": "Buscando servidores…",
+      "loadingSources": "Leyendo los archivos de este servidor…",
+      "noProviders": "Ningún servidor respondió para este título.",
+      "noSources": "Este servidor no tiene ningún archivo reproducible.",
+      "loadFailed": "No se pudieron leer los archivos de este servidor.",
+      "unavailable": "No disponible",
+      "timedOut": "Tiempo agotado",
+      "skipped": "Sin tiempo",
+      "failed": "Falló",
+      "pending": "Comprobando…",
+      "files_one": "{{count}} archivo",
+      "files_other": "{{count}} archivos",
+      "latency": "{{ms}} ms",
+      "pinned": "Fijado",
+      "remember": "Recordar para esta serie",
+      "back": "Atrás",
+      "forget": "Olvidar mi elección",
+      "needsProviderPlayer": "Necesita el reproductor del proveedor",
+      "unsupportedFormat": "Un formato que el reproductor de la app no puede reproducir",
+      "embedOnly": "Un reproductor incrustado, no un flujo",
+      "stream": "Flujo",
+      "servers": "Servidores",
+      "nowPlaying": "Reproduciendo: {{server}}",
+      "playing": "En reproducción",
+      "answered": "{{done}} de {{total}} servidores respondieron",
+      "stages": {
+        "search": "Buscando el mejor servidor…",
+        "opening": "Abriendo {{server}}…",
+        "player": "Iniciando el reproductor…"
+      }
+    }
+  },
+  "detail": {
+    "moreLikeThis": ""
+  },
+  "discover": {
+    "builder": {
+      "mdblistKeyMissing": "",
+      "catalogFallback": "",
+      "catalogFallbackLimit": "",
+      "catalogLimit": ""
+    }
+  },
+  "continue": {
+    "watchedPercent": ""
+  },
+  "playerSubtitles": {
+    "title": "Subtítulos",
+    "button": "Subtítulos",
+    "serverSubs": "Subtítulos del servidor",
+    "on": "Activados",
+    "off": "Desactivados",
+    "language": "Idioma de los subtítulos",
+    "search": "Buscar",
+    "searching": "Buscando…",
+    "loading": "Cargando…",
+    "hideMachine": "Ocultar traducciones de IA o automáticas",
+    "hint": "Busca un subtítulo para este episodio.",
+    "none": "No se encontraron subtítulos para este idioma.",
+    "noKey": "No hay clave de API de subtítulos configurada.",
+    "openSettings": "Abrir Ajustes → Subtítulos",
+    "pipNote": "Los subtítulos de la app no se muestran en la ventana emergente.",
+    "offset": "Desfase de sincronización",
+    "reset": "Restablecer",
+    "remove": "Quitar"
   }
 }

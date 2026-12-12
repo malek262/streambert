@@ -74,6 +74,65 @@ contextBridge.exposeInMainWorld("electron", {
   },
   debugHiAnime: (args) => ipcRenderer.invoke("debug-hianime", args),
 
+  // title-resolved (Arabic / general) providers
+  resolveArabicSource: (args) => ipcRenderer.invoke("resolve-arabic-source", args),
+  listArabicEpisodes: (args) =>
+    ipcRenderer.invoke("list-arabic-episodes", args),
+  setArabicPlayerVideo: (args) =>
+    ipcRenderer.invoke("set-arabic-player-video", args),
+  // Drop a local player page that will never be shown (the title changed
+  // while its stream was being prepared).
+  closeArabicPlayer: (token) =>
+    ipcRenderer.invoke("close-arabic-player", token),
+  // host-level probe of an embed provider's origin (DNS / TLS / 5xx only)
+  checkSourceHealth: (url) => ipcRenderer.invoke("check-source-health", { url }),
+  // native EmbedWave resolver (provider catalog, ranked files, verified stream)
+  resolveEmbedwaveSource: (args) =>
+    ipcRenderer.invoke("resolve-embedwave-source", args),
+  // one provider answered: { type: "providers" | "provider", providers | provider }
+  onEmbedwaveProgress: (cb) => {
+    const h = (_, data) => cb(data);
+    ipcRenderer.on("embedwave-progress", h);
+    return () => ipcRenderer.removeListener("embedwave-progress", h);
+  },
+  // Live TV has a fixed metadata API and loads only published embeds.
+  listIptvSources: () => ipcRenderer.invoke("iptv-sources"),
+  listIptvChannels: (source) => ipcRenderer.invoke("iptv-channels", source),
+  getIptvLanguages: (source) => ipcRenderer.invoke("iptv-languages", source),
+  // The viewer's own M3U playlists: the guide, its filters and the favourites
+  // list work on them exactly as they do on the public guide.
+  listIptvCustomPlaylists: () => ipcRenderer.invoke("iptv-custom-list"),
+  listIptvCustomChannels: (id) => ipcRenderer.invoke("iptv-custom-channels", id),
+  addIptvCustomPlaylist: (args) => ipcRenderer.invoke("iptv-custom-add", args),
+  removeIptvCustomPlaylist: (id) => ipcRenderer.invoke("iptv-custom-remove", id),
+  refreshIptvCustomPlaylist: (id) => ipcRenderer.invoke("iptv-custom-refresh", id),
+  getIptvCustomLanguages: (id) => ipcRenderer.invoke("iptv-custom-languages", id),
+  pickIptvCustomFile: () => ipcRenderer.invoke("iptv-custom-pick-file"),
+  playIptvCustomChannel: (args) => ipcRenderer.invoke("iptv-custom-play", args),
+  // lookup stages: "search" | "match" | "episodes" | "stream"
+  onArabicProgress: (cb) => {
+    const h = (_, data) => cb(data?.stage, data?.sourceId);
+    ipcRenderer.on("arabic-progress", h);
+    return () => ipcRenderer.removeListener("arabic-progress", h);
+  },
+  // the origin rejected the media request (expired / IP-bound token)
+  onArabicStreamExpired: (cb) => {
+    const h = (_, data) => cb(data);
+    ipcRenderer.on("arabic-stream-expired", h);
+    return () => ipcRenderer.removeListener("arabic-stream-expired", h);
+  },
+
+  // MDBList (lists, ratings, catalog). Runs in the main process so responses
+  // are cached on disk and the daily request budget is respected.
+  mdblistCall: (op, args, apiKey) =>
+    ipcRenderer.invoke("mdblist-call", { op, args, apiKey }),
+  mdblistQuota: () => ipcRenderer.invoke("mdblist-quota"),
+  mdblistClearCache: () => ipcRenderer.invoke("mdblist-clear-cache"),
+
+  // IMDb (main-process GraphQL client)
+  imdbCall: (op, args) => ipcRenderer.invoke("imdb-call", { op, args }),
+  imdbClearCache: () => ipcRenderer.invoke("imdb-clear-cache"),
+
   // App version (from package.json via Electron)
   getAppVersion: () => ipcRenderer.invoke("get-app-version"),
 
@@ -92,6 +151,26 @@ contextBridge.exposeInMainWorld("electron", {
   },
   offWebviewLeaveFullscreen: (h) =>
     ipcRenderer.removeListener("webview-leave-fullscreen", h),
+  // The guest asks the app to enter / leave fullscreen (fullscreen bridge)
+  onWebviewFullscreenRequest: (cb) => {
+    const h = (_, data) => cb(data);
+    ipcRenderer.on("webview-fullscreen-request", h);
+    return h;
+  },
+  offWebviewFullscreenRequest: (h) =>
+    ipcRenderer.removeListener("webview-fullscreen-request", h),
+  // Tell the guest's frames what the host's fullscreen state is
+  syncGuestFullscreen: (args) =>
+    ipcRenderer.invoke("sync-guest-fullscreen", args),
+  // The window itself, when the host page cannot fullscreen its own element
+  setWindowFullscreen: (on) => ipcRenderer.invoke("set-window-fullscreen", { on }),
+  onWindowFullscreenChanged: (cb) => {
+    const h = (_, data) => cb(data);
+    ipcRenderer.on("window-fullscreen-changed", h);
+    return h;
+  },
+  offWindowFullscreenChanged: (h) =>
+    ipcRenderer.removeListener("window-fullscreen-changed", h),
 
   // Block stats
   onBlockedUpdate: (cb) => {
@@ -119,12 +198,34 @@ contextBridge.exposeInMainWorld("electron", {
   clearAppCache: () => ipcRenderer.invoke("clear-app-cache"),
   queryVideoProgress: (webContentsId) =>
     ipcRenderer.invoke("query-video-progress", webContentsId),
+  // Seek the embed player's <video> (nested frames included)
+  seekVideoProgress: (args) => ipcRenderer.invoke("seek-video-progress", args),
+  // Playback clock of the provider's <video>, for the app's subtitle layer
+  readVideoTime: (webContentsId) =>
+    ipcRenderer.invoke("read-video-time", webContentsId),
+  // Switch the provider's own captions off / on (every frame of the player)
+  setProviderCaptions: (args) =>
+    ipcRenderer.invoke("set-provider-captions", args),
+  // The subtitle tracks the provider's own player ships for this file
+  listProviderCaptions: (args) =>
+    ipcRenderer.invoke("list-provider-captions", args),
+  selectProviderCaption: (args) =>
+    ipcRenderer.invoke("select-provider-caption", args),
+  // User-data mirror (survives a full or wiped localStorage)
+  loadUserState: () => ipcRenderer.invoke("load-user-state"),
+  saveUserState: (data) => ipcRenderer.invoke("save-user-state", data),
+  clearUserState: () => ipcRenderer.invoke("clear-user-state"),
+  // Local diagnostics log (never leaves the machine)
+  writeLog: (entries) => ipcRenderer.invoke("write-log", entries),
+  readLog: (limit) => ipcRenderer.invoke("read-log", limit),
+  clearLog: () => ipcRenderer.invoke("clear-log"),
   clearWatchData: () => ipcRenderer.invoke("clear-watch-data"),
   deleteAllDownloads: () => ipcRenderer.invoke("delete-all-downloads"),
   resetApp: () => ipcRenderer.invoke("reset-app"),
   // Subtitles
   searchSubtitles: (args) => ipcRenderer.invoke("search-subtitles", args),
   getSubtitleUrl: (args) => ipcRenderer.invoke("get-subtitle-url", args),
+  fetchSubtitleText: (args) => ipcRenderer.invoke("fetch-subtitle-text", args),
   downloadSubtitlesForFile: (args) =>
     ipcRenderer.invoke("download-subtitles-for-file", args),
   deleteSubtitleFile: (args) =>

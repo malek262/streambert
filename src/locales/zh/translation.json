@@ -3,7 +3,9 @@
     "close": "",
     "save": "",
     "movie": "",
-    "series": ""
+    "series": "",
+    "previous": "",
+    "next": ""
   },
   "sidebar": {
     "back": "",
@@ -19,18 +21,53 @@
   "library": {
     "title": "",
     "subtitle": "",
-    "continueWatching": "",
     "watchlist": "",
-    "watchHistory": "",
     "removeFromHistory": "",
-    "emptyTitle": "",
-    "emptyText": "",
     "sort": {
       "manual": "",
       "title": "",
       "rating": "",
       "year": ""
-    }
+    },
+    "tabs": {
+      "history": "",
+      "continue": "",
+      "watchlist": "",
+      "watched": ""
+    },
+    "filters": {
+      "all": "",
+      "series": "",
+      "movies": "",
+      "documentaries": ""
+    },
+    "searchPlaceholder": "",
+    "noMatches": "",
+    "episodesWatched": "",
+    "empty": {
+      "history": {
+        "title": "",
+        "text": ""
+      },
+      "continue": {
+        "title": "",
+        "text": ""
+      },
+      "watchlist": {
+        "title": "",
+        "text": ""
+      },
+      "watched": {
+        "title": "",
+        "text": ""
+      }
+    },
+    "browse": "",
+    "clearFilters": "",
+    "lastEpisode": "",
+    "openLatest": "",
+    "markUnwatched": "",
+    "untitled": ""
   },
   "blocked": {
     "title": "",
@@ -211,14 +248,6 @@
       "maxAge": ""
     },
     "playback": {
-      "enterUrl": "",
-      "reachable": "",
-      "serverStatus": "",
-      "unreachable": "",
-      "invidiousTitle": "",
-      "invidiousDesc": "",
-      "checking": "",
-      "check": "",
       "thresholdTitle": "",
       "thresholdDesc": "",
       "seconds": "",
@@ -498,7 +527,8 @@
     "toast": {
       "controllerConnected": "",
       "removedFromWatchlist": "",
-      "addedToWatchlist": ""
+      "addedToWatchlist": "",
+      "removedFromContinueWatching": ""
     },
     "apiStatus": {
       "invalidToken": "",
@@ -708,6 +738,7 @@
   "movie": {
     "localPlayerFailed": "",
     "notFoundOnHiAnime": "",
+    "notFoundOnSource": "",
     "genericError": "",
     "runtimeMin": "",
     "inappropriateAge": "",
@@ -769,12 +800,11 @@
   "mediaCard": {
     "noImage": "",
     "unreleased": "",
-    "badgeSoon": "",
-    "badgeAnime": "",
-    "badgeTV": "",
-    "badgeHD": "",
     "markWatched": "",
-    "markUnwatched": ""
+    "markUnwatched": "",
+    "removeFromContinue": "",
+    "anime": "",
+    "moreActions": ""
   },
   "trending": {
     "ageRestricted": "",
@@ -786,21 +816,19 @@
     "goTo": ""
   },
   "cast": {
-    "ariaLabel": "",
-    "title": "",
     "creators": "",
     "directors": "",
     "writers": "",
     "cast": "",
-    "empty": ""
+    "showAll": "",
+    "showLess": "",
+    "more": ""
   },
   "trailer": {
-    "loading": "",
-    "allFailed": "",
-    "trying": "",
-    "officialTrailer": "",
-    "openInBrowserTitle": "",
-    "openInBrowser": ""
+    "title": "",
+    "openOnYouTube": "",
+    "embedBlocked": "",
+    "slowHint": ""
   },
   "hianimeLoader": {
     "lookingUpMovie": "",
@@ -910,6 +938,7 @@
     "errors": {
       "localPlayerFailed": "",
       "episodeNotFound": "",
+      "notFoundOnSource": "",
       "generic": "",
       "trySourceOrDub": "",
       "resolveIdFailed": "",
@@ -970,5 +999,96 @@
       "downloadingClickView": "",
       "downloadedClickView": ""
     }
+  },
+  "sources": {
+    "groups": {
+      "arabic": "",
+      "anime": "",
+      "foreign": ""
+    },
+    "resolving": "",
+    "steps": {
+      "search": "",
+      "match": "",
+      "episodes": "",
+      "stream": "",
+      "player": ""
+    },
+    "picker": {
+      "title": "",
+      "hint": "",
+      "cancel": "",
+      "season": "第 {{number}} 季"
+    },
+    "unavailable": "该服务器当前不可用",
+    "embedwave": {
+      "title": "选择服务器",
+      "hint": "为该标题返回结果的每个提供商，以及它提供的最佳文件。",
+      "sourceHint": "选择要播放的文件。应用会在开始前检查它。",
+      "loading": "正在查找服务器…",
+      "loadingSources": "正在读取该服务器的文件…",
+      "noProviders": "没有服务器为该标题返回结果。",
+      "noSources": "该服务器没有可播放的文件。",
+      "loadFailed": "无法读取该服务器的文件。",
+      "unavailable": "不可用",
+      "timedOut": "超时",
+      "skipped": "时间不足",
+      "failed": "失败",
+      "pending": "检查中…",
+      "files_one": "{{count}} 个文件",
+      "files_other": "{{count}} 个文件",
+      "latency": "{{ms}} 毫秒",
+      "pinned": "已固定",
+      "remember": "为本剧记住",
+      "back": "返回",
+      "forget": "忘记我的选择",
+      "needsProviderPlayer": "需要提供商自己的播放器",
+      "unsupportedFormat": "应用播放器无法播放的格式",
+      "embedOnly": "嵌入式播放器，不是流",
+      "stream": "流",
+      "servers": "服务器",
+      "nowPlaying": "正在播放：{{server}}",
+      "playing": "播放中",
+      "answered": "已有 {{done}} / {{total}} 个服务器响应",
+      "stages": {
+        "search": "正在查找最佳服务器…",
+        "opening": "正在打开 {{server}}…",
+        "player": "正在启动播放器…"
+      }
+    }
+  },
+  "detail": {
+    "moreLikeThis": ""
+  },
+  "discover": {
+    "builder": {
+      "mdblistKeyMissing": "",
+      "catalogFallback": "",
+      "catalogFallbackLimit": "",
+      "catalogLimit": ""
+    }
+  },
+  "continue": {
+    "watchedPercent": ""
+  },
+  "playerSubtitles": {
+    "title": "字幕",
+    "button": "字幕",
+    "serverSubs": "服务器字幕",
+    "on": "开",
+    "off": "关",
+    "language": "字幕语言",
+    "search": "搜索",
+    "searching": "搜索中…",
+    "loading": "加载中…",
+    "hideMachine": "隐藏 AI / 机器翻译",
+    "hint": "为这一集搜索字幕。",
+    "none": "未找到该语言的字幕。",
+    "noKey": "未设置字幕 API 密钥。",
+    "openSettings": "打开设置 → 字幕",
+    "pipNote": "弹出窗口中不显示应用字幕。",
+    "offset": "同步偏移",
+    "reset": "重置",
+    "remove": "移除"
   }
 }

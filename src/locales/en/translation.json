@@ -3,7 +3,12 @@
     "close": "Close",
     "save": "Save",
     "movie": "Movie",
-    "series": "Series"
+    "series": "Series",
+    "previous": "Previous",
+    "next": "Next",
+    "back": "Back",
+    "confirm": "Confirm",
+    "cancel": "Cancel"
   },
   "sidebar": {
     "back": "Back (Ctrl+Z)",
@@ -20,17 +25,61 @@
   "library": {
     "title": "My Library",
     "subtitle": "Watch history, progress, and saved titles",
-    "continueWatching": "Continue Watching",
     "watchlist": "Watchlist ({{count}})",
-    "watchHistory": "Watch History",
     "removeFromHistory": "Remove from history",
-    "emptyTitle": "Nothing here yet",
-    "emptyText": "Start watching a movie or series and your history will appear here.",
     "sort": {
       "manual": "Custom order",
       "title": "A-Z",
       "rating": "Top rated",
       "year": "Newest first"
+    },
+    "tabs": {
+      "history": "History",
+      "continue": "Continue Watching",
+      "watchlist": "Watchlist",
+      "watched": "Watched"
+    },
+    "filters": {
+      "all": "All",
+      "series": "Series",
+      "movies": "Movies",
+      "documentaries": "Documentaries"
+    },
+    "searchPlaceholder": "Search your history…",
+    "noMatches": "Nothing in your history matches that.",
+    "episodesWatched": "{{count}} episodes watched",
+    "empty": {
+      "history": {
+        "title": "Nothing watched yet",
+        "text": "Everything you watch appears here, grouped by title."
+      },
+      "continue": {
+        "title": "Nothing in progress",
+        "text": "Start a movie or an episode and it waits for you here."
+      },
+      "watchlist": {
+        "title": "Your watchlist is empty",
+        "text": "Save a title from its page to keep it here."
+      },
+      "watched": {
+        "title": "Nothing marked as watched",
+        "text": "Mark a title as watched from its card menu or its page and it collects here."
+      }
+    },
+    "browse": "Browse trending",
+    "clearFilters": "Clear filters",
+    "lastEpisode": "S{{season}} · E{{episode}}",
+    "openLatest": "Open latest episode",
+    "markUnwatched": "Mark as unwatched",
+    "untitled": "Untitled",
+    "clearHistory": "Clear history",
+    "clearHistoryConfirm": "Remove every title from your history? Watched marks are removed too.",
+    "historyDisabled": "Watch history is turned off in Settings, so nothing is recorded here.",
+    "searchAll": "Search your library…",
+    "status": {
+      "all": "Any state",
+      "completed": "Completed",
+      "watching": "Watching"
     }
   },
   "blocked": {
@@ -97,12 +146,43 @@
       "carousel": "Carousel",
       "carouselDesc": "Scrollable spotlight with featured poster",
       "grid": "⊞ Grid",
-      "gridDesc": "Compact grid of all items",
+      "gridDesc": "Two full rows per shelf, no half-empty rows",
       "hideRow": "Hide row",
       "showRow": "Show row",
       "save": "Save Layout",
       "resetDefaults": "Reset defaults",
-      "unsaved": "Unsaved changes"
+      "unsaved": "Unsaved changes",
+      "addRow": "Add row",
+      "removeRow": "Remove row",
+      "removed": "Row removed",
+      "restoreDefaults": "Restore defaults",
+      "addDialogTitle": "Add a row",
+      "addTabMyLists": "My lists",
+      "addTabTop": "Top lists",
+      "addTabSearch": "Search lists",
+      "addTabUrl": "List URL",
+      "addTabExternal": "Imported lists",
+      "searchPlaceholder": "Search public lists…",
+      "urlPlaceholder": "https://mdblist.com/lists/user/list-name or user/list-name",
+      "urlHint": "Public lists work without an API key. Your own lists need an MDBList API key.",
+      "addButton": "Add",
+      "cancel": "Cancel",
+      "noLists": "No lists found",
+      "needsKey": "Add an MDBList API key to load your lists.",
+      "itemsCount": "{{count}} items",
+      "customBadge": "MDBList",
+      "builtinBadge": "Built-in",
+      "genreBadge": "Genre",
+      "editRow": "Rename row",
+      "mixed": "Movies + Series",
+      "addTabImdb": "IMDb",
+      "imdbPlaceholder": "https://www.imdb.com/list/ls025718406/ or a search term",
+      "imdbHint": "Paste a public IMDb list URL, or type any words to build a row from IMDb search.",
+      "imdbType": {
+        "mixed": "Movies & Series",
+        "movie": "Movies",
+        "tv": "Series"
+      }
     },
     "backup": {
       "onStart": "On App Start",
@@ -214,14 +294,6 @@
       "maxAge": "Maximum Allowed Age Rating"
     },
     "playback": {
-      "enterUrl": "Please enter a URL first.",
-      "reachable": "Instance reachable and responding.",
-      "serverStatus": "Server responded with status {{status}}.",
-      "unreachable": "Could not reach instance. Check the URL or try another.",
-      "invidiousTitle": "Invidious Instance",
-      "invidiousDesc": "Trailers are played via <hl>Invidious</hl>, a privacy-friendly YouTube frontend. Your configured instance is tried first; if it fails, the app automatically falls back through a list of known working instances. The default is <code>{{defaultBase}}</code>. The instance must have its API enabled (<code>/api/v1/stats</code> reachable).",
-      "checking": "Checking…",
-      "check": "Check",
       "thresholdTitle": "Auto-Watched Threshold",
       "thresholdDesc": "A movie or episode is automatically marked as <ok>Watched ✓</ok> when the remaining time drops to this value or below. Set between 1 and 300 seconds.",
       "seconds": "seconds",
@@ -324,7 +396,12 @@
       "couldNotDelete": "({{errors}} could not be deleted)",
       "resetApp": "Reset App",
       "irreversible": "Irreversible",
-      "resetDesc": "Completely resets Streambert to factory defaults, clears all settings, API Token, saved library, watch history/progress, and all cached data. Your downloaded video files will not be touched."
+      "resetDesc": "Completely resets Streambert to factory defaults, clears all settings, API Token, saved library, watch history/progress, and all cached data. Your downloaded video files will not be touched.",
+      "diagnosticsTitle": "Diagnostics",
+      "diagnosticsDesc": "Export a local log of recent errors and storage usage. Nothing is uploaded.",
+      "diagnosticsBtn": "Export diagnostics",
+      "diagnosticsExported": "Diagnostics exported",
+      "diagnosticsFailed": "Diagnostics could not be exported"
     },
     "appearance": {
       "title": "Appearance",
@@ -407,6 +484,35 @@
       "home": "🏠  Home",
       "history": "🕐  Library / History",
       "downloads": "⬇  Downloads"
+    },
+    "mdblist": {
+      "title": "MDBList",
+      "description": "MDBList adds curated and personal list rows, IMDb ratings on every card, and an IMDb-driven catalog in Discover. Public lists work without a key; ratings, your own lists and the catalog need one (free plan: 1000 requests per day).",
+      "apiKey": "API key",
+      "placeholder": "Paste your MDBList API key",
+      "save": "Save key",
+      "remove": "Remove key",
+      "saved": "Key saved",
+      "verifying": "Checking…",
+      "valid": "Connected as {{username}}",
+      "invalid": "This key was rejected by MDBList",
+      "getKey": "Get a key at mdblist.com/preferences",
+      "quota": "{{remaining}} of {{limit}} requests left today",
+      "quotaUnknown": "Request usage appears after the first call",
+      "clearCache": "Clear MDBList cache",
+      "cacheCleared": "Cache cleared",
+      "rowsTitle": "List rows",
+      "rowsDescription": "Rows below are added to Home. Reorder or hide them in Home Page Layout."
+    },
+    "home": {
+      "hideWatched": {
+        "watched": "Titles marked watched",
+        "started": "Anything already played",
+        "off": "Nothing"
+      },
+      "hideWatchedDesc": "Choose what Home, Discover and Search leave out.",
+      "hiddenTitles": "Hidden titles",
+      "unhideAll": "Show all again"
     }
   },
   "closeConfirm": {
@@ -501,7 +607,10 @@
     "toast": {
       "controllerConnected": "Controller connected",
       "removedFromWatchlist": "Removed from watchlist",
-      "addedToWatchlist": "Added to watchlist"
+      "addedToWatchlist": "Added to watchlist",
+      "removedFromContinueWatching": "Removed from Continue Watching",
+      "hiddenFromHome": "Hidden from Home",
+      "historyCleared": "Watch history cleared"
     },
     "apiStatus": {
       "invalidToken": "Your TMDB token is invalid, not set or has been revoked. Movies and shows won't load.",
@@ -524,6 +633,10 @@
     "discord": {
       "movie": "Movie",
       "series": "Series"
+    },
+    "storage": {
+      "quotaExceeded": "Storage is full: \"{{key}}\" could not be saved. Caches were cleared; consider exporting a backup.",
+      "writeFailed": "\"{{key}}\" could not be saved."
     }
   },
   "utils": {
@@ -711,6 +824,7 @@
   "movie": {
     "localPlayerFailed": "Failed to start local player",
     "notFoundOnHiAnime": "Movie not found on HiAnime",
+    "notFoundOnSource": "Movie not found on this source",
     "genericError": "Error",
     "runtimeMin": "{{runtime}} min",
     "inappropriateAge": "Inappropriate for your age setting",
@@ -764,7 +878,25 @@
       "koreanTopCinema": "Korean Cinema: Top Rated",
       "koreanDrama": "K-Drama: Popular",
       "koreanRomance": "K-Drama: Romance",
-      "koreanCrime": "K-Drama: Crime & Mystery"
+      "koreanCrime": "K-Drama: Crime & Mystery",
+      "genreActionMovies": "Action & Adventure Movies",
+      "genreThrillerMovies": "Thrillers",
+      "genreHorrorMovies": "Horror",
+      "genreComedyMovies": "Comedies",
+      "genreSciFiMovies": "Sci-Fi & Fantasy Movies",
+      "genreAnimationMovies": "Animated Movies",
+      "genreDocumentaryMovies": "Documentaries",
+      "genreActionTv": "Action & Adventure Series",
+      "genreCrimeTv": "Crime & Mystery Series",
+      "genreComedyTv": "Comedy Series",
+      "genreSciFiTv": "Sci-Fi & Fantasy Series",
+      "genreAnimationTv": "Animated Series",
+      "top10": "Top 10 Today",
+      "imdbTopMovies": "IMDb Top 250 Movies",
+      "imdbTopShows": "IMDb Top 250 Series",
+      "imdbPopularMovies": "IMDb Most Popular Movies",
+      "imdbPopularShows": "IMDb Most Popular Series",
+      "top10Hint": "Trending today, best rated first"
     },
     "offline": {
       "title": "No internet connection",
@@ -773,7 +905,13 @@
     },
     "heroType": "Trending · Movie",
     "watchNow": "Watch Now",
-    "moreInfo": "More Info"
+    "moreInfo": "More Info",
+    "rowError": "This row could not be loaded.",
+    "error": {
+      "title": "Trending could not be loaded",
+      "text": "TMDB did not answer. Check your connection and try again.",
+      "stale": "Showing the last saved titles."
+    }
   },
   "discover": {
     "title": "Discover",
@@ -815,21 +953,47 @@
       "huluPopular": "Popular on Hulu",
       "koreanDrama": "Top Korean drama",
       "koreanCrime": "Korean crime & mystery",
-      "koreanCinema": "Top Korean cinema"
+      "koreanCinema": "Top Korean cinema",
+      "topScore": "Top MDBList score"
     },
     "sorts": {
       "popularity.desc": "Most popular",
       "vote_average.desc": "Highest rated",
       "vote_count.desc": "Most rated",
       "primary_release_date.desc": "Newest releases",
-      "primary_release_date.asc": "Oldest releases"
-      ,"popularity.asc": "Least popular"
-      ,"vote_average.asc": "Lowest rated"
-      ,"vote_count.asc": "Fewest votes"
-      ,"revenue.desc": "Highest revenue"
-      ,"revenue.asc": "Lowest revenue"
-      ,"first_air_date.desc": "Newest air dates"
-      ,"first_air_date.asc": "Oldest air dates"
+      "primary_release_date.asc": "Oldest releases",
+      "popularity.asc": "Least popular",
+      "vote_average.asc": "Lowest rated",
+      "vote_count.asc": "Fewest votes",
+      "revenue.desc": "Highest revenue",
+      "revenue.asc": "Lowest revenue",
+      "first_air_date.desc": "Newest air dates",
+      "first_air_date.asc": "Oldest air dates",
+      "popularity": "Most popular",
+      "rating": "Highest rated (TMDB)",
+      "votes": "Most rated (TMDB)",
+      "release": "Newest releases",
+      "score": "MDBList score",
+      "revenue": "Highest revenue",
+      "metacritic": "Metacritic",
+      "tomatoes": "Rotten Tomatoes",
+      "letterboxd": "Letterboxd",
+      "title": "Title (A–Z)",
+      "rank": "List order",
+      "scoreAverage": "Average score",
+      "releasedigital": "Digital release date",
+      "imdbrating": "IMDb rating",
+      "imdbvotes": "IMDb votes",
+      "imdbpopular": "IMDb popularity",
+      "rogerebert": "RogerEbert",
+      "myanimelist": "MyAnimeList",
+      "runtime": "Runtime",
+      "budget": "Budget",
+      "added": "Date added",
+      "random": "Random",
+      "trakt": "Trakt",
+      "imdbRating": "Highest rated (IMDb)",
+      "imdbVotes": "Most rated (IMDb)"
     },
     "country": "Country",
     "allCountries": "All countries",
@@ -863,17 +1027,111 @@
     "error": "TMDB could not load this catalog.",
     "retry": "Try again",
     "offline": "Discover is unavailable while offline.",
-    "apiKeyRequired": "Add a TMDB Read Access Token to use Discover."
+    "apiKeyRequired": "Add a TMDB Read Access Token to use Discover.",
+    "listEyebrow": "MDBLIST",
+    "listSubtitle": "Every title on this list, in its own order",
+    "availability": {
+      "any": "Any availability",
+      "flatrate": "Subscription",
+      "free": "Free",
+      "ads": "With ads",
+      "rent": "Rent",
+      "buy": "Buy"
+    },
+    "builder": {
+      "builderTab": "Builder",
+      "searchTab": "Search",
+      "source": "Source",
+      "addFilter": "Add filter",
+      "remove": "Remove",
+      "copy": "Copy",
+      "copied": "Copied",
+      "copyAll": "Copy all",
+      "clearAll": "Clear all",
+      "reset": "Reset",
+      "search": "Search",
+      "clear": "Clear",
+      "choose": "choose…",
+      "done": "Done",
+      "is": "is",
+      "isNot": "is not",
+      "allRequired": "all required",
+      "mustHaveAll": "Must have all selected genres",
+      "filterOptions": "Filter options…",
+      "noOptions": "No options",
+      "any": "Any",
+      "genre": "Genre",
+      "releaseDate": "Release date",
+      "rating": "TMDB rating",
+      "score": "MDBList score",
+      "votes": "Votes",
+      "language": "Language",
+      "country": "Country",
+      "runtime": "Runtime",
+      "whereToWatch": "Where to watch",
+      "network": "TV network",
+      "adult": "Adult content",
+      "releaseStatus": "Release status",
+      "content": "Content",
+      "ratings": "Ratings",
+      "dates": "Dates",
+      "availability": "Availability",
+      "atLeast": "At least",
+      "atMost": "At most",
+      "from": "From",
+      "to": "To",
+      "until": "Until",
+      "minutes": "min",
+      "ratingHint": "TMDB average (0–10). Titles without a rating are hidden unless the range starts at 0.",
+      "scoreHint": "MDBList score (0–100), a weighted mix of IMDb, Rotten Tomatoes, Metacritic and Letterboxd.",
+      "includeAdult": "Include adult titles",
+      "adultIncluded": "Adult titles included",
+      "includeUnreleased": "Include unreleased titles",
+      "includesUnreleased": "Includes unreleased titles",
+      "releasedOnly": "Released titles only",
+      "releaseStatusHint": "Unreleased titles are hidden by default so shelves never show titles that cannot be played yet.",
+      "ascending": "Ascending",
+      "descending": "Descending",
+      "searchPlaceholder": "Title",
+      "year": "Year",
+      "searchPrompt": "Type a title to search",
+      "mdblistKeyHint": "Add an MDBList API key in Settings to browse the MDBList catalog and IMDb ratings.",
+      "mdblistSource": "Sorted with MDBList data",
+      "catalogLimit": "Your MDBList plan allows {{limit}} different catalog queries per 7 days. Try other filters, or a plan with a higher allowance.",
+      "quotaExhausted": "The MDBList daily request limit is used up. Cached data is still shown; the quota resets within 24 hours.",
+      "listKeylessNotice": "This list is read without an API key (public JSON), so posters and ratings come from TMDB and take a moment to appear.",
+      "last": {
+        "30d": "Last 30 days",
+        "90d": "Last 90 days",
+        "1y": "Last year",
+        "3y": "Last 3 years",
+        "10y": "Last 10 years"
+      },
+      "sortNeedsKey": "This list is read without an API key, so it carries no ratings: only list order, title and release year can be sorted. Add an MDBList key in Settings for rating sorts.",
+      "allTypes": "All",
+      "listTruncated": "This list has more than {{count}} titles, so only the first {{count}} are loaded.",
+      "imdbRatingHint": "IMDb rating (0–10) of the titles in this list.",
+      "mdblistKeyMissing": "No MDBList API key: showing TMDB results for these filters.",
+      "catalogFallback": "The MDBList catalog is unavailable right now: showing TMDB results instead.",
+      "catalogFallbackLimit": "Your MDBList plan allows {{limit}} different catalog queries per 7 days: showing TMDB results instead.",
+      "keyword": "Keyword",
+      "keywordPlaceholder": "Search keywords (e.g. time loop)"
+    },
+    "listTotal": "{{count}} titles in this list"
   },
   "mediaCard": {
     "noImage": "No Image",
     "unreleased": "🔒 Unreleased",
-    "badgeSoon": "SOON",
-    "badgeAnime": "ANIME",
-    "badgeTV": "TV",
-    "badgeHD": "HD",
     "markWatched": "✓ Mark as Watched",
-    "markUnwatched": "↩ Mark as Unwatched"
+    "markUnwatched": "↩ Mark as Unwatched",
+    "imdbRating": "IMDb {{rating}}",
+    "tmdbRating": "TMDB {{rating}}",
+    "removeFromContinue": "Remove from Continue Watching",
+    "anime": "Anime",
+    "moreActions": "More actions",
+    "hideFromHome": "Hide from Home",
+    "started": "Started",
+    "becauseYouWatched": "Because you watched {{title}}"
   },
   "trending": {
     "ageRestricted": "Age-restricted",
@@ -885,21 +1143,19 @@
     "goTo": "Go to {{number}}"
   },
   "cast": {
-    "ariaLabel": "Cast & Crew — {{title}}",
-    "title": "🎭 Cast & Crew — {{title}}",
     "creators": "Creators",
     "directors": "Directors",
     "writers": "Writers",
     "cast": "Cast",
-    "empty": "No cast information available."
+    "showAll": "Show all {{count}}",
+    "showLess": "Show less",
+    "more": "More"
   },
   "trailer": {
-    "loading": "Loading trailer…",
-    "allFailed": "All Invidious instances failed. Try setting a custom instance in Settings.",
-    "trying": "Trying {{label}}…",
-    "officialTrailer": "🎬 {{title}} — Official Trailer",
-    "openInBrowserTitle": "Open in browser",
-    "openInBrowser": "Open in Browser"
+    "title": "Trailer — {{title}}",
+    "openOnYouTube": "Open on YouTube",
+    "embedBlocked": "This trailer cannot be played inside the app.",
+    "slowHint": "Still loading…"
   },
   "hianimeLoader": {
     "lookingUpMovie": "Looking up movie on HiAnime…",
@@ -920,7 +1176,11 @@
     "recent": "Recent searches",
     "clearAll": "Clear all",
     "remove": "Remove",
-    "hint": "Search for movies and series  ·  <kbd>ESC</kbd> to close"
+    "hint": "Search movies, series and people  ·  <kbd>ESC</kbd> to close",
+    "people": "People",
+    "person": "Person",
+    "error": "Search failed. Try again.",
+    "loadMore": "Load more"
   },
   "shortcuts": {
     "title": "KEYBOARD SHORTCUTS",
@@ -1009,6 +1269,7 @@
     "errors": {
       "localPlayerFailed": "Failed to start local player",
       "episodeNotFound": "Episode not found on HiAnime",
+      "notFoundOnSource": "Episode not found on this source",
       "generic": "Error",
       "trySourceOrDub": "Try a different source, or switch sub/dub.",
       "resolveIdFailed": "Could not resolve the {{idLabel}} for this title",
@@ -1069,5 +1330,252 @@
       "downloadingClickView": "Downloading… - click to view in Downloads",
       "downloadedClickView": "Downloaded - click to view in Downloads"
     }
+  },
+  "sources": {
+    "groups": {
+      "arabic": "Arabic",
+      "anime": "Anime",
+      "foreign": "Foreign"
+    },
+    "resolving": "Looking for a matching title…",
+    "steps": {
+      "search": "Searching the provider",
+      "match": "Matching the title",
+      "episodes": "Reading seasons & episodes",
+      "stream": "Extracting the stream",
+      "player": "Starting the player"
+    },
+    "picker": {
+      "title": "Pick the title on {{source}}",
+      "hint": "Several titles matched. Choose the right one to continue.",
+      "cancel": "Cancel",
+      "season": "Season {{number}}"
+    },
+    "unavailable": "This server is unavailable right now",
+    "embedwave": {
+      "title": "Choose a server",
+      "hint": "Every provider that answered for this title, with the best file it offers.",
+      "sourceHint": "Pick the file to play. The app checks it before it starts.",
+      "loading": "Looking for servers…",
+      "loadingSources": "Reading this server's files…",
+      "noProviders": "No server answered for this title.",
+      "noSources": "This server has no playable file.",
+      "loadFailed": "Could not read this server's files.",
+      "unavailable": "Unavailable",
+      "timedOut": "Timed out",
+      "skipped": "Out of time",
+      "failed": "Failed",
+      "pending": "Checking…",
+      "files_one": "{{count}} file",
+      "files_other": "{{count}} files",
+      "latency": "{{ms}} ms",
+      "pinned": "Pinned",
+      "remember": "Remember for this show",
+      "back": "Back",
+      "forget": "Forget my choice",
+      "needsProviderPlayer": "Needs the provider's own player",
+      "unsupportedFormat": "A format the app's player cannot play",
+      "embedOnly": "An embedded player, not a stream",
+      "stream": "Stream",
+      "servers": "Servers",
+      "nowPlaying": "Now playing: {{server}}",
+      "playing": "Playing",
+      "answered": "{{done}} of {{total}} servers answered",
+      "stages": {
+        "search": "Looking for the best server…",
+        "opening": "Opening {{server}}…",
+        "player": "Starting the player…"
+      }
+    }
+  },
+  "ratings": {
+    "loading": "Loading ratings…",
+    "votes": "{{count}} votes",
+    "imdb": "IMDb rating",
+    "votesShort": "{{count}} votes",
+    "noRatings": "No ratings yet"
+  },
+  "detail": {
+    "moreLikeThis": "More like this",
+    "imdb": {
+      "metacritic": "Metacritic",
+      "awards": "Award nominations",
+      "certificate": "Certificate",
+      "keywords": "IMDb keywords",
+      "status": "Status"
+    },
+    "network": "Network",
+    "whereToWatch": "Where to watch"
+  },
+  "continue": {
+    "watchedPercent": "{{percent}}% watched",
+    "nextUp": "Next up",
+    "nextLabel": "Next: S{{season}} · E{{episode}}"
+  },
+  "person": {
+    "title": "Person",
+    "knownFor": "Known for",
+    "credits": "Credits",
+    "born": "Born",
+    "died": "Died",
+    "placeOfBirth": "Place of birth",
+    "biography": "Biography",
+    "noBiography": "No biography available.",
+    "error": "This person could not be loaded."
+  },
+  "player": {
+    "resumedAt": "Resumed at {{time}}",
+    "skipForward": "Skip forward 90 seconds",
+    "skipBack": "Skip back 90 seconds"
+  },
+  "playerSubtitles": {
+    "title": "Subtitles",
+    "button": "Subtitles",
+    "serverSubs": "Server subtitles",
+    "on": "On",
+    "off": "Off",
+    "language": "Subtitle language",
+    "search": "Search",
+    "searching": "Searching…",
+    "loading": "Loading…",
+    "hideMachine": "Hide AI / machine translations",
+    "hint": "Search a subtitle for this episode.",
+    "none": "No subtitles found for this language.",
+    "noKey": "No subtitle API key set.",
+    "openSettings": "Open Settings → Subtitles",
+    "pipNote": "App subtitles are not shown in the pop-out window.",
+    "offset": "Sync offset",
+    "reset": "Reset",
+    "remove": "Remove",
+    "serverTracks": "Tracks from this server",
+    "serverTrack": "server track",
+    "sameRelease": "same release",
+    "otherRelease": "other release"
+  },
+  "iptv": {
+    "title": "Live TV",
+    "intro": "Public channels from NgoLiveTV, grouped by what you want to watch. Playback opens the broadcaster's own player.",
+    "playlist": "Playlist",
+    "categories": "Categories",
+    "countries": "Countries",
+    "guide": "Channel guide",
+    "search": "Find a channel",
+    "channelCount_one": "{{count}} channel",
+    "channelCount_other": "{{count}} channels",
+    "language": "Audio language",
+    "allLanguages": "Any language",
+    "languageUnknown": "Language not listed",
+    "category": "Category",
+    "allCategories": "Any category",
+    "country": "Country",
+    "allCountries": "Any country",
+    "availability": "Show",
+    "availabilityMode": {
+      "available": "Unblocked",
+      "played": "Played recently",
+      "all": "All channels"
+    },
+    "guideHint": "Channels played on this device sort first. A red dot is a real clock, not a page load.",
+    "loadingLanguages": "Matching audio languages…",
+    "clearFilters": "Clear filters",
+    "guideFailed": "The channel guide could not be loaded.",
+    "retry": "Try again",
+    "loadingGuide": "Loading channels…",
+    "noResults": "Nothing matches these filters.",
+    "noResultsHint": "Remove a filter or search a different name.",
+    "playedHint": "No channel has played here yet. Set Show to All channels to browse.",
+    "showMore": "Show more",
+    "status": {
+      "played": "Played here",
+      "untested": "Untested",
+      "failed": "Didn't play"
+    },
+    "geoBlocked": "May be geo-blocked",
+    "limitedHours": "Not 24/7",
+    "standby": "Pick a channel",
+    "standbyHint": "The broadcast opens in this monitor, with the app's player around it.",
+    "idle": "Standby",
+    "player": "Channel player",
+    "stop": "Close channel",
+    "streamFailed": "This channel did not start.",
+    "streamFailedHint": "The broadcaster's player did not deliver video. Try a different channel from the guide.",
+    "phase": {
+      "opening": "Opening the broadcaster's player…",
+      "ready": "Press play in the player",
+      "connecting": "Tuning in…",
+      "live": "Live",
+      "paused": "Paused",
+      "failed": "No video"
+    },
+    "genre": {
+      "sports": "Sports",
+      "news": "News",
+      "movies": "Movies",
+      "entertainment": "Entertainment",
+      "kids": "Kids",
+      "kids-and-family": "Kids & family",
+      "music": "Music",
+      "documentary": "Documentary",
+      "lifestyle": "Lifestyle",
+      "cooking": "Cooking",
+      "travel": "Travel",
+      "science": "Science",
+      "auto": "Auto",
+      "weather": "Weather",
+      "religious": "Religious",
+      "animation": "Animation",
+      "business": "Business",
+      "classic": "Classic",
+      "comedy": "Comedy",
+      "culture": "Culture",
+      "education": "Education",
+      "family": "Family",
+      "general": "General",
+      "legislative": "Legislative",
+      "outdoor": "Outdoor",
+      "relax": "Relax",
+      "series": "Series",
+      "shop": "Shop"
+    },
+    "favorites": "Favorites",
+    "favoritesHint": "Your own list: every channel you starred, from every playlist, with the same filters.",
+    "addFavorite": "Add to favorites",
+    "removeFavorite": "Remove from favorites",
+    "noFavorites": "No favorites yet.",
+    "noFavoritesHint": "Star a channel in the guide to keep it here.",
+    "custom": {
+      "title": "Custom",
+      "hint": "Your own playlist, with the same guide and filters. A red dot still means a real clock.",
+      "url": "Playlist URL (M3U)",
+      "name": "Name (optional)",
+      "add": "Add",
+      "chooseFile": "Choose file…",
+      "added": "Playlist added",
+      "failed": "The playlist could not be added",
+      "refresh": "Reload playlist",
+      "remove": "Remove playlist",
+      "playlist": "Custom playlist",
+      "empty": "No playlist yet",
+      "emptyHint": "Paste an M3U URL or choose a playlist file, and its channels appear here."
+    }
+  },
+  "playerPage": {
+    "loading": "Loading…",
+    "buffering": "Buffering…",
+    "error": "This stream could not be played.",
+    "retry": "Try again",
+    "play": "Play",
+    "pause": "Pause",
+    "mute": "Mute",
+    "unmute": "Unmute",
+    "fullscreen": "Fullscreen",
+    "exitFullscreen": "Exit fullscreen",
+    "quality": "Quality",
+    "auto": "Auto",
+    "seek": "Seek",
+    "volume": "Volume",
+    "subtitles": "Subtitles",
+    "off": "Off",
+    "textSize": "Text size"
   }
 }

@@ -1,0 +1,6 @@
+dist
+node_modules
+release
+screenshots
+src/locales
+package-lock.json

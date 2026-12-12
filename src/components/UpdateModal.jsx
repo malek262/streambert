@@ -672,7 +672,7 @@ export default function UpdateModal({
                   marginBottom: 12,
                 }}
               >
-                What's New
+                What&apos;s New
               </div>
               <div>{renderChangelog(changelog)}</div>
             </>

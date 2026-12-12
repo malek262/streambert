@@ -1,0 +1,1881 @@
+// ── Title-resolved (Arabic / general) source resolvers ───────────────────────
+// Every provider here is searched by *title* (no TMDB/IMDb id exists on these
+// sites), the best match is scored, seasons/episodes are mapped from the
+// provider's own labels, and a direct stream is extracted in the main process.
+// Verified endpoint shapes: docs/ARABIC_SOURCES_REPORT.md, and the independent
+// audit in docs/SOURCES_AUDIT_REPORT.md (endpoint/domain layer, 2026-12-10).
+//
+// No YouTube anywhere. Ambiguous matches are never guessed: the resolver
+// returns `needsPicker` with candidates and the renderer asks the user.
+//
+// The whole layer is built by `createLayer()` so every piece that talks to the
+// network can be exercised with fixtures (test/arabic-sources.test.mjs).
+
+"use strict";
+
+const defaultHttp = require("./arabicHttp");
+const { SEEDS, createDomainResolver, isHostFailure } = require("./arabicDomains");
+const { createCache } = require("./arabicCache");
+
+// Pure helpers are CommonJS and live next to this file: everything the main
+// process loads at runtime must stay inside the packaged roots (src/ipc/**),
+// and an asar cannot resolve ESM imports from src/utils.
+const _mods = {
+  ...require("./arabicTitle.js"),
+  ...require("./arabicMatch.js"),
+  ...require("./arabicParsers.js"),
+  ...require("./arabicHtml.js"),
+};
+
+const DEBUG = !!process.env.ARABIC_DEBUG;
+const log = (...args) => {
+  if (DEBUG) console.error("[arabic]", ...args);
+};
+
+/** How many pages a paginating provider search walks. */
+const CINEMANA_PAGES = 3;
+const SHAHID_PAGES = 3;
+const LODYNET_PAGES = 2;
+/** FaselHD's live search answers 429 after ~8 rapid calls. */
+const FASELHD_MIN_GAP_MS = 1100;
+/** Akwam's sitemap index is a daily snapshot. */
+const AKWAM_INDEX_TTL = 24 * 60 * 60 * 1000;
+/** Alternates tried after a dead stream, never an unrelated title. */
+const MAX_RETRIES = 3;
+
+// Navigation links that show up in provider search fragments
+const JUNK_TITLES =
+  /^(عرض|عرض جميع|عرض الكل|show all|all results|more|next|previous|التالي|السابق|تحميل|مشاهدة|watch|download)$/i;
+
+const httpError = (url, status) => {
+  const error = new Error(`HTTP ${status} from ${url}`);
+  error.status = status;
+  error.url = url;
+  return error;
+};
+
+const idFromCinemanaUrl = (url) => String(url ?? "").match(/watch=(\d+)/)?.[1] ?? null;
+
+/** "1080p" / "720p" from a stream URL, else a positional label. */
+function qualityLabel(url, index) {
+  const text = String(url ?? "");
+  const height = text.match(/(\d{3,4})p/i);
+  if (height) return `${height[1]}p`;
+  const dimensions = text.match(/(\d{3,4})x(\d{3,4})/i);
+  if (dimensions) return `${dimensions[2]}p`;
+  return `Quality ${index + 1}`;
+}
+
+/** Cinemana's own stream proxy: the CDN behind the raw URL is IP-bound (403). */
+const cinemanaProxy = (base, url) =>
+  `${base}/cinema-stream?url=${encodeURIComponent(url)}`;
+
+function createLayer(options = {}) {
+  const http = options.http || defaultHttp;
+  const mods = options.mods || _mods;
+  const now = options.now || (() => Date.now());
+  const sleep = options.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const cache = options.cache || createCache();
+  const domainStore = options.domainStore || {
+    get: (key) => cache.get(`origin:${key}`)?.value ?? null,
+    set: (key, value) => cache.set(`origin:${key}`, value),
+  };
+  const domains =
+    options.domains ||
+    createDomainResolver({ request: http.request, now, store: domainStore, log });
+  const lastSearchAt = new Map();
+
+  // ── Per-run context ────────────────────────────────────────────────────────
+
+  function wrapHttp(ctx) {
+    // A provider rotates its host mid-run: any answer that came back from a
+    // request to our own base and ended on another origin moves the base.
+    const adopt = (res, url) => {
+      if (!res || typeof res.url !== "string" || !ctx.base) return res;
+      let requested;
+      let finalOrigin;
+      try {
+        requested = new URL(url).origin;
+        finalOrigin = new URL(res.url).origin;
+      } catch {
+        return res;
+      }
+      if (requested !== ctx.base) return res;
+      if (finalOrigin !== ctx.base && res.status >= 200 && res.status < 400) {
+        ctx.base = finalOrigin;
+        domains.remember(ctx.sourceId, finalOrigin);
+      }
+      return res;
+    };
+
+    const getText = async (url, opts) => {
+      const res = adopt(await http.request(url, opts), url);
+      if (res.status < 200 || res.status >= 300) throw httpError(url, res.status);
+      return res.body;
+    };
+
+    return {
+      request: async (url, opts) => adopt(await http.request(url, opts), url),
+      getText,
+      getJson: async (url, opts) =>
+        JSON.parse(
+          await getText(url, {
+            ...opts,
+            headers: { Accept: "application/json, text/plain, */*", ...(opts?.headers || {}) },
+          }),
+        ),
+      postForm: async (url, form, opts) => adopt(await http.postForm(url, form, opts), url),
+      postJson: async (url, payload, opts) => adopt(await http.postJson(url, payload, opts), url),
+    };
+  }
+
+  function createContext(context = {}, sourceId = "") {
+    const ctx = {
+      jar: context.jar || http.createCookieJar(),
+      sourceId,
+      base: null,
+      http: null,
+      report: context.report || (() => {}),
+      userPicked: context.userPicked || null,
+      pickedUrl: null,
+      alternates: [],
+      cache,
+      domains,
+      now,
+    };
+    ctx.http = wrapHttp(ctx);
+    return ctx;
+  }
+
+  /**
+   * Run `fn()` against the provider's current origin.
+   * `null` (no stream / no match) is a valid result. Only a host-level failure
+   * (DNS, TLS, connection, 5xx) marks the host dead and moves to the next seed;
+   * a 404 on one post or a 403 from a bare POST says nothing about the host.
+   */
+  async function withBase(sourceId, ctx, fn) {
+    const origin = await domains.resolveBase(sourceId, { jar: ctx.jar });
+    if (!origin) throw new Error(`${sourceId}: no reachable domain`);
+    ctx.base = origin;
+    try {
+      return await fn();
+    } catch (error) {
+      if (!isHostFailure(error)) throw error;
+      domains.markDead(sourceId, ctx.base, error?.message || error);
+      const next = await domains.resolveBase(sourceId, { jar: ctx.jar, skip: ctx.base });
+      if (!next) throw error;
+      ctx.base = next;
+      return await fn();
+    }
+  }
+
+  async function throttle(sourceId, minGapMs) {
+    const wait = (lastSearchAt.get(sourceId) || 0) + minGapMs - now();
+    if (wait > 0) await sleep(wait);
+    lastSearchAt.set(sourceId, now());
+  }
+
+  // ── Shared selection helpers ───────────────────────────────────────────────
+
+  function toPickerList(ranked, { limit = 8, minScore = 0 } = {}) {
+    const seen = new Set();
+    const out = [];
+    for (const entry of ranked || []) {
+      const candidate = entry.candidate || {};
+      const key = candidate.url || candidate.id || candidate.title;
+      if (!key || seen.has(key)) continue;
+      if (JUNK_TITLES.test(String(candidate.title ?? "").trim())) continue;
+      if (typeof entry.score === "number" && entry.score < minScore) continue;
+      seen.add(key);
+      const parts =
+        entry.parts || mods.parseTitleParts(candidate.title ?? "", candidate.url ?? null);
+      out.push({
+        id: candidate.id ?? null,
+        title: candidate.title ?? "",
+        url: candidate.url ?? null,
+        image: candidate.image ?? candidate.poster ?? null,
+        year: candidate.year ?? parts?.year ?? null,
+        // The provider's own kind ("seasons" | "movies" | "episodes" | …) and
+        // season must survive the round trip: the resolvers branch on them.
+        kind: candidate.kind ?? null,
+        season: candidate.season ?? parts?.season ?? null,
+        type: parts?.isMovie === true ? "movie" : parts?.isMovie === false ? "tv" : null,
+        score: Number((entry.score ?? 0).toFixed(3)),
+      });
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  function select(candidates, queries, opts, ctx) {
+    // A row without an absolute URL can never be opened (providers emit
+    // placeholder rows with "url": null), and a decorative anchor whose only
+    // label is its own link is not a title either.
+    const pool = (candidates || []).filter(
+      (candidate) =>
+        /^https?:\/\//i.test(String(candidate?.url ?? "")) &&
+        !mods.looksLikeUrl(String(candidate?.title ?? "")),
+    );
+    const result = mods.pickBestCandidate(pool, queries, {
+      ...opts,
+      // The title the viewer asked for decides whenever it is there; the
+      // provider's own names for it only answer when it is not.
+      primaryCount: ctx?.primaryQueries || 0,
+    });
+    let picked = result.best;
+    // Only a title the *user* chose in the disambiguation picker bypasses
+    // scoring. Internal retries must keep clearing the threshold, otherwise a
+    // dead stream would silently fall back to an unrelated title.
+    if (!picked && ctx?.userPicked) {
+      picked = pool.find((candidate) => candidate.url === ctx.userPicked) || null;
+    }
+    log(
+      `match: ${pool.length} candidates → ${picked ? `picked "${picked.title}"` : result.reason}`,
+    );
+    if (ctx) {
+      ctx.pickedUrl = picked?.url ?? null;
+      // The retry queue is built once, from the first ranking: re-running
+      // select() with the single retried candidate would empty it.
+      if (!ctx.alternates.length) {
+        ctx.alternates = toPickerList(result.ranked, {
+          limit: 6,
+          minScore: mods.MATCH_THRESHOLD,
+        }).filter((candidate) => candidate.url && candidate.url !== ctx.pickedUrl);
+      }
+    }
+    return {
+      picked,
+      ambiguous: result.ambiguous && !ctx?.userPicked,
+      ranked: result.ranked,
+    };
+  }
+
+  /**
+   * Next candidate worth retrying: it must clear the match threshold and, for a
+   * series, must not carry a season/episode number that contradicts the request.
+   */
+  function pickNextAlternate(alternates, tried, args) {
+    for (const candidate of alternates || []) {
+      if (!candidate.url || tried.has(candidate.url)) continue;
+      if (candidate.score != null && candidate.score < mods.MATCH_THRESHOLD) continue;
+      if (args.type === "tv" && args.season != null && args.episode != null) {
+        const parts = mods.parseTitleParts(candidate.title ?? "", candidate.url);
+        if (parts.season != null && Number(parts.season) !== Number(args.season)) continue;
+        if (parts.episode != null && Number(parts.episode) !== Number(args.episode)) continue;
+      }
+      return candidate;
+    }
+    return null;
+  }
+
+  /**
+   * A per-episode provider page may only be played when its own season/episode
+   * markers match the request (title and URL slug are both consulted).
+   */
+  function matchesEpisode(entry, season, episode) {
+    const parts = mods.parseTitleParts(entry?.title ?? "", entry?.url ?? null);
+    if (parts.episode == null || Number(parts.episode) !== Number(episode)) return false;
+    if (parts.season != null && Number(parts.season) !== Number(season)) return false;
+    return true;
+  }
+
+  /**
+   * The season block a request asks for. A site that labels its only season
+   * differently (or not at all) is still usable; a block that names another
+   * season never is: playing it would silently answer a different question.
+   */
+  function pickSeason(seasons, season) {
+    const exact = (seasons || []).find((entry) => Number(entry.number) === Number(season));
+    if (exact) return exact;
+    const only = (seasons || []).length === 1 ? seasons[0] : null;
+    return only && only.number == null ? only : null;
+  }
+
+  /**
+   * Run *every* query and merge the results.
+   * Stopping at the first query with hits hides the right answer: relevance
+   * search on these sites is newest-first, so the bare title often returns only
+   * unrelated posts while a qualified query returns the exact episode.
+   */
+  async function searchAll(queries, search, { concurrency = 3 } = {}) {
+    const list = [
+      ...new Set((queries || []).map((query) => String(query ?? "").trim()).filter(Boolean)),
+    ];
+    const out = [];
+    let next = 0;
+    let hostError = null;
+
+    const worker = async () => {
+      while (next < list.length) {
+        const query = list[next];
+        next += 1;
+        try {
+          const hits = (await search(query)) || [];
+          log(`search "${query}" → ${hits.length} hits`);
+          out.push(...hits);
+        } catch (error) {
+          log(`search "${query}" failed → ${error?.message || error}`);
+          if (isHostFailure(error) && !hostError) hostError = error;
+        }
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: Math.max(1, Math.min(concurrency, list.length)) }, worker),
+    );
+    // Nothing at all plus a host-level failure means the host is the problem.
+    if (hostError && !out.length) throw hostError;
+    return out;
+  }
+
+  // ── Vinovo (shared by Shahid4u and Lodynet) ────────────────────────────────
+
+  async function resolveVinovo(embedUrl, ctx) {
+    const code = mods.parseVinovoCode(embedUrl);
+    if (!code) return null;
+
+    let origin;
+    try {
+      origin = new URL(embedUrl).origin;
+    } catch {
+      return null;
+    }
+
+    const embedRes = await http.request(`${origin}/e/${code}`, {
+      jar: ctx.jar,
+      headers: { Referer: `${origin}/` },
+    });
+    if (embedRes.status < 200 || embedRes.status >= 300) return null;
+    const embed = mods.parseVinovoEmbed(embedRes.body);
+    if (!embed.token || !embed.dataBase) return null;
+
+    // The site may redirect to another domain: the API must be called on the
+    // origin the embed page actually served, with its cookies.
+    const finalOrigin = new URL(embedRes.url).origin;
+    const apiRes = await http.request(`${finalOrigin}/api/file/url/${code}`, {
+      jar: ctx.jar,
+      method: "POST",
+      body: new URLSearchParams({ recaptcha: "", token: embed.token }).toString(),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        Accept: "application/json, text/plain, */*",
+        Origin: finalOrigin,
+        Referer: `${finalOrigin}/e/${code}`,
+        "X-Requested-With": "XMLHttpRequest",
+      },
+    });
+    const token = mods.parseVinovoToken(apiRes.body);
+    if (!token) return null;
+
+    return {
+      kind: "mp4",
+      url: `${embed.dataBase.replace(/\/+$/, "")}/stream/${token}`,
+      // The CDN rejects requests without a User-Agent.
+      headers: { "User-Agent": http.USER_AGENT },
+      followRedirects: true,
+    };
+  }
+
+  // ── Cinemana ───────────────────────────────────────────────────────────────
+
+  async function cinemanaFindEpisode(ctx, entry, season, episode) {
+    const entryId = idFromCinemanaUrl(entry.url);
+    if (!entryId) return null;
+
+    const html = await ctx.http.getText(`${ctx.base}/watch=${entryId}/`, { jar: ctx.jar });
+    const index = mods.parseCinemanaSeasons(html);
+    const seasonEntry = index.seasons.find((s) => s.number === season);
+    if (seasonEntry) {
+      const episodes = index.episodes[seasonEntry.id] || [];
+      const hit = episodes.find((e) => e.number === episode);
+      if (hit) return hit.id;
+
+      const more = index.loadMore.find((m) => m.seasonId === seasonEntry.id);
+      if (more) {
+        let page = more.page;
+        for (let i = 0; i < 6; i++) {
+          const res = await ctx.http.postForm(
+            `${ctx.base}/wp-admin/admin-ajax.php`,
+            {
+              action: "load_more_episodes",
+              season_id: seasonEntry.id,
+              page: String(page),
+              current_post_id: more.current || entryId,
+            },
+            { jar: ctx.jar, headers: { Referer: `${ctx.base}/watch=${entryId}/` } },
+          );
+          if (res.status < 200 || res.status >= 300) break;
+          const extra = mods.parseCinemanaEpisodeAnchors(res.body);
+          if (!extra.length) break;
+          const found = extra.find((e) => e.number === episode);
+          if (found) return found.id;
+          page += 1;
+        }
+      }
+    }
+
+    // Older posts render no index: fall back to searching the exact episode title.
+    const baseTitle = mods.parseTitleParts(entry.title).base;
+    for (let page = 1; page <= CINEMANA_PAGES; page++) {
+      const res = await ctx.http.postForm(
+        `${ctx.base}/wp-admin/admin-ajax.php`,
+        { action: "typesense_search", q: baseTitle || entry.title, page: String(page) },
+        { jar: ctx.jar, headers: { Referer: `${ctx.base}/` } },
+      );
+      if (res.status < 200 || res.status >= 300) break;
+      const hits = mods.parseCinemanaSearch(res.body, ctx.base);
+      if (!hits.length) break;
+      const match = hits.find((hit) => {
+        const parts = mods.parseTitleParts(hit.title);
+        return parts.episode === episode && (parts.season == null || parts.season === season);
+      });
+      if (match) return idFromCinemanaUrl(match.url);
+    }
+    return null;
+  }
+
+  async function resolveCinemana(args, ctx) {
+    const { type, queries } = args;
+    const season = Number(args.season ?? 1);
+    const episode = Number(args.episode ?? 1);
+
+    return withBase("cinemana", ctx, async () => {
+      const searchPage = async (query, page) => {
+        const res = await ctx.http.postForm(
+          `${ctx.base}/wp-admin/admin-ajax.php`,
+          { action: "typesense_search", q: query, page: String(page) },
+          {
+            jar: ctx.jar,
+            headers: { Referer: `${ctx.base}/`, "X-Requested-With": "XMLHttpRequest" },
+          },
+        );
+        if (res.status < 200 || res.status >= 300) {
+          throw httpError(`${ctx.base}/wp-admin/admin-ajax.php`, res.status);
+        }
+        return {
+          hits: mods.parseCinemanaSearch(res.body, ctx.base),
+          found: mods.parseCinemanaFound(res.body),
+        };
+      };
+
+      // Typesense answers 48 hits per page; page 1 of a popular title opens
+      // with unrelated rows, so the requested episode only appears further on.
+      const search = async (query) => {
+        const out = [];
+        let found = null;
+        for (let page = 1; page <= CINEMANA_PAGES; page++) {
+          const result = await searchPage(query, page);
+          if (result.found != null) found = result.found;
+          out.push(...result.hits);
+          if (result.hits.length < 48) break;
+          if (found != null && out.length >= found) break;
+        }
+        return out;
+      };
+
+      ctx.report("search");
+      const candidates = args.candidate?.url
+        ? [args.candidate]
+        : await searchAll(queries, search);
+      if (!candidates.length) return null;
+      const all = mods.dedupeCandidates(candidates);
+
+      ctx.report("match");
+      let selection = select(
+        all,
+        queries,
+        {
+          type,
+          year: args.year,
+          season: type === "tv" ? season : null,
+          episode: type === "tv" ? episode : null,
+          groupByBase: true,
+        },
+        ctx,
+      );
+      // When no post carries the requested season/episode, the series index
+      // rendered on any episode page is the only way in: fall back to the best
+      // base-title match.
+      if (!selection.picked && !selection.ambiguous && type === "tv") {
+        selection = select(all, queries, { type, year: args.year, groupByBase: true }, ctx);
+      }
+      if (selection.ambiguous) {
+        return { needsPicker: true, candidates: toPickerList(selection.ranked) };
+      }
+      if (!selection.picked) return null;
+      let entry = selection.picked;
+
+      let postId = null;
+      if (type === "tv") {
+        const entryBase = mods.parseTitleParts(entry.title).base;
+        const exact = all.find((candidate) => {
+          const parts = mods.parseTitleParts(candidate.title, candidate.url);
+          return (
+            parts.base === entryBase &&
+            parts.season === season &&
+            parts.episode === episode
+          );
+        });
+        if (exact) {
+          entry = exact;
+          postId = idFromCinemanaUrl(exact.url);
+        }
+        if (!postId) {
+          ctx.report("episodes");
+          postId = await cinemanaFindEpisode(ctx, entry, season, episode);
+        }
+      } else {
+        postId = idFromCinemanaUrl(entry.url);
+      }
+      if (!postId) return null;
+
+      ctx.report("stream");
+      const serverRes = await ctx.http.postForm(
+        `${ctx.base}/wp-content/themes/EEE/Inc/Ajax/Single/Server.php`,
+        { post_id: postId },
+        { jar: ctx.jar, headers: { Referer: `${ctx.base}/watch=${postId}/` } },
+      );
+      if (serverRes.status < 200 || serverRes.status >= 300) {
+        throw httpError(`${ctx.base}/…/Server.php`, serverRes.status);
+      }
+      let parsed = mods.parseCinemanaServer(serverRes.body);
+      if (parsed.type === "acm") {
+        const embedHtml = await ctx.http.getText(parsed.url, { jar: ctx.jar });
+        parsed = mods.parseCinemanaServer(embedHtml);
+      }
+      if (parsed.type !== "stream") return null;
+
+      return {
+        kind: parsed.kind,
+        // The raw CDN URL is bound to the site's own egress IP (403 from the
+        // app); the site's /cinema-stream proxy rewrites the whole HLS chain.
+        url:
+          parsed.kind === "m3u8" ? cinemanaProxy(ctx.base, parsed.url) : parsed.url,
+        headers: {},
+        followRedirects: true,
+        matched: {
+          title: entry.title,
+          url: `${ctx.base}/watch=${postId}/`,
+          id: postId,
+        },
+      };
+    });
+  }
+
+  // ── Akwam ──────────────────────────────────────────────────────────────────
+
+  /**
+   * Best stream plus every quality the page offers.
+   * The JSON-LD contentUrl is authoritative; the extra MP4 links on the page feed
+   * the player's quality menu.
+   */
+  function akwamStream(html) {
+    const qualities = mods
+      .parseAkwamQualities(html)
+      .map((entry) => ({ label: entry.label, url: entry.url }));
+    const contentUrl = mods.parseAkwamContentUrl(html);
+    if (!contentUrl && !qualities.length) return null;
+    const url = contentUrl || qualities[0].url;
+    const list = qualities.some((entry) => entry.url === url)
+      ? qualities
+      : [{ label: qualityLabel(url, 0), url }, ...qualities];
+    return { url, qualities: list };
+  }
+
+  /**
+   * Akwam's title index. `/search?q=` is ordered newest-first, not by relevance,
+   * so a popular title is simply not in the results; the sitemap carries every
+   * series and movie with its exact title and the season ordinal in the slug.
+   * Downloaded once, cached for a day.
+   */
+  async function akwamIndexCandidates(ctx, type) {
+    const key = type === "movie" ? "movies" : "series";
+    const cached = ctx.cache?.get(`akwam:${key}`);
+    if (cached?.value && now() - cached.at < AKWAM_INDEX_TTL) return cached.value;
+
+    try {
+      const indexUrl = `${ctx.base}/sitemap.xml`;
+      const indexRes = await ctx.http.request(indexUrl, {
+        jar: ctx.jar,
+        maxBytes: 4 * 1024 * 1024,
+      });
+      if (indexRes.status < 200 || indexRes.status >= 300) {
+        throw httpError(indexUrl, indexRes.status);
+      }
+      const children = mods
+        .parseSitemapIndex(indexRes.body)
+        .filter((url) => new RegExp(`/sitemap/${key}-\\d+\\.xml$`, "i").test(url));
+      const out = [];
+      for (const child of children) {
+        const res = await ctx.http.request(child, {
+          jar: ctx.jar,
+          maxBytes: 16 * 1024 * 1024,
+        });
+        if (res.status < 200 || res.status >= 300) continue;
+        out.push(...mods.parseAkwamSitemap(res.body, ctx.base));
+      }
+      if (!out.length) return [];
+      ctx.cache?.set(`akwam:${key}`, out);
+      log(`akwam: sitemap index → ${out.length} ${key}`);
+      return out;
+    } catch (error) {
+      log(`akwam: sitemap index failed → ${error?.message || error}`);
+      return [];
+    }
+  }
+
+  async function resolveAkwam(args, ctx) {
+    const { type, queries } = args;
+    const season = Number(args.season ?? 1);
+    const episode = Number(args.episode ?? 1);
+
+    return withBase("akwam", ctx, async () => {
+      const search = async (query) => {
+        const html = await ctx.http.getText(
+          `${ctx.base}/search?q=${encodeURIComponent(query)}`,
+          { jar: ctx.jar, headers: { Referer: `${ctx.base}/` } },
+        );
+        return mods.parseAkwamSearch(html, ctx.base);
+      };
+
+      ctx.report("search");
+      let candidates;
+      if (args.candidate?.url) {
+        candidates = [args.candidate];
+      } else {
+        candidates = await akwamIndexCandidates(ctx, type);
+        // Only when the index cannot be fetched at all does the relevance
+        // search stand in for it.
+        if (!candidates.length) candidates = await searchAll(queries, search, { concurrency: 2 });
+      }
+      if (!candidates.length) return null;
+      const all = mods.dedupeCandidates(candidates);
+      const typed = all.filter((c) => (type === "movie" ? c.kind === "movie" : c.kind === "series"));
+      const pool = typed.length ? typed : all;
+
+      ctx.report("match");
+      const selection = select(
+        pool,
+        queries,
+        { type, year: args.year, groupByBase: true },
+        ctx,
+      );
+      if (selection.ambiguous) {
+        return { needsPicker: true, candidates: toPickerList(selection.ranked) };
+      }
+      if (!selection.picked) return null;
+      let entry = selection.picked;
+
+      if (type === "tv") {
+        if (entry.season != null && Number(entry.season) !== season) {
+          const entryBase = mods.parseTitleParts(entry.title).base;
+          const alternative = pool.find(
+            (candidate) =>
+              Number(candidate.season) === season &&
+              mods.parseTitleParts(candidate.title).base === entryBase,
+          );
+          if (!alternative) return null;
+          entry = alternative;
+        }
+
+        ctx.report("episodes");
+        const seriesHtml = await ctx.http.getText(entry.url, { jar: ctx.jar });
+        const episodes = mods.parseAkwamEpisodes(seriesHtml, ctx.base);
+        log(
+          `akwam: series "${entry.title}" (season ${entry.season}) → ${episodes.length} episodes`,
+        );
+        const wanted = episodes.find((e) => e.number === episode);
+        if (!wanted) {
+          log(
+            `akwam: episode ${episode} not in [${episodes
+              .map((e) => e.number)
+              .slice(0, 12)
+              .join(",")}]`,
+          );
+          return null;
+        }
+
+        const episodeHtml = await ctx.http.getText(wanted.url, { jar: ctx.jar });
+        const watchUrl = mods.parseAkwamWatchLink(episodeHtml, ctx.base);
+        if (!watchUrl) {
+          log("akwam: no /watch/ link on the episode page");
+          return null;
+        }
+
+        ctx.report("stream");
+        const watchHtml = await ctx.http.getText(watchUrl, { jar: ctx.jar });
+        const stream = akwamStream(watchHtml);
+        if (!stream) {
+          log("akwam: no JSON-LD contentUrl on the watch page");
+          return null;
+        }
+        log(`akwam: stream ${stream.url.slice(0, 80)} (${stream.qualities.length} qualities)`);
+
+        return {
+          kind: "mp4",
+          url: stream.url,
+          headers: {},
+          followRedirects: true,
+          qualities: stream.qualities.length > 1 ? stream.qualities : undefined,
+          matched: { title: entry.title, url: watchUrl, id: entry.id ?? null },
+        };
+      }
+
+      ctx.report("stream");
+      const movieHtml = await ctx.http.getText(entry.url, { jar: ctx.jar });
+      let stream = akwamStream(movieHtml);
+      if (!stream) {
+        // Movie pages carry no stream: they only link to a watch page.
+        const watchLinks = mods.parseAkwamWatchLinks(movieHtml, ctx.base);
+        log(`akwam: movie page exposes ${watchLinks.length} watch links`);
+        for (const link of watchLinks.slice(0, 3)) {
+          try {
+            stream = akwamStream(await ctx.http.getText(link, { jar: ctx.jar }));
+            if (stream) break;
+          } catch {
+            // try the next watch page
+          }
+        }
+      }
+      if (!stream) {
+        log("akwam: no JSON-LD contentUrl on the movie or watch pages");
+        return null;
+      }
+      log(`akwam: stream ${stream.url.slice(0, 80)} (${stream.qualities.length} qualities)`);
+      return {
+        kind: "mp4",
+        url: stream.url,
+        headers: {},
+        followRedirects: true,
+        qualities: stream.qualities.length > 1 ? stream.qualities : undefined,
+        matched: { title: entry.title, url: entry.url, id: entry.id ?? null },
+      };
+    });
+  }
+
+  // ── AlooyTV ────────────────────────────────────────────────────────────────
+
+  async function resolveAlooytv(args, ctx) {
+    const { type, queries } = args;
+    const season = Number(args.season ?? 1);
+    const episode = Number(args.episode ?? 1);
+
+    return withBase("alooytv", ctx, async () => {
+      const headers = { Referer: `${ctx.base}/` };
+      // `/?s=` is ignored by the site and answers with its homepage; the real
+      // search lives at /search?q=.
+      const search = async (query) => {
+        const html = await ctx.http.getText(
+          `${ctx.base}/search?q=${encodeURIComponent(query)}`,
+          { jar: ctx.jar, headers },
+        );
+        return mods.parseAlooySearch(html, ctx.base);
+      };
+
+      ctx.report("search");
+      const candidates = args.candidate?.url
+        ? [args.candidate]
+        : await searchAll(queries, search);
+      if (!candidates.length) return null;
+      const all = mods.dedupeCandidates(candidates);
+
+      ctx.report("match");
+      const selection = select(
+        all,
+        queries,
+        { type, year: args.year, groupByBase: true },
+        ctx,
+      );
+      if (selection.ambiguous) {
+        return { needsPicker: true, candidates: toPickerList(selection.ranked) };
+      }
+      if (!selection.picked) return null;
+      const entry = selection.picked;
+
+      ctx.report("episodes");
+      let pageUrl = entry.url;
+      let watch = mods.parseAlooyWatch(
+        await ctx.http.getText(pageUrl, { jar: ctx.jar, headers }),
+      );
+
+      log(
+        `alooytv: "${entry.title}" → ${watch.sources.length} sources, seasons [${watch.seasons
+          .map((s) => `${s.number}:${s.episodes.length}`)
+          .join(", ")}]`,
+      );
+      if (type === "tv") {
+        const block = pickSeason(watch.seasons, season);
+        if (!block) {
+          log(`alooytv: season ${season} not found`);
+          return null;
+        }
+        const wanted = block.episodes.find((e) => e.number === episode);
+        if (!wanted) {
+          log(`alooytv: episode ${episode} not found`);
+          return null;
+        }
+        pageUrl = mods.absoluteUrl(ctx.base, wanted.url);
+        watch = mods.parseAlooyWatch(await ctx.http.getText(pageUrl, { jar: ctx.jar, headers }));
+      }
+
+      const source = watch.sources.find((url) => !mods.isTruncatedStreamUrl(url));
+      if (!source) {
+        log(`alooytv: no usable source in [${watch.sources.join(", ")}]`);
+        return null;
+      }
+
+      ctx.report("stream");
+      return {
+        kind: "mp4",
+        url: source,
+        // The MP4 host 302s to an archive.org decoy video unless the site
+        // Referer is present, and the redirect must never be followed.
+        headers,
+        followRedirects: false,
+        // The file is a real MP4 served as image/jpeg with a .jpg name;
+        // Chromium refuses that content type inside <video>.
+        contentType: "video/mp4",
+        matched: { title: entry.title, url: pageUrl },
+      };
+    });
+  }
+
+  // ── Wecima ─────────────────────────────────────────────────────────────────
+
+  async function resolveWecima(args, ctx) {
+    const { type, queries } = args;
+    const season = Number(args.season ?? 1);
+    const episode = Number(args.episode ?? 1);
+
+    return withBase("wecima", ctx, async () => {
+      ctx.report("search");
+      const home = await ctx.http.getText(`${ctx.base}/`, { jar: ctx.jar });
+      const config = mods.parseWecimaNonce(home);
+      if (!config) throw new Error("wecima search endpoint not found");
+
+      // The live search is AND-style (a season-qualified query returns nothing)
+      // and caps at 8 items, so it only ever receives the bare titles.
+      const bare = args.bareQueries?.length ? args.bareQueries : queries;
+      const search = async (query) => {
+        const res = await ctx.http.postForm(
+          config.ajax,
+          { action: "wecima_live_search", nonce: config.nonce, q: query },
+          {
+            jar: ctx.jar,
+            headers: { Referer: `${ctx.base}/`, "X-Requested-With": "XMLHttpRequest" },
+          },
+        );
+        if (res.status < 200 || res.status >= 300) throw httpError(config.ajax, res.status);
+        return mods.parseWecimaSearch(res.body);
+      };
+
+      const candidates = args.candidate?.url
+        ? [args.candidate]
+        : await searchAll(bare, search);
+      if (!candidates.length) return null;
+      const all = mods.dedupeCandidates(candidates);
+
+      ctx.report("match");
+      const selection = select(
+        all,
+        queries,
+        { type, year: args.year, groupByBase: true },
+        ctx,
+      );
+      if (selection.ambiguous) {
+        return { needsPicker: true, candidates: toPickerList(selection.ranked) };
+      }
+      if (!selection.picked) return null;
+      const entry = selection.picked;
+
+      let pageUrl = entry.url;
+      if (type === "tv" || /\/serie\//i.test(entry.url)) {
+        ctx.report("episodes");
+        const serieHtml = await ctx.http.getText(entry.url, { jar: ctx.jar });
+        const seasons = mods.parseWecimaSeasons(serieHtml, ctx.base);
+        const seasonLink = pickSeason(seasons, season);
+        if (!seasonLink) return null;
+        const seasonHtml = await ctx.http.getText(seasonLink.url, { jar: ctx.jar });
+        const episodes = mods.parseWecimaEpisodes(seasonHtml, ctx.base);
+        const wanted = episodes.find((e) => e.number === episode);
+        if (!wanted) return null;
+        pageUrl = wanted.url;
+      }
+
+      ctx.report("stream");
+      const pageHtml = await ctx.http.getText(pageUrl, { jar: ctx.jar });
+      const servers = mods.parseWecimaServers(pageHtml);
+      // Labels are shuffled on purpose; only okstream is extractable without JS.
+      const okstream = servers.find((s) => s.url && /okstream\.online/i.test(s.url));
+      if (!okstream) return null;
+
+      // okstream refuses any Referer ("Video embed restricted for this domain").
+      const embedHtml = await ctx.http.getText(okstream.url, { jar: ctx.jar });
+      const stream = mods.parseOkstreamEmbed(embedHtml);
+      if (!stream) return null;
+
+      return {
+        kind: "m3u8",
+        url: stream.url,
+        headers: {},
+        followRedirects: true,
+        subtitles: stream.tracks?.length ? stream.tracks : undefined,
+        matched: { title: entry.title, url: pageUrl },
+      };
+    });
+  }
+
+  // ── Mycima ─────────────────────────────────────────────────────────────────
+
+  async function resolveMycima(args, ctx) {
+    const { type, queries } = args;
+    const season = Number(args.season ?? 1);
+    const episode = Number(args.episode ?? 1);
+
+    return withBase("mycima", ctx, async () => {
+      // GET on /filtering/ is Cloudflare-403; the POST form is the search.
+      const search = async (query) => {
+        const res = await ctx.http.postForm(
+          `${ctx.base}/filtering/`,
+          { keywords: query },
+          {
+            jar: ctx.jar,
+            headers: {
+              Referer: `${ctx.base}/`,
+              Origin: ctx.base,
+              "X-Requested-With": "XMLHttpRequest",
+              Accept: "text/html, */*; q=0.01",
+            },
+            maxBytes: 4 * 1024 * 1024,
+          },
+        );
+        if (res.status < 200 || res.status >= 300) {
+          throw httpError(`${ctx.base}/filtering/`, res.status);
+        }
+        return mods.parseMycimaSearch(res.body, ctx.base);
+      };
+
+      ctx.report("search");
+      const candidates = args.candidate?.url
+        ? [args.candidate]
+        : await searchAll(queries, search);
+      if (!candidates.length) return null;
+      const all = mods.dedupeCandidates(candidates);
+
+      ctx.report("match");
+      const selection = select(
+        all,
+        queries,
+        {
+          type,
+          year: args.year,
+          season: type === "tv" ? season : null,
+          episode: type === "tv" ? episode : null,
+          groupByBase: type === "tv",
+        },
+        ctx,
+      );
+      if (selection.ambiguous) {
+        return { needsPicker: true, candidates: toPickerList(selection.ranked) };
+      }
+      if (!selection.picked) return null;
+      let entry = selection.picked;
+
+      if (type === "tv") {
+        // Mycima only exposes per-episode pages, so the episode must be exact.
+        const entryBase = mods.parseTitleParts(entry.title, entry.url).base;
+        const exact = all.find((candidate) => {
+          const parts = mods.parseTitleParts(candidate.title, candidate.url);
+          return (
+            parts.base === entryBase &&
+            parts.episode === episode &&
+            (parts.season == null || parts.season === season)
+          );
+        });
+        if (exact) entry = exact;
+        if (!matchesEpisode(entry, season, episode)) {
+          log(`mycima: "${entry.title}" is not S${season}E${episode}`);
+          return null;
+        }
+      }
+
+      ctx.report("stream");
+      const watchHtml = await ctx.http.getText(entry.url, { jar: ctx.jar });
+      const playerUrl = mods.parseMycimaWatch(watchHtml);
+      if (!playerUrl) return null;
+      const playerHtml = await ctx.http.getText(playerUrl, {
+        jar: ctx.jar,
+        headers: { Referer: entry.url },
+      });
+      const videoUrl = mods.parseMycimaPlayer(playerHtml);
+      if (!videoUrl) return null;
+
+      return {
+        kind: /\.m3u8(\?|$)/i.test(videoUrl) ? "m3u8" : "mp4",
+        url: videoUrl,
+        headers: {},
+        followRedirects: true,
+        matched: { title: entry.title, url: entry.url },
+      };
+    });
+  }
+
+  // ── FaselHD ────────────────────────────────────────────────────────────────
+  // The m3u8 lives inside a JW Player config that the player page builds at
+  // runtime (obfuscated, `preload: "none"`), so no HTTP-only extraction exists.
+  // The resolver returns the player URL and the renderer reads the config from
+  // the real webview, then plays the stream in the app's own player.
+
+  /**
+   * A FaselHD page, retried through its rate limit.
+   * The host answers 429 after a burst of searches and recovers in seconds; a
+   * page that is rate-limited must not look like a title that is not there.
+   */
+  async function faselGetText(ctx, url) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await ctx.http.getText(url, { jar: ctx.jar });
+      } catch (error) {
+        if (error?.status !== 429 || attempt === 2) throw error;
+        await sleep(1500 * (attempt + 1));
+      }
+    }
+    throw new Error("unreachable");
+  }
+
+  /**
+   * The episode page of a season, across every seasons page the search offered
+   * for this title: a hub links to its seasons, a single-season page renders
+   * its episodes itself, and the best-scoring hit is not always the season the
+   * viewer asked for.
+   */
+  async function faselEpisodePage(ctx, pages, season, episode) {
+    const tried = new Set();
+    for (const page of pages) {
+      if (!page?.url || tried.has(page.url)) continue;
+      tried.add(page.url);
+      let html;
+      try {
+        html = await faselGetText(ctx, page.url);
+      } catch {
+        continue;
+      }
+
+      const seasonLink = pickSeason(mods.parseFaselSeasons(html, ctx.base), season);
+      if (seasonLink) {
+        try {
+          const seasonHtml = await faselGetText(ctx, seasonLink.url);
+          const wanted = mods
+            .parseFaselEpisodes(seasonHtml, ctx.base)
+            .find((entry) => Number(entry.number) === episode);
+          if (wanted) return wanted.url;
+        } catch {
+          // fall back to what this page renders itself
+        }
+      }
+
+      const direct = mods
+        .parseFaselDirectEpisodes(html, ctx.base)
+        .find(
+          (entry) =>
+            Number(entry.number) === episode &&
+            (entry.season == null || Number(entry.season) === season),
+        );
+      if (direct) return direct.url;
+    }
+    return null;
+  }
+
+  async function resolveFaselhd(args, ctx) {
+    const { type, queries } = args;
+    const season = Number(args.season ?? 1);
+    const episode = Number(args.episode ?? 1);
+
+    return withBase("faselhd", ctx, async () => {
+      // The endpoint answers 429 after ~8 rapid calls and recovers in seconds.
+      const search = async (query) => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          await throttle("faselhd", FASELHD_MIN_GAP_MS);
+          const res = await ctx.http.postForm(
+            `${ctx.base}/wp-admin/admin-ajax.php`,
+            { action: "dtc_live", trsearch: query },
+            {
+              jar: ctx.jar,
+              headers: { Referer: `${ctx.base}/`, "X-Requested-With": "XMLHttpRequest" },
+            },
+          );
+          if (res.status === 429) {
+            await sleep(2000 * (attempt + 1));
+            continue;
+          }
+          if (res.status < 200 || res.status >= 300) {
+            throw httpError(`${ctx.base}/wp-admin/admin-ajax.php`, res.status);
+          }
+          return mods.parseFaselSearch(res.body, ctx.base);
+        }
+        return [];
+      };
+
+      ctx.report("search");
+      const candidates = args.candidate?.url
+        ? [args.candidate]
+        : await searchAll(queries, search, { concurrency: 1 });
+      if (!candidates.length) return null;
+      const all = mods.dedupeCandidates(candidates);
+
+      ctx.report("match");
+      const selection = select(
+        all,
+        queries,
+        { type, year: args.year, groupByBase: true },
+        ctx,
+      );
+      if (selection.ambiguous) {
+        return { needsPicker: true, candidates: toPickerList(selection.ranked) };
+      }
+      if (!selection.picked) return null;
+      const entry = selection.picked;
+
+      let pageUrl = entry.url;
+      if (type === "tv") {
+        ctx.report("episodes");
+        const entryBase = mods.parseTitleParts(entry.title).base;
+        const seasonPages = [
+          ...(entry.kind === "seasons" ? [entry] : []),
+          ...all.filter(
+            (candidate) =>
+              candidate.kind === "seasons" &&
+              candidate.url !== entry.url &&
+              mods.parseTitleParts(candidate.title).base === entryBase,
+          ),
+        ];
+        const found = seasonPages.length
+          ? await faselEpisodePage(ctx, seasonPages, season, episode)
+          : matchesEpisode(entry, season, episode)
+            ? entry.url
+            : null;
+        if (!found) return null;
+        pageUrl = found;
+      }
+
+      ctx.report("stream");
+      const pageHtml = await faselGetText(ctx, pageUrl);
+      const players = mods.parseFaselPlayerUrls(pageHtml, ctx.base);
+      if (!players.length) return null;
+
+      return {
+        kind: "webview",
+        url: players[0],
+        headers: {},
+        followRedirects: true,
+        matched: { title: entry.title, url: pageUrl },
+      };
+    });
+  }
+
+  // ── Lodynet ────────────────────────────────────────────────────────────────
+
+  /** `/?s=` → `/search/<query>/`, plus `/page/<n>/`. */
+  async function wordpressSearch(ctx, parse, pages) {
+    return async (query) => {
+      const first = await ctx.http.request(`${ctx.base}/?s=${encodeURIComponent(query)}`, {
+        jar: ctx.jar,
+        headers: { Referer: `${ctx.base}/` },
+        maxBytes: 4 * 1024 * 1024,
+      });
+      if (first.status < 200 || first.status >= 300) {
+        throw httpError(`${ctx.base}/?s=`, first.status);
+      }
+      const out = parse(first.body, ctx.base);
+      for (let page = 2; page <= pages; page++) {
+        const pageUrl = `${first.url.replace(/\/+$/, "")}/page/${page}/`;
+        try {
+          const res = await ctx.http.request(pageUrl, {
+            jar: ctx.jar,
+            headers: { Referer: `${ctx.base}/` },
+            maxBytes: 4 * 1024 * 1024,
+          });
+          if (res.status < 200 || res.status >= 300) break;
+          const hits = parse(res.body, ctx.base);
+          if (!hits.length) break;
+          out.push(...hits);
+        } catch {
+          break;
+        }
+      }
+      return out;
+    };
+  }
+
+  async function resolveLodynet(args, ctx) {
+    const { type, queries } = args;
+    const season = Number(args.season ?? 1);
+    const episode = Number(args.episode ?? 1);
+
+    return withBase("lodynet", ctx, async () => {
+      ctx.report("search");
+      const search = await wordpressSearch(ctx, mods.parseLodynetSearchPage, LODYNET_PAGES);
+      const candidates = args.candidate?.url
+        ? [args.candidate]
+        : await searchAll(queries, search);
+      if (!candidates.length) return null;
+      const all = mods.dedupeCandidates(candidates);
+
+      ctx.report("match");
+      const selection = select(
+        all,
+        queries,
+        {
+          type,
+          year: args.year,
+          season: type === "tv" ? season : null,
+          episode: type === "tv" ? episode : null,
+          groupByBase: type === "tv",
+        },
+        ctx,
+      );
+      if (selection.ambiguous) {
+        return { needsPicker: true, candidates: toPickerList(selection.ranked) };
+      }
+      if (!selection.picked) return null;
+      const entry = selection.picked;
+      if (type === "tv" && !matchesEpisode(entry, season, episode)) {
+        log(`lodynet: "${entry.title}" is not S${season}E${episode}`);
+        return null;
+      }
+
+      ctx.report("stream");
+      const pageHtml = await ctx.http.getText(entry.url, { jar: ctx.jar });
+      const servers = mods.parseLodynetServers(pageHtml);
+      const vinovo = servers.find((s) => s.url && /vinovo\./i.test(s.url));
+      if (!vinovo) return null;
+
+      const stream = await resolveVinovo(vinovo.url, ctx);
+      if (!stream) return null;
+      return { ...stream, matched: { title: entry.title, url: entry.url } };
+    });
+  }
+
+  // ── Shahid4u ───────────────────────────────────────────────────────────────
+
+  async function resolveShahid4u(args, ctx) {
+    const { type, queries } = args;
+    const season = Number(args.season ?? 1);
+    const episode = Number(args.episode ?? 1);
+
+    return withBase("shahid4u", ctx, async () => {
+      ctx.report("search");
+      const search = await wordpressSearch(ctx, mods.parseShahidSearch, SHAHID_PAGES);
+      const candidates = args.candidate?.url
+        ? [args.candidate]
+        : await searchAll(queries, search);
+      if (!candidates.length) return null;
+      const all = mods.dedupeCandidates(candidates);
+
+      ctx.report("match");
+      let selection = select(
+        all,
+        queries,
+        {
+          type,
+          year: args.year,
+          season: type === "tv" ? season : null,
+          episode: type === "tv" ? episode : null,
+          groupByBase: type === "tv",
+        },
+        ctx,
+      );
+      // Every post renders the whole episode list, so a post from another
+      // episode is still a way in: fall back to the best base-title match.
+      if (!selection.picked && !selection.ambiguous && type === "tv") {
+        selection = select(
+          all,
+          queries,
+          { type, year: args.year, groupByBase: true },
+          ctx,
+        );
+      }
+      if (selection.ambiguous) {
+        return { needsPicker: true, candidates: toPickerList(selection.ranked) };
+      }
+      if (!selection.picked) return null;
+      const entry = selection.picked;
+
+      ctx.report("episodes");
+      let pageUrl = entry.url;
+      const entryHtml = await ctx.http.getText(entry.url, {
+        jar: ctx.jar,
+        headers: { Referer: `${ctx.base}/` },
+      });
+      if (type === "tv") {
+        // Every post renders the whole episode list, so a post from another
+        // episode still leads to the requested one.
+        const parts = mods.parseTitleParts(entry.title, entry.url);
+        const contradicts =
+          parts.episode != null && Number(parts.episode) !== episode
+            ? true
+            : parts.season != null && Number(parts.season) !== season;
+        if (contradicts) {
+          const episodes = mods.parseShahidEpisodes(entryHtml, ctx.base);
+          const wanted = episodes.find((e) => Number(e.number) === episode);
+          if (!wanted) {
+            log(`shahid4u: "${entry.title}" is not S${season}E${episode}`);
+            return null;
+          }
+          pageUrl = wanted.url;
+        }
+      }
+
+      const pageHtml =
+        pageUrl === entry.url
+          ? entryHtml
+          : await ctx.http.getText(pageUrl, {
+              jar: ctx.jar,
+              headers: { Referer: `${ctx.base}/` },
+            });
+      const watchUrl = /\/watch\//.test(pageUrl)
+        ? pageUrl
+        : mods.parseShahidWatchLink(pageHtml, ctx.base);
+      log(`shahid4u: entry ${pageUrl} → watch ${watchUrl}`);
+      if (!watchUrl) return null;
+
+      const watchHtml =
+        watchUrl === pageUrl
+          ? pageHtml
+          : await ctx.http.getText(watchUrl, {
+              jar: ctx.jar,
+              headers: { Referer: pageUrl },
+            });
+      const meta = mods.parseShahidWatchMeta(watchHtml);
+      log(
+        `shahid4u: meta key=${!!meta.key} csrf=${!!meta.csrf} resolve=${meta.resolveUrl} servers=[${meta.servers
+          .map((s) => s.name)
+          .join(",")}] honey=${meta.honeyTokens.length}`,
+      );
+      if (!meta.key || !meta.csrf || !meta.resolveUrl) return null;
+
+      // A `data-honeytoken` token is a trap: using it kills the session.
+      const honey = new Set(meta.honeyTokens);
+      const server = meta.servers.find(
+        (s) => s.name === "vinovo" && s.resolve_token && !honey.has(s.resolve_token),
+      );
+      if (!server) return null;
+
+      ctx.report("stream");
+      const resolveRes = await ctx.http.postJson(
+        meta.resolveUrl,
+        { key: meta.key, token: server.resolve_token, human_signal: null },
+        {
+          jar: ctx.jar,
+          headers: {
+            "X-CSRF-TOKEN": meta.csrf,
+            "X-Requested-With": "XMLHttpRequest",
+            "X-FP-Event-ID": String(now()),
+            Origin: ctx.base,
+            Referer: watchUrl,
+          },
+        },
+      );
+      let payload = null;
+      try {
+        payload = JSON.parse(resolveRes.body);
+      } catch {
+        return null;
+      }
+      if (!payload?.ok || !payload.url) return null;
+
+      const wrapperHtml = await ctx.http.getText(`${ctx.base}${payload.url}`, {
+        jar: ctx.jar,
+        headers: { Referer: watchUrl },
+      });
+      const embedUrl = mods.parseShahidWrapper(wrapperHtml);
+      if (!embedUrl) return null;
+
+      const stream = await resolveVinovo(embedUrl, ctx);
+      if (!stream) return null;
+      return { ...stream, matched: { title: entry.title, url: watchUrl } };
+    });
+  }
+
+  // ── Registry ───────────────────────────────────────────────────────────────
+
+  const SOURCES = {
+    cinemana: resolveCinemana,
+    akwam: resolveAkwam,
+    alooytv: resolveAlooytv,
+    wecima: resolveWecima,
+    mycima: resolveMycima,
+    faselhd: resolveFaselhd,
+    lodynet: resolveLodynet,
+    shahid4u: resolveShahid4u,
+  };
+
+  const SOURCE_IDS = Object.keys(SOURCES);
+
+  /**
+   * Confirm a resolved stream is actually fetchable from this machine.
+   * Several providers hand out tokens that are time-bound or bound to another
+   * IP, and a dead stream must fail over instead of leaving a broken player on
+   * screen.
+   */
+  async function verifyStream(result, ctx) {
+    const headers = result.headers || {};
+    const followRedirects = result.followRedirects !== false;
+    const alive = (status) => status === 200 || status === 206;
+    // A 3xx is not proof of a dead stream: the ranged GET below follows it when
+    // the source allows redirects.
+    const undecided = (status) =>
+      status === 403 || status === 405 || status === 501 || (status >= 300 && status < 400);
+
+    try {
+      if (result.kind === "mp4") {
+        // HEAD first: cheap, no body. Some CDNs reject HEAD, so fall back to a
+        // ranged GET; a CDN that ignores Range and streams the whole file is
+        // still a live stream.
+        try {
+          const head = await http.request(result.url, {
+            jar: ctx.jar,
+            headers,
+            method: "HEAD",
+            followRedirects,
+            maxBytes: 4096,
+          });
+          if (alive(head.status)) return true;
+          if (!undecided(head.status)) return false;
+        } catch {
+          // fall through to the ranged GET
+        }
+        try {
+          const res = await http.request(result.url, {
+            jar: ctx.jar,
+            headers: { ...headers, Range: "bytes=0-1" },
+            followRedirects,
+            maxBytes: 65536,
+          });
+          if (alive(res.status)) return true;
+          // The player refuses to follow redirects for this source, so a
+          // redirect here means the player would show nothing.
+          return false;
+        } catch (error) {
+          return /too large/i.test(String(error?.message || ""));
+        }
+      }
+
+      if (result.kind === "m3u8") {
+        const master = await http.request(result.url, {
+          jar: ctx.jar,
+          headers,
+          maxBytes: 1000000,
+        });
+        if (master.status < 200 || master.status >= 300) return false;
+        const text = master.body;
+        if (!text.trimStart().startsWith("#EXTM3U")) return false;
+        const firstVariant = text
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .find((line) => line && !line.startsWith("#"));
+        // a media playlist has no variants and is playable as-is
+        if (!firstVariant) return true;
+        const variantUrl = new URL(firstVariant, master.url).href;
+        let variantBody = "";
+        let variantFinalUrl = variantUrl;
+        try {
+          const variant = await http.request(variantUrl, {
+            jar: ctx.jar,
+            headers,
+            maxBytes: 1000000,
+          });
+          if (variant.status < 200 || variant.status >= 300) return false;
+          variantBody = variant.body;
+          variantFinalUrl = variant.url;
+        } catch (error) {
+          // A long media playlist can exceed the read cap; that still means the
+          // origin is serving it.
+          return /too large/i.test(String(error?.message || ""));
+        }
+        // A playlist alone proves little: an IP-bound CDN answers 200 for the
+        // manifest and 403 for the media. The first segment settles it.
+        const segment = variantBody
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .find((line) => line && !line.startsWith("#"));
+        if (!segment) return true;
+        try {
+          const segRes = await http.request(new URL(segment, variantFinalUrl).href, {
+            jar: ctx.jar,
+            headers: { ...headers, Range: "bytes=0-1" },
+            maxBytes: 65536,
+          });
+          return segRes.status === 200 || segRes.status === 206;
+        } catch (error) {
+          return /too large/i.test(String(error?.message || ""));
+        }
+      }
+
+      // "webview" streams are built at runtime by the provider's own player
+      return true;
+    } catch (error) {
+      log(`verify failed: ${error?.message || error}`);
+      return false;
+    }
+  }
+
+  /**
+   * Verify the resolved stream, falling back to another quality the provider
+   * offered when the first one is dead.
+   */
+  async function verifyWithQualities(result, ctx) {
+    if (await verifyStream(result, ctx)) return result;
+    for (const quality of result.qualities || []) {
+      if (!quality?.url || quality.url === result.url) continue;
+      const candidate = { ...result, url: quality.url };
+      if (await verifyStream(candidate, ctx)) return candidate;
+    }
+    return null;
+  }
+
+  /**
+   * Resolve a playable stream for a TMDB title.
+   * @param {{sourceId: string, type: "movie"|"tv", title?: string, originalTitle?: string,
+   *          altTitles?: string[], year?: number|string|null, season?: number|null,
+   *          episode?: number|null,
+   *          candidate?: {url: string, title?: string, kind?: string|null, season?: number|null}}} args
+   * @param {{jar?: Map, report?: (stage: string) => void}} [context]
+   */
+  async function resolveArabicSource(args, context = {}) {
+    const sourceId = String(args?.sourceId || "");
+    const resolver = SOURCES[sourceId];
+    if (!resolver) return { ok: false, error: `Unknown source: ${sourceId}` };
+
+    const isTv = args?.type === "tv";
+    // TMDB's alternative titles for the same work: these sites index a show
+    // under the name its own audience uses (93% of Akwam's series index is
+    // Arabic-titled), and an English query can never match those.
+    const altTitles = (Array.isArray(args?.altTitles) ? args.altTitles : [])
+      .map((value) => String(value ?? "").trim())
+      .filter(Boolean)
+      .slice(0, 6);
+    const base = {
+      title: args?.title,
+      originalTitle: args?.originalTitle,
+      year: args?.year,
+      season: isTv ? args?.season : null,
+      episode: isTv ? args?.episode : null,
+    };
+    const queries = mods.buildQueryTitles(base);
+    const allQueries = mods.buildQueryTitles({ ...base, altTitles });
+    const bareQueries = mods.buildBareQueryTitles(base);
+    const allBareQueries = mods.buildBareQueryTitles({ ...base, altTitles });
+    if (!queries.length && !args?.candidate?.url) {
+      return { ok: false, error: "Missing title" };
+    }
+    // How many leading queries are the title the viewer asked for.
+    const primaryCount = new Set(
+      [args?.originalTitle, args?.title]
+        .map((value) => String(value ?? "").trim())
+        .filter(Boolean),
+    ).size;
+
+    /** One pass: resolve, verify, and retry the provider's own alternates. */
+    const runPass = async (passQueries, passBare) => {
+      const ctx = createContext(context, sourceId);
+      ctx.userPicked = args?.candidate?.url || null;
+      ctx.primaryQueries = primaryCount;
+
+      let result = await resolver({ ...args, queries: passQueries, bareQueries: passBare }, ctx);
+      const tried = new Set();
+      if (ctx.pickedUrl) tried.add(ctx.pickedUrl);
+      let attempt = 0;
+      let sawStream = !!result && !result.needsPicker;
+
+      for (;;) {
+        if (result?.needsPicker) {
+          return {
+            ok: false,
+            needsPicker: true,
+            candidates: result.candidates || [],
+            sawStream,
+          };
+        }
+        const verified = result ? await verifyWithQualities(result, ctx) : null;
+        if (verified) return { ok: true, source: sourceId, ...verified, sawStream };
+
+        // Dead stream (expired / IP-bound token, broken post) or no usable entry:
+        // try the next best title this provider offered, never an unrelated one.
+        const next = pickNextAlternate(ctx.alternates, tried, args);
+        if (!next || attempt >= MAX_RETRIES) break;
+        tried.add(next.url);
+        attempt += 1;
+        ctx.userPicked = null;
+        log(`${sourceId}: retrying with "${next.title}" (score ${next.score})`);
+        result = await resolver(
+          { ...args, queries: passQueries, bareQueries: passBare, candidate: next },
+          ctx,
+        );
+        if (result && !result.needsPicker) sawStream = true;
+      }
+
+      return { ok: false, error: "No playable stream found", sawStream };
+    };
+
+    const strip = ({ sawStream: _sawStream, ...rest }) => rest;
+
+    try {
+      const first = await runPass(queries, bareQueries);
+      // A title the provider does not carry under the name the viewer knows is
+      // looked up again under the names its own audience uses. A dead stream
+      // or an explicit pick is never retried this way.
+      const retryWithAltNames =
+        !first.ok &&
+        !first.needsPicker &&
+        !first.sawStream &&
+        altTitles.length > 0 &&
+        !args?.candidate?.url;
+      if (!retryWithAltNames) return strip(first);
+      log(`${sourceId}: retrying with the provider's own titles (${altTitles.join(" / ")})`);
+      return strip(await runPass(allQueries, allBareQueries));
+    } catch (error) {
+      return { ok: false, error: String(error?.message || error).slice(0, 200) };
+    }
+  }
+
+  // ── Episode index (used by the disambiguation picker) ─────────────────────
+
+  async function listArabicEpisodes(args) {
+    const sourceId = String(args?.sourceId || "");
+    const url = String(args?.url || "");
+    if (!url) return { ok: false, error: "Missing url" };
+    const ctx = createContext({}, sourceId);
+    const get = (target, opts) => ctx.http.getText(target, { jar: ctx.jar, ...opts });
+
+    try {
+      if (sourceId === "cinemana") {
+        const html = await get(url);
+        const index = mods.parseCinemanaSeasons(html);
+        return {
+          ok: true,
+          seasons: index.seasons.map((season) => ({
+            number: season.number,
+            label: season.label,
+            episodes: (index.episodes[season.id] || []).map((e) => ({
+              number: e.number,
+              url: e.url,
+            })),
+          })),
+        };
+      }
+
+      if (sourceId === "akwam") {
+        const html = await get(url);
+        const episodes = mods.parseAkwamEpisodes(html, ctx.base || url);
+        return {
+          ok: true,
+          seasons: [
+            {
+              number: mods.parseSeasonLabel(url),
+              label: null,
+              episodes: episodes.map((e) => ({ number: e.number, url: e.url })),
+            },
+          ],
+        };
+      }
+
+      if (sourceId === "alooytv") {
+        const html = await get(url, { headers: { Referer: `${new URL(url).origin}/` } });
+        const watch = mods.parseAlooyWatch(html);
+        return {
+          ok: true,
+          seasons: watch.seasons.map((season) => ({
+            number: season.number,
+            label: season.label,
+            episodes: season.episodes.map((e) => ({
+              number: e.number,
+              url: mods.absoluteUrl(url, e.url),
+            })),
+          })),
+        };
+      }
+
+      if (sourceId === "wecima") {
+        const html = await get(url);
+        const seasons = mods.parseWecimaSeasons(html, url).slice(0, 12);
+        const out = [];
+        for (const season of seasons) {
+          const seasonHtml = await get(season.url);
+          out.push({
+            number: season.number,
+            label: season.label,
+            episodes: mods
+              .parseWecimaEpisodes(seasonHtml, season.url)
+              .map((e) => ({ number: e.number, url: e.url })),
+          });
+        }
+        return { ok: true, seasons: out };
+      }
+
+      if (sourceId === "faselhd") {
+        const html = await get(url);
+        // A hub links to its seasons; a single-season page renders its episodes.
+        const seasons = mods.parseFaselSeasons(html, url).slice(0, 12);
+        if (seasons.length) {
+          const out = [];
+          for (const season of seasons) {
+            const seasonHtml = await get(season.url);
+            out.push({
+              number: season.number,
+              label: season.label,
+              episodes: mods
+                .parseFaselEpisodes(seasonHtml, season.url)
+                .map((e) => ({ number: e.number, url: e.url })),
+            });
+          }
+          return { ok: true, seasons: out };
+        }
+        const direct = mods.parseFaselDirectEpisodes(html, url);
+        if (direct.length) {
+          const bySeason = new Map();
+          for (const episode of direct) {
+            const key = episode.season ?? 1;
+            if (!bySeason.has(key)) bySeason.set(key, []);
+            bySeason.get(key).push({ number: episode.number, url: episode.url });
+          }
+          return {
+            ok: true,
+            seasons: [...bySeason.entries()].map(([number, episodes]) => ({
+              number,
+              label: null,
+              episodes,
+            })),
+          };
+        }
+        return { ok: true, seasons: [] };
+      }
+
+      if (sourceId === "shahid4u") {
+        const html = await get(url, { headers: { Referer: `${new URL(url).origin}/` } });
+        const episodes = mods.parseShahidEpisodes(html, url);
+        return {
+          ok: true,
+          seasons: [
+            {
+              number: mods.parseSeasonLabel(url),
+              label: null,
+              episodes: episodes.map((e) => ({ number: e.number, url: e.url })),
+            },
+          ],
+        };
+      }
+
+      return { ok: false, error: `Episode listing not supported for ${sourceId}` };
+    } catch (error) {
+      return { ok: false, error: String(error?.message || error).slice(0, 200) };
+    }
+  }
+
+  return {
+    SOURCE_IDS,
+    resolveArabicSource,
+    listArabicEpisodes,
+    // exported for tests
+    searchAll,
+    withBase,
+    select,
+    toPickerList,
+    pickNextAlternate,
+    matchesEpisode,
+    pickSeason,
+    verifyStream,
+    verifyWithQualities,
+    createContext,
+    cinemanaProxy,
+    akwamIndexCandidates,
+  };
+}
+
+const defaultLayer = createLayer();
+const SOURCE_IDS = defaultLayer.SOURCE_IDS;
+
+// ── IPC ──────────────────────────────────────────────────────────────────────
+
+const asString = (value, max = 300) =>
+  typeof value === "string" ? value.slice(0, max) : "";
+const asPosInt = (value, fallback) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 && n < 100000 ? Math.floor(n) : fallback;
+};
+
+function register() {
+  let ipcMain = null;
+  let app = null;
+  try {
+    ({ ipcMain, app } = require("electron"));
+  } catch {
+    return;
+  }
+  if (!ipcMain?.handle) return;
+
+  // The Akwam index and the last-known-good origins outlive a run.
+  let dir = null;
+  try {
+    dir = app?.getPath ? app.getPath("userData") : null;
+  } catch {
+    dir = null;
+  }
+  const layer = createLayer({
+    cache: createCache({ dir, namespace: "arabic-index" }),
+    domainStore: createCache({ dir, namespace: "arabic-domains" }),
+  });
+
+  ipcMain.handle("resolve-arabic-source", async (event, args = {}) => {
+    const report = (stage) => {
+      try {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send("arabic-progress", { stage, sourceId: args.sourceId });
+        }
+      } catch {
+        // renderer went away
+      }
+    };
+    return layer.resolveArabicSource(
+      {
+        sourceId: asString(args.sourceId, 40),
+        type: args.type === "tv" ? "tv" : "movie",
+        title: asString(args.title),
+        originalTitle: asString(args.originalTitle),
+        altTitles: Array.isArray(args.altTitles)
+          ? args.altTitles.slice(0, 8).map((value) => asString(value, 160)).filter(Boolean)
+          : [],
+        year: asString(args.year, 10) || null,
+        season: asPosInt(args.season, 1),
+        episode: asPosInt(args.episode, 1),
+        candidate:
+          args.candidate && typeof args.candidate === "object"
+            ? {
+                url: asString(args.candidate.url, 2048),
+                title: asString(args.candidate.title, 300),
+                id: asString(args.candidate.id, 40) || null,
+                kind: asString(args.candidate.kind, 20) || null,
+                season: asPosInt(args.candidate.season, null),
+              }
+            : null,
+      },
+      { report },
+    );
+  });
+
+  ipcMain.handle("list-arabic-episodes", async (_event, args = {}) =>
+    layer.listArabicEpisodes({
+      sourceId: asString(args.sourceId, 40),
+      url: asString(args.url, 2048),
+    }),
+  );
+}
+
+module.exports = {
+  register,
+  resolveArabicSource: (args, context) => defaultLayer.resolveArabicSource(args, context),
+  listArabicEpisodes: (args) => defaultLayer.listArabicEpisodes(args),
+  createLayer,
+  SOURCE_IDS,
+  DOMAINS: SEEDS,
+};

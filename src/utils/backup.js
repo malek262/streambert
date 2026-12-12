@@ -9,9 +9,14 @@ export const BACKUP_KEYS = [
   // Watch data
   "saved",
   "savedOrder",
+  "watchEvents",
   "history",
   "progress",
   "watched",
+  "watchedItems",
+  "continueDismissed",
+  "hiddenTitles",
+  "hideWatched",
   // UI / layout preferences
   "homeRowOrder",
   "homeRowVisible",
@@ -36,7 +41,6 @@ export const BACKUP_KEYS = [
   "downloadPath",
   "downloaderFolder",
   // Misc settings
-  "invidiousBase",
   "autoCheckUpdates",
   // Search history
   "searchHistory",
@@ -83,5 +87,11 @@ export function restoreBackupData(data) {
     if (data[key] !== undefined && data[key] !== null) {
       localStorage.setItem(PREFIX + key, JSON.stringify(data[key]));
     }
+  }
+  // A backup made before the unified watch-event store only carries the legacy
+  // keys: drop the current events so the next start migrates from what was
+  // just restored instead of silently keeping the old library.
+  if (data.watchEvents === undefined) {
+    localStorage.removeItem(PREFIX + "watchEvents");
   }
 }

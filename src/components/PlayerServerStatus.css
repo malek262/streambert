@@ -1,0 +1,54 @@
+/* Persistent "what is playing" row below the VOD player. */
+
+.player-server-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface2);
+  color: var(--text1);
+  cursor: pointer;
+  text-align: start;
+}
+
+.player-server-status:hover {
+  border-color: var(--red, #e50914);
+  color: var(--text);
+}
+
+.player-server-status__dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--red, #e50914);
+  box-shadow: 0 0 8px var(--red, #e50914);
+}
+
+.player-server-status__text {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.player-server-status__server {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.player-server-status__file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text3);
+  font-variant-numeric: tabular-nums;
+}

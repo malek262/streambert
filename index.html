@@ -3,6 +3,28 @@
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <!--
+          Defence in depth for the app renderer. The app is loaded from file://,
+          so 'self' alone does not cover its own assets: `file:` is listed
+          explicitly. Inline scripts, eval, objects, framing and form actions
+          stay blocked; images and API calls are limited to https (plus data:
+          and blob: for proxied release images and generated artwork).
+        -->
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'self' file:;
+                     script-src 'self' file:;
+                     style-src 'self' file: 'unsafe-inline';
+                     img-src 'self' file: data: blob: https:;
+                     font-src 'self' file: data:;
+                     connect-src 'self' file: https: wss:;
+                     media-src 'self' file: blob: https:;
+                     worker-src 'self' file: blob:;
+                     object-src 'none';
+                     base-uri 'none';
+                     form-action 'none';
+                     frame-ancestors 'none'"
+        />
         <title>Streambert</title>
         <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     </head>

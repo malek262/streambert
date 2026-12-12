@@ -1,14 +1,19 @@
 // ── IPC: Subtitles ────────────────────────────────────────────────────────────
 // Handles subtitle search (SubDL + Wyzie), ZIP extraction, download-for-file,
-// and subtitle registry management in the downloads store.
+// subtitle text for the player's own subtitle layer, and the subtitle registry
+// in the downloads store.
 
 const { ipcMain } = require("electron");
 const path = require("path");
 const fs = require("fs");
-const https = require("https");
-const http = require("http");
 const os = require("os");
-const zlib = require("zlib");
+const {
+  SUBTITLE_EXTS,
+  decodeSubtitleBytes,
+  episodeMarkers,
+  extensionOf,
+  extractSubtitleFromZip,
+} = require("./subtitleArchive");
 
 // ── Robust fetch with timeout (AbortSignal.timeout is unreliable in some Electron versions) ──
 function fetchWithTimeout(url, options = {}, ms = 15000) {
@@ -19,70 +24,86 @@ function fetchWithTimeout(url, options = {}, ms = 15000) {
   );
 }
 
-// ── ZIP subtitle extractor ────────────────────────────────────────────────────
+// Subtitle files are text; anything larger is a mistake or an attack.
+const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024;
 
-// Max decompressed zip size (10mb) to prevent zip-bombs
-const ZIP_MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
+// Only these hosts may serve a subtitle file. Search results are third-party
+// data, so a hostile row must not be able to make the main process fetch an
+// arbitrary address.
+const SUBTITLE_HOSTS = ["subdl.com", "wyzie.io", "wyzie.ru"];
 
-// Only these extensions are accepted as subtitle files.
-const SUBTITLE_EXTS = new Set(["srt", "vtt", "ass", "ssa"]);
-
-function extractFirstSubtitleFromZip(buf) {
-  let offset = 0;
-  while (offset < buf.length - 30) {
-    if (
-      buf[offset] === 0x50 &&
-      buf[offset + 1] === 0x4b &&
-      buf[offset + 2] === 0x03 &&
-      buf[offset + 3] === 0x04
-    ) {
-      const compression = buf.readUInt16LE(offset + 8);
-      const compressedSize = buf.readUInt32LE(offset + 18);
-      const fileNameLen = buf.readUInt16LE(offset + 26);
-      const extraLen = buf.readUInt16LE(offset + 28);
-      const rawFileName = buf
-        .slice(offset + 30, offset + 30 + fileNameLen)
-        .toString("utf8");
-      const dataOffset = offset + 30 + fileNameLen + extraLen;
-
-      const fileName = path.basename(rawFileName);
-
-      const ext = fileName.toLowerCase().split(".").pop();
-      if (SUBTITLE_EXTS.has(ext)) {
-        const compressedData = buf.slice(
-          dataOffset,
-          dataOffset + compressedSize,
-        );
-        let data;
-        if (compression === 0) {
-          // Stored (no compression)
-          if (compressedData.length > ZIP_MAX_OUTPUT_BYTES) {
-            offset = dataOffset + compressedSize;
-            continue;
-          }
-          data = compressedData;
-        } else if (compression === 8) {
-          // cap the decompressed output to guard against ZIP-bombs
-          try {
-            data = zlib.inflateRawSync(compressedData, {
-              maxOutputLength: ZIP_MAX_OUTPUT_BYTES,
-            });
-          } catch {
-            offset = dataOffset + compressedSize;
-            continue;
-          }
-        } else {
-          offset = dataOffset + compressedSize;
-          continue;
-        }
-        return { data, name: fileName };
-      }
-      offset = dataOffset + compressedSize;
-    } else {
-      offset++;
-    }
+function isAllowedSubtitleUrl(value) {
+  let parsed;
+  try {
+    parsed = new URL(String(value));
+  } catch {
+    return false;
   }
-  return null;
+  if (parsed.protocol !== "https:") return false;
+  const host = parsed.hostname.toLowerCase();
+  return SUBTITLE_HOSTS.some(
+    (allowed) => host === allowed || host.endsWith(`.${allowed}`),
+  );
+}
+
+function absoluteSubdlUrl(value) {
+  const raw = String(value || "");
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  return `https://dl.subdl.com${raw.startsWith("/") ? "" : "/"}${raw}`;
+}
+
+/**
+ * The unpacked file of a SubDL row that belongs to the requested episode.
+ * A season pack lists every episode; picking the wrong one would show another
+ * episode's lines, so a file that names a different episode is never used.
+ */
+function pickUnpackedFile(files, { season, episode, languages } = {}) {
+  const list = Array.isArray(files) ? files : [];
+  const wanted = String(languages || "")
+    .toLowerCase()
+    .split(",")
+    .map((code) => code.trim().split("-")[0])
+    .filter(Boolean);
+  const target = Number.isFinite(Number(episode)) ? Number(episode) : null;
+  const targetSeason = Number.isFinite(Number(season)) ? Number(season) : null;
+
+  const candidates = list
+    .filter((file) => file && file.url)
+    .map((file, index) => {
+      const name = String(file.name || file.release_name || "");
+      const marks = episodeMarkers(name);
+      let rank = 2;
+      if (target !== null && marks.length) {
+        const hit = marks.some(
+          (mark) =>
+            mark.episode === target &&
+            (targetSeason === null ||
+              mark.season === null ||
+              mark.season === targetSeason),
+        );
+        rank = hit ? 0 : 3;
+      }
+      // A file the server already labelled with the episode counts as a match
+      // even when its name does not carry one.
+      if (target !== null && !marks.length && Number(file.episode) === target)
+        rank = 0;
+      const language = String(file.language || "").toLowerCase().split("-")[0];
+      const languageRank = wanted.length && wanted.includes(language) ? 0 : 1;
+      const format = String(file.format || extensionOf(name)).toLowerCase();
+      return { file, index, rank, languageRank, format };
+    })
+    .filter((candidate) => candidate.rank < 3);
+
+  if (!candidates.length) return null;
+  candidates.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      a.languageRank - b.languageRank ||
+      (SUBTITLE_EXTS.has(a.format) ? 0 : 1) - (SUBTITLE_EXTS.has(b.format) ? 0 : 1) ||
+      a.index - b.index,
+  );
+  return candidates[0].file;
 }
 
 // ── Subtitle language extractor (from URL) ────────────────────────────────────
@@ -110,6 +131,9 @@ function extractSubtitleLang(url) {
 
 function register({ getDownloads, saveDownloads }) {
   // ── Subtitle search ────────────────────────────────────────────────────────
+  // Both providers are queried when both keys are configured, and their rows
+  // are merged: each one covers titles and languages the other misses. The
+  // renderer orders them (src/utils/subtitleRank.mjs).
   ipcMain.handle(
     "search-subtitles",
     async (
@@ -122,6 +146,7 @@ function register({ getDownloads, saveDownloads }) {
         languages,
         subdlApiKey,
         wyzieApiKey,
+        excludeMachine = true,
       },
     ) => {
       function toSubDLLang(lang) {
@@ -136,6 +161,12 @@ function register({ getDownloads, saveDownloads }) {
             tmdb_id: String(tmdbId),
             type: mediaType === "tv" ? "tv" : "movie",
             subs_per_page: "30",
+            // `releases` and `comment` are what make a row identifiable;
+            // `unpack` lists the files inside a pack so the right episode can
+            // be fetched without downloading the whole archive.
+            releases: "1",
+            comment: "1",
+            unpack: "1",
           });
           if (mediaType === "tv" && season != null)
             params.set("season_number", String(season));
@@ -158,21 +189,44 @@ function register({ getDownloads, saveDownloads }) {
           const data = await res.json();
           if (!data.status)
             return { ok: false, error: "SubDL returned no results" };
-          const results = (data.subtitles || []).map((s) => ({
-            file_id: `subdl_${s.sd_id}_${encodeURIComponent(s.url)}`,
-            file_name: s.name || s.release_name || "",
-            language: (s.lang || "").toLowerCase(),
-            release: s.release_name || s.name || "",
-            uploader: s.author || "SubDL",
-            download_count: s.downloads || 0,
-            hearing_impaired: !!s.hi,
-            ai_translated: false,
-            machine_translated: false,
-            ratings: 0,
-            fps: null,
-            from_trusted: false,
-            via_subdl: true,
-          }));
+          const rows = (data.subtitles || []).map((s) => {
+            const unpacked = pickUnpackedFile(s.unpack_files, {
+              season,
+              episode,
+              languages,
+            });
+            const name = s.name || s.release_name || "";
+            return {
+              file_id: `subdl_${s.sd_id}_${encodeURIComponent(s.url)}`,
+              file_name: name,
+              language: String(s.lang || s.language || "").toLowerCase(),
+              release: s.release_name || name,
+              releases: Array.isArray(s.releases) ? s.releases : [],
+              comment: s.comment || "",
+              uploader: s.author || "SubDL",
+              // SubDL exposes neither a download count nor a rating.
+              download_count: 0,
+              hearing_impaired: !!s.hi,
+              ai_translated: !!s.ai_translated,
+              machine_translated: false,
+              ratings: 0,
+              fps: s.fps ? Number(s.fps) || null : null,
+              from_trusted: false,
+              via_subdl: true,
+              format:
+                String(unpacked?.format || "").toLowerCase() ||
+                extensionOf(name),
+              size: Number(unpacked?.size) || null,
+              full_season: !!s.full_season,
+              episode_from: s.episode_from ?? null,
+              episode_end: s.episode_end ?? null,
+              unpack_url: unpacked ? absoluteSubdlUrl(unpacked.url) : null,
+              subtitle_page: s.subtitlePage || "",
+            };
+          });
+          const results = excludeMachine
+            ? rows.filter((row) => !row.ai_translated)
+            : rows;
           if (results.length === 0)
             return { ok: false, error: "SubDL: no results" };
           return { ok: true, results, via_subdl: true };
@@ -196,14 +250,16 @@ function register({ getDownloads, saveDownloads }) {
             params.set("season", String(season));
           if (mediaType === "tv" && episode != null)
             params.set("episode", String(episode));
+          // Machine-made rows are dropped before paging, at no extra cost.
+          if (excludeMachine) params.set("machine", "exclude");
+          params.set("sort", "downloads");
+          params.set("key", wyzieApiKey);
 
-          if (wyzieApiKey) params.set("key", wyzieApiKey);
-
-          const baseUrl = wyzieApiKey
-            ? "https://sub.wyzie.io/search"
-            : "https://subs.wyzie.ru/search";
-
-          const res = await fetchWithTimeout(`${baseUrl}?${params}`, {}, 12000);
+          const res = await fetchWithTimeout(
+            `https://sub.wyzie.io/search?${params}`,
+            {},
+            12000,
+          );
           if (!res.ok) {
             if (res.status === 401 || res.status === 403) {
               return {
@@ -221,7 +277,7 @@ function register({ getDownloads, saveDownloads }) {
               const rawUrl = r.url || "";
               const fullUrl = rawUrl.startsWith("http")
                 ? rawUrl
-                : `https://subs.wyzie.ru${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`;
+                : `https://sub.wyzie.io${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`;
               const displayName =
                 r.display_name ||
                 r.name ||
@@ -229,28 +285,43 @@ function register({ getDownloads, saveDownloads }) {
                 r.title ||
                 r.SubFileName ||
                 r.fileName ||
+                r.release ||
                 "";
               const lang = (r.language || "").toUpperCase();
               const hiTag = r.isHearingImpaired ? " [HI]" : "";
-              const aiTag = r.isAiTranslated ? " [AI]" : "";
+              const aiTag = r.ai || r.isAiTranslated ? " [AI]" : "";
               const src = r.source ? ` · ${r.source}` : "";
               const fallback = `${lang} subtitle${hiTag}${aiTag}${src} #${i + 1}`;
+              const machine = !!(r.machine ?? r.isMachineTranslated);
               return {
                 file_id: `wyzie_${i}_${encodeURIComponent(fullUrl)}`,
                 direct_url: fullUrl,
                 file_name: displayName || fallback,
-                language: r.language || "",
-                release: displayName || fallback,
+                language: String(r.language || "").toLowerCase(),
+                release: r.release || displayName || fallback,
+                releases: Array.isArray(r.releases) ? r.releases : [],
                 uploader: "Wyzie",
-                download_count: 0,
+                download_count: Number(r.downloadCount) || 0,
                 hearing_impaired: !!r.isHearingImpaired,
-                ai_translated: !!r.isAiTranslated,
-                machine_translated: false,
+                ai_translated: !!(r.ai ?? r.isAiTranslated),
+                machine_translated: machine,
                 ratings: 0,
                 fps: null,
                 from_trusted: false,
                 via_wyzie: true,
                 original_source: r.source || "",
+                format: String(r.format || "").toLowerCase(),
+                encoding: r.encoding || "",
+                origin: r.origin || "",
+                quality_flags: Array.isArray(r.quality?.flags)
+                  ? r.quality.flags
+                  : [],
+                match_score: Number.isFinite(Number(r.match?.score))
+                  ? Number(r.match.score)
+                  : null,
+                rank_score: Number.isFinite(Number(r.rank?.score))
+                  ? Number(r.rank.score)
+                  : null,
               };
             });
           if (results.length === 0)
@@ -264,31 +335,122 @@ function register({ getDownloads, saveDownloads }) {
           return { ok: false, error: msg };
         }
       }
+
       const errors = [];
-      if (subdlApiKey) {
-        const r = await searchSubDL();
-        if (r.ok) return r;
-        errors.push(r.error);
+      const searches = [];
+      if (subdlApiKey) searches.push(searchSubDL());
+      else errors.push("No SubDL API key");
+      // Wyzie requires a key: the keyless host was retired and answers 401.
+      if (wyzieApiKey) searches.push(searchWyzie());
+      else errors.push("No Wyzie API key");
+
+      if (!searches.length) {
+        return {
+          ok: false,
+          error:
+            "No subtitle API key set. Add a Wyzie or SubDL key in Settings → Subtitles.",
+          needs_key: true,
+        };
       }
-      const r = await searchWyzie();
-      if (r.ok) return r;
-      errors.push(r.error);
-      const allTimedOut = errors.every((e) => e && e.includes("timed out"));
-      return {
-        ok: false,
-        error: allTimedOut
-          ? "Subtitle service timed out, it may be temporarily down. Add a free SubDL API key in Settings for reliable results."
-          : errors.length > 0
-            ? errors.join(" · ")
-            : "No subtitles found. Try a different language or add a SubDL API key in Settings.",
-      };
+
+      const settled = await Promise.all(searches);
+      const results = [];
+      let anyOk = false;
+      for (const outcome of settled) {
+        if (outcome.ok) {
+          anyOk = true;
+          results.push(...outcome.results);
+        } else {
+          errors.push(outcome.error);
+        }
+      }
+      if (!anyOk) {
+        const allTimedOut = errors.every((e) => e && e.includes("timed out"));
+        return {
+          ok: false,
+          error: allTimedOut
+            ? "Subtitle service timed out, it may be temporarily down. Add a free SubDL API key in Settings for reliable results."
+            : errors.join(" · "),
+        };
+      }
+      return { ok: true, results, errors };
     },
   );
 
-  // ── Get subtitle download URL ──────────────────────────────────────────────
+  // ── Subtitle text for the player's own subtitle layer ─────────────────────
+  // Downloads one subtitle and returns its text. A SubDL row that lists its
+  // files is fetched as a single file; otherwise the archive is opened and the
+  // entry for the requested episode is taken.
+  ipcMain.handle(
+    "fetch-subtitle-text",
+    async (
+      _,
+      { fileId, directUrl, unpackUrl, language, encoding, season, episode } = {},
+    ) => {
+      try {
+        let url = null;
+        if (unpackUrl && isAllowedSubtitleUrl(unpackUrl)) url = unpackUrl;
+        else if (directUrl && isAllowedSubtitleUrl(directUrl)) url = directUrl;
+        else if (String(fileId || "").startsWith("subdl_")) {
+          const parts = String(fileId).split("_");
+          url = absoluteSubdlUrl(decodeURIComponent(parts.slice(2).join("_")));
+        } else if (String(fileId || "").startsWith("wyzie_")) {
+          url = decodeURIComponent(String(fileId).split("_").slice(2).join("_"));
+        }
+        if (!url) return { ok: false, error: "Unknown subtitle source" };
+        if (!isAllowedSubtitleUrl(url))
+          return { ok: false, error: "Blocked subtitle host" };
+
+        const res = await fetchWithTimeout(
+          url,
+          { headers: { "User-Agent": "Streambert" } },
+          30000,
+        );
+        if (!res.ok)
+          return { ok: false, error: `Subtitle download error ${res.status}` };
+        const buffer = Buffer.from(await res.arrayBuffer());
+        if (buffer.length > MAX_SUBTITLE_BYTES)
+          return { ok: false, error: "Subtitle file is too large" };
+
+        let bytes = buffer;
+        let fileName = "";
+        const isZip =
+          buffer.length > 4 && buffer[0] === 0x50 && buffer[1] === 0x4b;
+        if (isZip) {
+          const extracted = extractSubtitleFromZip(buffer, { season, episode });
+          if (!extracted)
+            return {
+              ok: false,
+              error: "No subtitle for this episode in the archive",
+            };
+          bytes = extracted.data;
+          fileName = extracted.name;
+        } else {
+          try {
+            fileName = decodeURIComponent(
+              new URL(url).pathname.split("/").filter(Boolean).pop() || "",
+            );
+          } catch {}
+        }
+
+        const decoded = decodeSubtitleBytes(bytes, { language, encoding });
+        return {
+          ok: true,
+          text: decoded.text,
+          encoding: decoded.encoding,
+          file_name: fileName,
+          format: extensionOf(fileName),
+        };
+      } catch (e) {
+        return { ok: false, error: e.message };
+      }
+    },
+  );
+
+  // ── Get subtitle download URL ─────────────────────────────────────────────
   const TEMP_SUB_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
-  ipcMain.handle("get-subtitle-url", async (_, { fileId }) => {
+  ipcMain.handle("get-subtitle-url", async (_, { fileId, season, episode }) => {
     try {
       if (String(fileId).startsWith("subdl_")) {
         const parts = String(fileId).split("_");
@@ -302,11 +464,11 @@ function register({ getDownloads, saveDownloads }) {
         if (!res.ok)
           return { ok: false, error: `SubDL download error ${res.status}` };
         const zipBuffer = Buffer.from(await res.arrayBuffer());
-        const extracted = extractFirstSubtitleFromZip(zipBuffer);
+        const extracted = extractSubtitleFromZip(zipBuffer, { season, episode });
         if (!extracted)
           return { ok: false, error: "No subtitle file found in SubDL ZIP" };
 
-        // extracted.name is already basename-sanitised by extractFirstSubtitleFromZip.
+        // extracted.name is already basename-sanitised by extractSubtitleFromZip.
         const safeName = path.basename(extracted.name);
         const tmpPath = path.join(
           os.tmpdir(),
@@ -415,7 +577,7 @@ function register({ getDownloads, saveDownloads }) {
               );
               if (!res.ok) continue;
               const zipBuf = Buffer.from(await res.arrayBuffer());
-              const extracted = extractFirstSubtitleFromZip(zipBuf);
+              const extracted = extractSubtitleFromZip(zipBuf);
               if (!extracted) continue;
               fileData = extracted.data;
 

@@ -3,7 +3,12 @@
     "close": "",
     "save": "",
     "movie": "",
-    "series": ""
+    "series": "",
+    "previous": "",
+    "next": "",
+    "back": "Zurück",
+    "confirm": "Bestätigen",
+    "cancel": "Abbrechen"
   },
   "sidebar": {
     "back": "",
@@ -20,17 +25,61 @@
   "library": {
     "title": "",
     "subtitle": "",
-    "continueWatching": "",
     "watchlist": "",
-    "watchHistory": "",
     "removeFromHistory": "",
-    "emptyTitle": "",
-    "emptyText": "",
     "sort": {
       "manual": "",
       "title": "",
       "rating": "",
       "year": ""
+    },
+    "tabs": {
+      "history": "",
+      "continue": "",
+      "watchlist": "",
+      "watched": ""
+    },
+    "filters": {
+      "all": "",
+      "series": "",
+      "movies": "",
+      "documentaries": ""
+    },
+    "searchPlaceholder": "",
+    "noMatches": "",
+    "episodesWatched": "",
+    "empty": {
+      "history": {
+        "title": "",
+        "text": ""
+      },
+      "continue": {
+        "title": "",
+        "text": ""
+      },
+      "watchlist": {
+        "title": "",
+        "text": ""
+      },
+      "watched": {
+        "title": "",
+        "text": ""
+      }
+    },
+    "browse": "",
+    "clearFilters": "",
+    "lastEpisode": "",
+    "openLatest": "",
+    "markUnwatched": "",
+    "untitled": "",
+    "clearHistory": "Verlauf löschen",
+    "clearHistoryConfirm": "Alle Titel aus dem Verlauf entfernen? Auch die „gesehen“-Markierungen werden entfernt.",
+    "historyDisabled": "Der Wiedergabeverlauf ist in den Einstellungen deaktiviert, daher wird hier nichts aufgezeichnet.",
+    "searchAll": "Bibliothek durchsuchen…",
+    "status": {
+      "all": "Jeder Status",
+      "completed": "Abgeschlossen",
+      "watching": "Schaue ich noch"
     }
   },
   "blocked": {
@@ -102,7 +151,15 @@
       "showRow": "",
       "save": "",
       "resetDefaults": "Standard wiederherstellen",
-      "unsaved": "Ungespeicherte Änderungen"
+      "unsaved": "Ungespeicherte Änderungen",
+      "addTabImdb": "IMDb",
+      "imdbPlaceholder": "https://www.imdb.com/list/ls025718406/ oder ein Suchbegriff",
+      "imdbHint": "Füge die URL einer öffentlichen IMDb-Liste ein oder gib beliebige Wörter für eine IMDb-Suche ein.",
+      "imdbType": {
+        "mixed": "Filme & Serien",
+        "movie": "Filme",
+        "tv": "Serien"
+      }
     },
     "backup": {
       "onStart": "",
@@ -214,14 +271,6 @@
       "maxAge": ""
     },
     "playback": {
-      "enterUrl": "",
-      "reachable": "",
-      "serverStatus": "",
-      "unreachable": "",
-      "invidiousTitle": "",
-      "invidiousDesc": "",
-      "checking": "",
-      "check": "",
       "thresholdTitle": "",
       "thresholdDesc": "",
       "seconds": "",
@@ -324,7 +373,12 @@
       "couldNotDelete": "",
       "resetApp": "",
       "irreversible": "",
-      "resetDesc": ""
+      "resetDesc": "",
+      "diagnosticsTitle": "Diagnose",
+      "diagnosticsDesc": "Exportiere ein lokales Protokoll der letzten Fehler und der Speichernutzung. Nichts wird hochgeladen.",
+      "diagnosticsBtn": "Diagnose exportieren",
+      "diagnosticsExported": "Diagnose exportiert",
+      "diagnosticsFailed": "Diagnose konnte nicht exportiert werden"
     },
     "appearance": {
       "title": "",
@@ -407,6 +461,16 @@
       "home": "",
       "history": "",
       "downloads": ""
+    },
+    "home": {
+      "hideWatched": {
+        "watched": "Als gesehen markierte Titel",
+        "started": "Alles, was schon gespielt wurde",
+        "off": "Nichts"
+      },
+      "hideWatchedDesc": "Lege fest, was Startseite, Entdecken und Suche auslassen.",
+      "hiddenTitles": "Ausgeblendete Titel",
+      "unhideAll": "Alle wieder anzeigen"
     }
   },
   "closeConfirm": {
@@ -501,7 +565,10 @@
     "toast": {
       "controllerConnected": "",
       "removedFromWatchlist": "",
-      "addedToWatchlist": ""
+      "addedToWatchlist": "",
+      "removedFromContinueWatching": "",
+      "hiddenFromHome": "Von der Startseite ausgeblendet",
+      "historyCleared": "Wiedergabeverlauf gelöscht"
     },
     "apiStatus": {
       "invalidToken": "",
@@ -524,6 +591,10 @@
     "discord": {
       "movie": "",
       "series": ""
+    },
+    "storage": {
+      "quotaExceeded": "Speicher voll: „{{key}}“ konnte nicht gespeichert werden. Caches wurden geleert; erstelle am besten ein Backup.",
+      "writeFailed": "„{{key}}“ konnte nicht gespeichert werden."
     }
   },
   "utils": {
@@ -711,6 +782,7 @@
   "movie": {
     "localPlayerFailed": "",
     "notFoundOnHiAnime": "",
+    "notFoundOnSource": "",
     "genericError": "",
     "runtimeMin": "",
     "inappropriateAge": "",
@@ -764,7 +836,13 @@
       "koreanTopCinema": "Koreanisches Kino: Top bewertet",
       "koreanDrama": "K-Dramen: Beliebt",
       "koreanRomance": "K-Dramen: Romance",
-      "koreanCrime": "K-Dramen: Krimi & Mystery"
+      "koreanCrime": "K-Dramen: Krimi & Mystery",
+      "top10": "Top 10 heute",
+      "imdbTopMovies": "IMDb Top 250 Filme",
+      "imdbTopShows": "IMDb Top 250 Serien",
+      "imdbPopularMovies": "IMDb beliebteste Filme",
+      "imdbPopularShows": "IMDb beliebteste Serien",
+      "top10Hint": "Heute im Trend, beste Bewertung zuerst"
     },
     "offline": {
       "title": "",
@@ -773,7 +851,13 @@
     },
     "heroType": "",
     "watchNow": "",
-    "moreInfo": ""
+    "moreInfo": "",
+    "rowError": "Diese Reihe konnte nicht geladen werden.",
+    "error": {
+      "title": "Trends konnten nicht geladen werden",
+      "text": "TMDB hat nicht geantwortet. Prüfe deine Verbindung und versuche es erneut.",
+      "stale": "Zuletzt gespeicherte Titel werden angezeigt."
+    }
   },
   "discover": {
     "title": "Entdecken",
@@ -822,14 +906,18 @@
       "vote_average.desc": "Höchste Bewertung",
       "vote_count.desc": "Am meisten bewertet",
       "primary_release_date.desc": "Neueste Veröffentlichungen",
-      "primary_release_date.asc": "Älteste Veröffentlichungen"
-      ,"popularity.asc": "Am wenigsten beliebt"
-      ,"vote_average.asc": "Niedrigste Bewertung"
-      ,"vote_count.asc": "Wenigste Stimmen"
-      ,"revenue.desc": "Höchster Umsatz"
-      ,"revenue.asc": "Niedrigster Umsatz"
-      ,"first_air_date.desc": "Neueste Ausstrahlungen"
-      ,"first_air_date.asc": "Älteste Ausstrahlungen"
+      "primary_release_date.asc": "Älteste Veröffentlichungen",
+      "popularity.asc": "Am wenigsten beliebt",
+      "vote_average.asc": "Niedrigste Bewertung",
+      "vote_count.asc": "Wenigste Stimmen",
+      "revenue.desc": "Höchster Umsatz",
+      "revenue.asc": "Niedrigster Umsatz",
+      "first_air_date.desc": "Neueste Ausstrahlungen",
+      "first_air_date.asc": "Älteste Ausstrahlungen",
+      "rating": "Bestbewertet (TMDB)",
+      "votes": "Meistbewertet (TMDB)",
+      "imdbRating": "Bestbewertet (IMDb)",
+      "imdbVotes": "Meistbewertet (IMDb)"
     },
     "country": "Land",
     "allCountries": "Alle Länder",
@@ -863,17 +951,27 @@
     "error": "Der TMDB-Katalog konnte nicht geladen werden.",
     "retry": "Erneut versuchen",
     "offline": "Entdecken ist offline nicht verfügbar.",
-    "apiKeyRequired": "Füge ein TMDB Read Access Token hinzu, um Entdecken zu verwenden."
+    "apiKeyRequired": "Füge ein TMDB Read Access Token hinzu, um Entdecken zu verwenden.",
+    "builder": {
+      "mdblistKeyMissing": "",
+      "catalogFallback": "",
+      "catalogFallbackLimit": "",
+      "catalogLimit": "",
+      "keyword": "Schlagwort",
+      "keywordPlaceholder": "Schlagwörter suchen (z. B. Zeitschleife)"
+    }
   },
   "mediaCard": {
     "noImage": "",
     "unreleased": "",
-    "badgeSoon": "",
-    "badgeAnime": "",
-    "badgeTV": "",
-    "badgeHD": "",
     "markWatched": "",
-    "markUnwatched": ""
+    "markUnwatched": "",
+    "removeFromContinue": "",
+    "anime": "",
+    "moreActions": "",
+    "hideFromHome": "Von der Startseite ausblenden",
+    "started": "Begonnen",
+    "becauseYouWatched": "Weil du {{title}} gesehen hast"
   },
   "trending": {
     "ageRestricted": "",
@@ -885,21 +983,19 @@
     "goTo": ""
   },
   "cast": {
-    "ariaLabel": "",
-    "title": "",
     "creators": "",
     "directors": "",
     "writers": "",
     "cast": "",
-    "empty": ""
+    "showAll": "",
+    "showLess": "",
+    "more": ""
   },
   "trailer": {
-    "loading": "",
-    "allFailed": "",
-    "trying": "",
-    "officialTrailer": "",
-    "openInBrowserTitle": "",
-    "openInBrowser": ""
+    "title": "",
+    "openOnYouTube": "",
+    "embedBlocked": "",
+    "slowHint": ""
   },
   "hianimeLoader": {
     "lookingUpMovie": "",
@@ -920,7 +1016,11 @@
     "recent": "",
     "clearAll": "",
     "remove": "",
-    "hint": ""
+    "hint": "Filme, Serien und Personen suchen  ·  <kbd>ESC</kbd> zum Schließen",
+    "people": "Personen",
+    "person": "Person",
+    "error": "Suche fehlgeschlagen. Versuche es erneut.",
+    "loadMore": "Mehr laden"
   },
   "shortcuts": {
     "title": "",
@@ -1009,6 +1109,7 @@
     "errors": {
       "localPlayerFailed": "",
       "episodeNotFound": "",
+      "notFoundOnSource": "",
       "generic": "",
       "trySourceOrDub": "",
       "resolveIdFailed": "",
@@ -1069,5 +1170,245 @@
       "downloadingClickView": "",
       "downloadedClickView": ""
     }
+  },
+  "sources": {
+    "groups": {
+      "arabic": "",
+      "anime": "",
+      "foreign": ""
+    },
+    "resolving": "",
+    "steps": {
+      "search": "",
+      "match": "",
+      "episodes": "",
+      "stream": "",
+      "player": ""
+    },
+    "picker": {
+      "title": "",
+      "hint": "",
+      "cancel": "",
+      "season": "Staffel {{number}}"
+    },
+    "unavailable": "Dieser Server ist derzeit nicht verfügbar",
+    "embedwave": {
+      "title": "Server wählen",
+      "hint": "Jeder Anbieter, der für diesen Titel geantwortet hat, mit seiner besten Datei.",
+      "sourceHint": "Datei zum Abspielen wählen. Die App prüft sie vor dem Start.",
+      "loading": "Server werden gesucht…",
+      "loadingSources": "Dateien dieses Servers werden gelesen…",
+      "noProviders": "Kein Server hat für diesen Titel geantwortet.",
+      "noSources": "Dieser Server hat keine abspielbare Datei.",
+      "loadFailed": "Die Dateien dieses Servers konnten nicht gelesen werden.",
+      "unavailable": "Nicht verfügbar",
+      "timedOut": "Zeitüberschreitung",
+      "skipped": "Keine Zeit mehr",
+      "failed": "Fehlgeschlagen",
+      "pending": "Wird geprüft…",
+      "files_one": "{{count}} Datei",
+      "files_other": "{{count}} Dateien",
+      "latency": "{{ms}} ms",
+      "pinned": "Angeheftet",
+      "remember": "Für diese Serie merken",
+      "back": "Zurück",
+      "forget": "Auswahl vergessen",
+      "needsProviderPlayer": "Braucht den eigenen Player des Anbieters",
+      "unsupportedFormat": "Ein Format, das der App-Player nicht abspielen kann",
+      "embedOnly": "Ein eingebetteter Player, kein Stream",
+      "stream": "Stream",
+      "servers": "Server",
+      "nowPlaying": "Läuft gerade: {{server}}",
+      "playing": "Läuft",
+      "answered": "{{done}} von {{total}} Servern haben geantwortet",
+      "stages": {
+        "search": "Der beste Server wird gesucht…",
+        "opening": "{{server}} wird geöffnet…",
+        "player": "Player wird gestartet…"
+      }
+    }
+  },
+  "detail": {
+    "moreLikeThis": "",
+    "imdb": {
+      "metacritic": "Metacritic",
+      "awards": "Preisnominierungen",
+      "certificate": "Altersfreigabe",
+      "keywords": "IMDb-Stichwörter",
+      "status": "Status"
+    },
+    "network": "Sender",
+    "whereToWatch": "Wo zu sehen"
+  },
+  "continue": {
+    "watchedPercent": "",
+    "nextUp": "Als Nächstes",
+    "nextLabel": "Weiter: S{{season}} · E{{episode}}"
+  },
+  "person": {
+    "title": "Person",
+    "knownFor": "Bekannt für",
+    "credits": "Mitwirkung",
+    "born": "Geboren",
+    "died": "Gestorben",
+    "placeOfBirth": "Geburtsort",
+    "biography": "Biografie",
+    "noBiography": "Keine Biografie verfügbar.",
+    "error": "Diese Person konnte nicht geladen werden."
+  },
+  "player": {
+    "resumedAt": "Fortgesetzt bei {{time}}",
+    "skipForward": "90 Sekunden vor",
+    "skipBack": "90 Sekunden zurück"
+  },
+  "playerSubtitles": {
+    "title": "Untertitel",
+    "button": "Untertitel",
+    "serverSubs": "Untertitel des Servers",
+    "on": "An",
+    "off": "Aus",
+    "language": "Untertitelsprache",
+    "search": "Suchen",
+    "searching": "Suche läuft…",
+    "loading": "Wird geladen…",
+    "hideMachine": "KI- / maschinelle Übersetzungen ausblenden",
+    "hint": "Untertitel für diese Folge suchen.",
+    "none": "Keine Untertitel für diese Sprache gefunden.",
+    "noKey": "Kein Untertitel-API-Schlüssel festgelegt.",
+    "openSettings": "Einstellungen → Untertitel öffnen",
+    "pipNote": "App-Untertitel werden im Pop-out-Fenster nicht angezeigt.",
+    "offset": "Synchronisationsversatz",
+    "reset": "Zurücksetzen",
+    "remove": "Entfernen",
+    "serverTracks": "Spuren von diesem Server",
+    "serverTrack": "Server-Spur",
+    "sameRelease": "gleiches Release",
+    "otherRelease": "anderes Release"
+  },
+  "iptv": {
+    "title": "Live-TV",
+    "intro": "Öffentliche Sender von NgoLiveTV, nach Thema gruppiert. Die Wiedergabe öffnet den Player des Senders.",
+    "playlist": "Playlist",
+    "categories": "Kategorien",
+    "countries": "Länder",
+    "guide": "Senderübersicht",
+    "search": "Sender suchen",
+    "channelCount_one": "{{count}} Sender",
+    "channelCount_other": "{{count}} Sender",
+    "language": "Audiosprache",
+    "allLanguages": "Alle Sprachen",
+    "languageUnknown": "Sprache unbekannt",
+    "category": "Kategorie",
+    "allCategories": "Alle Kategorien",
+    "country": "Land",
+    "allCountries": "Alle Länder",
+    "availability": "Anzeigen",
+    "availabilityMode": {
+      "available": "Nicht gesperrt",
+      "played": "Kürzlich gespielt",
+      "all": "Alle Sender"
+    },
+    "guideHint": "Auf diesem Gerät gespielte Sender stehen oben. Ein roter Punkt bedeutet laufende Uhr, nicht nur geladene Seite.",
+    "loadingLanguages": "Audiosprachen werden abgeglichen…",
+    "clearFilters": "Filter zurücksetzen",
+    "guideFailed": "Die Senderübersicht konnte nicht geladen werden.",
+    "retry": "Erneut versuchen",
+    "loadingGuide": "Sender werden geladen…",
+    "noResults": "Kein Sender passt zu diesen Filtern.",
+    "noResultsHint": "Entferne einen Filter oder suche einen anderen Namen.",
+    "playedHint": "Hier wurde noch kein Sender gespielt. Stelle Anzeigen auf Alle Sender.",
+    "showMore": "Mehr anzeigen",
+    "status": {
+      "played": "Hier gespielt",
+      "untested": "Ungetestet",
+      "failed": "Lief nicht"
+    },
+    "geoBlocked": "Möglicherweise geogesperrt",
+    "limitedHours": "Nicht 24/7",
+    "standby": "Sender wählen",
+    "standbyHint": "Die Sendung öffnet in diesem Monitor, umrahmt vom Player der App.",
+    "idle": "Bereit",
+    "player": "Sender-Player",
+    "stop": "Sender schließen",
+    "streamFailed": "Dieser Sender startete nicht.",
+    "streamFailedHint": "Der Player des Senders lieferte kein Video. Wähle einen anderen Sender.",
+    "phase": {
+      "opening": "Player des Senders wird geöffnet…",
+      "ready": "Play im Player drücken",
+      "connecting": "Wird eingestellt…",
+      "live": "Live",
+      "paused": "Pausiert",
+      "failed": "Kein Video"
+    },
+    "genre": {
+      "sports": "Sport",
+      "news": "Nachrichten",
+      "movies": "Filme",
+      "entertainment": "Unterhaltung",
+      "kids": "Kinder",
+      "kids-and-family": "Kinder & Familie",
+      "music": "Musik",
+      "documentary": "Dokumentation",
+      "lifestyle": "Lifestyle",
+      "cooking": "Kochen",
+      "travel": "Reisen",
+      "science": "Wissenschaft",
+      "auto": "Auto",
+      "weather": "Wetter",
+      "religious": "Religion",
+      "animation": "Animation",
+      "business": "Wirtschaft",
+      "classic": "Klassik",
+      "comedy": "Komödie",
+      "culture": "Kultur",
+      "education": "Bildung",
+      "family": "Familie",
+      "general": "Allgemein",
+      "legislative": "Parlament",
+      "outdoor": "Outdoor",
+      "relax": "Entspannung",
+      "series": "Serien",
+      "shop": "Shopping"
+    },
+    "favorites": "Favoriten",
+    "favoritesHint": "Deine eigene Liste: alle markierten Sender aus allen Playlists, mit denselben Filtern.",
+    "addFavorite": "Zu Favoriten hinzufügen",
+    "removeFavorite": "Aus Favoriten entfernen",
+    "noFavorites": "Noch keine Favoriten.",
+    "noFavoritesHint": "Markiere einen Sender in der Übersicht, damit er hier erscheint.",
+    "custom": {
+      "title": "Eigene",
+      "hint": "Deine eigene Liste, mit demselben Guide und denselben Filtern. Ein roter Punkt bleibt eine echte Uhr.",
+      "url": "Listen-URL (M3U)",
+      "name": "Name (optional)",
+      "add": "Hinzufügen",
+      "chooseFile": "Datei wählen…",
+      "added": "Liste hinzugefügt",
+      "failed": "Die Liste konnte nicht hinzugefügt werden",
+      "refresh": "Liste neu laden",
+      "remove": "Liste entfernen",
+      "playlist": "Eigene Liste",
+      "empty": "Noch keine Liste",
+      "emptyHint": "Füge eine M3U-URL ein oder wähle eine Listendatei, dann erscheinen ihre Sender hier."
+    }
+  },
+  "playerPage": {
+    "loading": "Wird geladen…",
+    "buffering": "Puffert…",
+    "error": "Dieser Stream konnte nicht abgespielt werden.",
+    "retry": "Erneut versuchen",
+    "play": "Abspielen",
+    "pause": "Pause",
+    "mute": "Stumm",
+    "unmute": "Ton an",
+    "fullscreen": "Vollbild",
+    "exitFullscreen": "Vollbild beenden",
+    "quality": "Qualität",
+    "auto": "Auto",
+    "seek": "Position",
+    "volume": "Lautstärke",
+    "subtitles": "Untertitel",
+    "off": "Aus",
+    "textSize": "Schriftgröße"
   }
 }

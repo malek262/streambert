@@ -1,11 +1,26 @@
-import { useCallback, useMemo, useState, useEffect } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import MediaCard from "../components/MediaCard";
-import { imgUrl } from "../utils/api";
-import { EyeIcon, WatchedIcon } from "../components/Icons";
+import ContinueCard from "../components/ContinueCard";
+import { EyeIcon } from "../components/Icons";
 import { useRatings, getRatingForItem } from "../utils/useRatings";
+import { useMdblistRatings } from "../utils/mdblist";
 import { isRestricted } from "../utils/ageRating";
 import { storage, STORAGE_KEYS } from "../utils/storage";
+import useHistoryGenres from "../utils/useHistoryGenres";
+import useWatchedItems from "../utils/useWatchedItems";
+import useSeasonCounts from "../utils/useSeasonCounts";
+import { watchStateOfTitle } from "../utils/continueWatching.mjs";
+import { formatRelative } from "../utils/relativeTime.mjs";
+import {
+  filterGroups,
+  groupHistory,
+  mediaKeyOf,
+  progressKeyOf,
+} from "../utils/historyGroup.mjs";
+
+const TABS = ["watched", "history", "continue", "watchlist"];
+const HISTORY_FILTERS = ["all", "series", "movies", "documentaries"];
 
 export default function LibraryPage({
   apiKey,
@@ -14,192 +29,535 @@ export default function LibraryPage({
   saved,
   progress,
   onSelect,
+  onOpenContinue,
+  onClearHistory,
   watched,
   onMarkWatched,
   onMarkUnwatched,
-  onRemoveHistory,
+  onRemoveHistoryGroup,
+  onDismissContinue,
+  watchedItems,
+  onUnmarkWatchedGroup,
+  onBrowse,
 }) {
   const { t, i18n } = useTranslation();
-  const allItems = useMemo(
-    () => [...inProgress, ...saved],
-    [inProgress, saved],
-  );
-  const { ratingsMap, ageLimitSetting } = useRatings(allItems, apiKey);
 
+  const [tab, setTab] = useState("history");
+  const [filter, setFilter] = useState("all");
+  const [query, setQuery] = useState("");
+  // Watched tab: type (all | series | movies) and state (all | completed | watching)
+  const [watchedType, setWatchedType] = useState("all");
+  const [watchedStatus, setWatchedStatus] = useState("all");
+  const [confirmClear, setConfirmClear] = useState(false);
+  const historyEnabled = storage.get(STORAGE_KEYS.HISTORY_ENABLED);
+  const historyOff = historyEnabled === 0 || historyEnabled === false;
   const [sort, setSort] = useState(
     () => storage.get(STORAGE_KEYS.LIBRARY_SORT) || "manual",
   );
+
   useEffect(() => {
-    const handler = (e) => setSort(e.detail);
+    const handler = (event) => setSort(event.detail);
     window.addEventListener("streambert:library-sort-changed", handler);
     return () =>
       window.removeEventListener("streambert:library-sort-changed", handler);
   }, []);
 
+  // ── History, grouped by title ───────────────────────────────────────────────
+  const backfilledGenres = useHistoryGenres(history, apiKey);
+  const enrichedHistory = useMemo(() => {
+    if (!Object.keys(backfilledGenres).length) return history;
+    return history.map((entry) => {
+      if (entry.genres?.length) return entry;
+      const genres = backfilledGenres[mediaKeyOf(entry)];
+      return genres ? { ...entry, genres } : entry;
+    });
+  }, [history, backfilledGenres]);
 
-  const getRating = useCallback(
-    (item) => getRatingForItem(item, ratingsMap),
-    [ratingsMap],
+  const groups = useMemo(() => groupHistory(enrichedHistory), [enrichedHistory]);
+  const visibleGroups = useMemo(
+    () => filterGroups(groups[filter] || [], query),
+    [groups, filter, query],
   );
-  const itemRestricted = useCallback(
-    (item) => isRestricted(getRating(item).minAge, ageLimitSetting),
-    [getRating, ageLimitSetting],
+
+  const historyItems = useMemo(
+    () => groups.all.map((group) => ({ id: group.id, media_type: group.media_type })),
+    [groups],
   );
+  const { ratings: historyRatings } = useMdblistRatings(historyItems);
+
+  // ── Watched: everything that carries a watched flag ───────────────────────
+  const watchedGroups = useWatchedItems(watched, watchedItems, history, apiKey);
+  // A series is "completed" when every episode of every season is watched, so
+  // the tab can separate finished shows from the ones still in progress.
+  const watchedSeries = useMemo(
+    () =>
+      watchedGroups
+        .filter((group) => group.media_type === "tv")
+        .map((group) => ({ id: group.id, media_type: "tv" })),
+    [watchedGroups],
+  );
+  const watchedCounts = useSeasonCounts(watchedSeries, apiKey);
+  const watchedWithState = useMemo(
+    () =>
+      watchedGroups.map((group) => ({
+        ...group,
+        state: watchStateOfTitle(
+          group.key,
+          watched,
+          watchedCounts[group.key] || null,
+          progress,
+        ),
+      })),
+    [watchedGroups, watched, watchedCounts, progress],
+  );
+  const watchedRatingItems = useMemo(
+    () => watchedGroups.map((group) => ({ id: group.id, media_type: group.media_type })),
+    [watchedGroups],
+  );
+  const { ratings: watchedRatings } = useMdblistRatings(watchedRatingItems);
+
+  // ── Ratings for every card on the page ────────────────────────────────────
+  const gridItems = useMemo(() => [...inProgress, ...saved], [inProgress, saved]);
+  const ratedItems = useMemo(
+    () => [...gridItems, ...historyItems, ...watchedRatingItems],
+    [gridItems, historyItems, watchedRatingItems],
+  );
+  const { ratingsMap, ageLimitSetting } = useRatings(ratedItems, apiKey);
+  const { ratings: gridRatings } = useMdblistRatings(gridItems);
+
+  // The search box now works on every tab, not only History.
+  const needle = query.trim().toLowerCase();
+  const visibleWatched = useMemo(() => {
+    return watchedWithState.filter((group) => {
+      if (needle && !String(group.title || "").toLowerCase().includes(needle)) {
+        return false;
+      }
+      if (watchedType === "series" && group.media_type !== "tv") return false;
+      if (watchedType === "movies" && group.media_type !== "movie") return false;
+      if (watchedStatus !== "all" && group.state !== watchedStatus) return false;
+      return true;
+    });
+  }, [watchedWithState, needle, watchedType, watchedStatus]);
+
+  const watchedTypeCounts = useMemo(
+    () => ({
+      all: watchedWithState.length,
+      series: watchedWithState.filter((group) => group.media_type === "tv").length,
+      movies: watchedWithState.filter((group) => group.media_type === "movie").length,
+    }),
+    [watchedWithState],
+  );
+  const watchedStatusCounts = useMemo(
+    () => ({
+      all: watchedWithState.length,
+      completed: watchedWithState.filter((group) => group.state === "completed").length,
+      watching: watchedWithState.filter((group) => group.state === "watching").length,
+    }),
+    [watchedWithState],
+  );
+  const visibleSaved = useMemo(
+    () =>
+      needle
+        ? saved.filter((item) =>
+            String(item.title || item.name || "").toLowerCase().includes(needle),
+          )
+        : saved,
+    [saved, needle],
+  );
+  const visibleContinue = useMemo(
+    () =>
+      needle
+        ? inProgress.filter((item) =>
+            String(item.title || item.name || "").toLowerCase().includes(needle),
+          )
+        : inProgress,
+    [inProgress, needle],
+  );
+
+  const relative = useCallback(
+    (value) => formatRelative(value, i18n.language),
+    [i18n.language],
+  );
+
+  const emptyState = (titleKey, textKey, action) => (
+    <div className="empty-state">
+      <EyeIcon />
+      <h3>{t(titleKey)}</h3>
+      <p>{t(textKey)}</p>
+      {action}
+    </div>
+  );
+
+  const browseButton = onBrowse ? (
+    <button className="btn btn-primary" onClick={onBrowse}>
+      {t("library.browse")}
+    </button>
+  ) : null;
+
+  const renderHistoryCard = (group) => {
+    const latest = group.entries[0];
+    const isSeries = group.media_type === "tv";
+    const meta = [
+      group.year,
+      isSeries ? t("common.series") : t("common.movie"),
+      isSeries
+        ? t("library.episodesWatched", { count: group.episodeCount })
+        : null,
+      isSeries && latest.season != null && latest.episode != null
+        ? t("library.lastEpisode", { season: latest.season, episode: latest.episode })
+        : null,
+      relative(group.lastWatchedAt),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
+    const rating = getRatingForItem(
+      { id: group.id, media_type: group.media_type },
+      ratingsMap,
+    );
+
+    return (
+      <MediaCard
+        key={group.key}
+        item={{
+          id: group.id,
+          media_type: group.media_type,
+          title: group.title,
+          poster_path: group.poster_path,
+          backdrop_path: group.backdrop_path,
+          release_date: isSeries ? undefined : group.year ? `${group.year}-01-01` : undefined,
+          first_air_date: isSeries && group.year ? `${group.year}-01-01` : undefined,
+          vote_average: group.vote_average,
+          season: latest.season,
+          episode: latest.episode,
+          episodeName: latest.episodeName,
+        }}
+        meta={meta}
+        progress={progress[progressKeyOf(latest)] || 0}
+        watched={watched}
+        onMarkWatched={onMarkWatched}
+        onMarkUnwatched={onMarkUnwatched}
+        ageRating={rating.cert}
+        restricted={isRestricted(rating.minAge, ageLimitSetting)}
+        imdbRating={historyRatings[group.key]?.imdb?.value ?? null}
+        onClick={() => onSelect({ ...latest, media_type: group.media_type })}
+        onRemove={() => onRemoveHistoryGroup(group)}
+        removeLabel={t("library.removeFromHistory")}
+        menuItems={
+          isSeries
+            ? [
+                {
+                  label: t("library.openLatest"),
+                  onClick: () => onSelect({ ...latest, media_type: group.media_type }),
+                },
+              ]
+            : []
+        }
+      />
+    );
+  };
+
+  const renderWatchedCard = (group) => {
+    const isSeries = group.media_type === "tv";
+    const meta = [
+      group.year,
+      isSeries ? t("common.series") : t("common.movie"),
+      isSeries
+        ? t("library.episodesWatched", { count: group.episodeCount })
+        : null,
+      isSeries && group.lastSeason != null && group.lastEpisode != null
+        ? t("library.lastEpisode", {
+            season: group.lastSeason,
+            episode: group.lastEpisode,
+          })
+        : null,
+      group.state === "completed" || group.state === "watching"
+        ? t(`library.status.${group.state}`)
+        : null,
+      group.watchedAt ? relative(group.watchedAt) : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
+    const rating = getRatingForItem(
+      { id: group.id, media_type: group.media_type },
+      ratingsMap,
+    );
+
+    return (
+      <MediaCard
+        key={group.key}
+        item={{
+          id: group.id,
+          media_type: group.media_type,
+          title: group.title || t("library.untitled"),
+          poster_path: group.poster_path,
+          backdrop_path: group.backdrop_path,
+          release_date: !isSeries && group.year ? `${group.year}-01-01` : undefined,
+          first_air_date: isSeries && group.year ? `${group.year}-01-01` : undefined,
+          vote_average: group.vote_average,
+          season: group.lastSeason,
+          episode: group.lastEpisode,
+          episodeName: group.lastEpisodeName,
+        }}
+        meta={meta}
+        watched={watched}
+        ageRating={rating.cert}
+        restricted={isRestricted(rating.minAge, ageLimitSetting)}
+        imdbRating={watchedRatings[group.key]?.imdb?.value ?? null}
+        onClick={() =>
+          onSelect({
+            id: group.id,
+            media_type: group.media_type,
+            title: group.title,
+            poster_path: group.poster_path,
+            season: group.lastSeason,
+            episode: group.lastEpisode,
+            episodeName: group.lastEpisodeName,
+          })
+        }
+        menuItems={[
+          {
+            label: t("library.markUnwatched"),
+            onClick: () => onUnmarkWatchedGroup(group),
+          },
+        ]}
+      />
+    );
+  };
+
+  const renderWatchlistCard = (item) => {
+    const type = item.media_type === "tv" ? "tv" : "movie";
+    const key = `${type}_${item.id}`;
+    const rating = getRatingForItem(item, ratingsMap);
+    const meta = [
+      item.year,
+      type === "tv" ? t("common.series") : t("common.movie"),
+      item.addedAt ? relative(item.addedAt) : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return (
+      <MediaCard
+        key={key}
+        item={item}
+        meta={meta}
+        watched={watched}
+        onMarkWatched={onMarkWatched}
+        onMarkUnwatched={onMarkUnwatched}
+        ageRating={rating.cert}
+        restricted={isRestricted(rating.minAge, ageLimitSetting)}
+        imdbRating={gridRatings[key]?.imdb?.value ?? null}
+        onClick={() => onSelect(item)}
+      />
+    );
+  };
+
+  const filtered = query.trim() !== "" || filter !== "all";
 
   return (
-    <div className="fade-in">
-      <div className="library-header">
-        <div className="library-title">{t("library.title")}</div>
-        <div className="library-sub">{t("library.subtitle")}</div>
-      </div>
-
-      {inProgress.length > 0 && (
-        <div className="library-section">
-          <div className="library-section-title">{t("library.continueWatching")}</div>
-          <div className="cards-grid">
-            {inProgress.map((item, i) => {
-              const pk =
-                item.media_type === "movie"
-                  ? `movie_${item.id}`
-                  : `tv_${item.id}_s${item.season}e${item.episode}`;
-              const r = getRating(item);
-              const restr = itemRestricted(item);
-              return (
-                <MediaCard
-                  key={pk}
-                  item={item}
-                  onClick={() => onSelect(item)}
-                  progress={progress[pk] || 0}
-                  watched={watched}
-                  onMarkWatched={onMarkWatched}
-                  onMarkUnwatched={onMarkUnwatched}
-                  ageRating={r.cert}
-                  restricted={restr}
-                />
-              );
-            })}
+    <div className="fade-in library">
+      <div className="library-toolbar">
+        <div className="library-toolbar__row">
+          <h1 className="library-title">{t("library.title")}</h1>
+          <div className="library-tabs" role="tablist">
+            {TABS.map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={tab === id}
+                className={`library-tab${tab === id ? " library-tab--active" : ""}`}
+                onClick={() => setTab(id)}
+              >
+                {t(`library.tabs.${id}`)}
+                <span className="library-tab__count">
+                  {id === "watched"
+                    ? watchedGroups.length
+                    : id === "history"
+                      ? groups.all.length
+                      : id === "continue"
+                        ? inProgress.length
+                        : saved.length}
+                </span>
+              </button>
+            ))}
           </div>
         </div>
-      )}
 
-      {saved.length > 0 && (
-        <div className="library-section">
-          <div className="library-section-title">
-            {t("library.watchlist", { count: saved.length })}
-            {sort !== "manual" && (
-              <span
-                style={{
-                  fontSize: 12,
-                  fontWeight: 400,
-                  color: "var(--text3)",
-                  marginLeft: 10,
-                }}
-              >
-                {t(`library.sort.${sort}`)}
-              </span>
+        {tab === "watched" && (
+          <div className="library-toolbar__row library-toolbar__row--filters">
+            <div className="history-filters">
+              {["all", "series", "movies"].map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`history-filter${watchedType === id ? " history-filter--active" : ""}`}
+                  onClick={() => setWatchedType(id)}
+                >
+                  {t(`library.filters.${id}`)}
+                  <span className="history-filter__count">{watchedTypeCounts[id]}</span>
+                </button>
+              ))}
+            </div>
+            <div className="history-filters">
+              {["all", "completed", "watching"].map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`history-filter${watchedStatus === id ? " history-filter--active" : ""}`}
+                  onClick={() => setWatchedStatus(id)}
+                >
+                  {t(`library.status.${id}`)}
+                  <span className="history-filter__count">{watchedStatusCounts[id]}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="library-toolbar__row library-toolbar__row--filters">
+          {tab === "history" ? (
+            <div className="history-filters">
+              {HISTORY_FILTERS.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`history-filter${filter === id ? " history-filter--active" : ""}`}
+                  onClick={() => setFilter(id)}
+                >
+                  {t(`library.filters.${id}`)}
+                  <span className="history-filter__count">{groups[id].length}</span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div />
+          )}
+          <div className="library-toolbar__actions">
+            <input
+              className="history-search"
+              type="search"
+              value={query}
+              placeholder={t("library.searchAll")}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            {tab === "history" && onClearHistory && groups.all.length > 0 && (
+              confirmClear ? (
+                <span className="library-confirm">
+                  <span>{t("library.clearHistoryConfirm")}</span>
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      setConfirmClear(false);
+                      onClearHistory();
+                    }}
+                  >
+                    {t("common.confirm")}
+                  </button>
+                  <button className="btn btn-ghost" onClick={() => setConfirmClear(false)}>
+                    {t("app.dismiss")}
+                  </button>
+                </span>
+              ) : (
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => setConfirmClear(true)}
+                >
+                  {t("library.clearHistory")}
+                </button>
+              )
             )}
           </div>
-          <div className="cards-grid">
-            {saved.map((item) => {
-              const r = getRating(item);
-              const restr = itemRestricted(item);
-              return (
-                <MediaCard
-                  key={`${item.media_type}_${item.id}`}
-                  item={item}
-                  onClick={() => onSelect(item)}
-                  watched={watched}
-                  onMarkWatched={onMarkWatched}
-                  onMarkUnwatched={onMarkUnwatched}
-                  ageRating={r.cert}
-                  restricted={restr}
-                />
-              );
-            })}
-          </div>
         </div>
-      )}
+      </div>
 
-      {history.length > 0 && (
+      {tab === "watched" && (
         <div className="library-section">
-          <div className="library-section-title">{t("library.watchHistory")}</div>
-          <div className="history-rows">
-            {history.map((item, i) => {
-              const pk =
-                item.media_type === "movie"
-                  ? `movie_${item.id}`
-                  : `tv_${item.id}_s${item.season}e${item.episode}`;
-              const isWatched = !!watched?.[pk];
-              return (
-                <div
-                  key={`${pk}_${item.watchedAt}`}
-                  className="history-row"
-                  onClick={() => onSelect(item)}
-                >
-                  <div className="history-thumb">
-                    {item.poster_path && (
-                      <img src={imgUrl(item.poster_path, "w92")} alt="" />
-                    )}
-                  </div>
-                  <div style={{ flex: 1 }}>
-                    <div
-                      style={{
-                        fontSize: 14,
-                        fontWeight: 500,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 6,
-                      }}
-                    >
-                      {item.title}
-                      {isWatched && <WatchedIcon size={16} />}
-                    </div>
-                    <div style={{ fontSize: 12, color: "var(--text3)" }}>
-                      {item.media_type === "tv" &&
-                        item.season != null &&
-                        item.episode != null && (
-                          <>
-                            {`S${item.season}E${item.episode}`}
-                            {item.episodeName ? ` · ${item.episodeName}` : ""}
-                            {" · "}
-                          </>
-                        )}
-                      {new Date(item.watchedAt).toLocaleDateString(i18n.language, {
-                        year: "numeric",
-                        month: "short",
-                        day: "numeric",
-                      })}
-                    </div>
-                  </div>
-                  <span
-                    className={`search-result-type ${item.media_type === "tv" ? "type-tv" : "type-movie"}`}
-                  >
-                    {item.media_type === "tv" ? t("common.series") : t("common.movie")}
-                  </span>
-                  {onRemoveHistory && (
-                    <button
-                      className="history-remove-btn"
-                      title={t("library.removeFromHistory")}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveHistory(item);
-                      }}
-                    >
-                      ✕
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          {visibleWatched.length === 0 ? (
+            needle ? (
+              <div className="empty-state">
+                <h3>{t("library.noMatches")}</h3>
+                <button className="link-button" onClick={() => setQuery("")}>
+                  {t("library.clearFilters")}
+                </button>
+              </div>
+            ) : (
+              emptyState(
+                "library.empty.watched.title",
+                "library.empty.watched.text",
+                browseButton,
+              )
+            )
+          ) : (
+            <div className="library-grid">{visibleWatched.map(renderWatchedCard)}</div>
+          )}
         </div>
       )}
 
-      {history.length === 0 && saved.length === 0 && (
-        <div className="empty-state">
-          <EyeIcon />
-          <h3>{t("library.emptyTitle")}</h3>
-          <p>{t("library.emptyText")}</p>
+      {tab === "history" && (
+        <div className="library-section">
+          {historyOff && (
+            <div className="library-section-note">{t("library.historyDisabled")}</div>
+          )}
+          {visibleGroups.length === 0 ? (
+            filtered ? (
+              <div className="empty-state">
+                <h3>{t("library.noMatches")}</h3>
+                <button
+                  className="link-button"
+                  onClick={() => {
+                    setQuery("");
+                    setFilter("all");
+                  }}
+                >
+                  {t("library.clearFilters")}
+                </button>
+              </div>
+            ) : (
+              emptyState("library.empty.history.title", "library.empty.history.text", browseButton)
+            )
+          ) : (
+            <div className="library-grid">{visibleGroups.map(renderHistoryCard)}</div>
+          )}
+        </div>
+      )}
+
+      {tab === "continue" && (
+        <div className="library-section">
+          {visibleContinue.length === 0 ? (
+            emptyState("library.empty.continue.title", "library.empty.continue.text", browseButton)
+          ) : (
+            <div className="library-grid library-grid--wide">
+              {visibleContinue.map((item) => (
+                <ContinueCard
+                  key={item._pk || `${item.media_type}_${item.id}`}
+                  item={item}
+                  progress={progress[item._pk] || 0}
+                  next={item._next || null}
+                  onClick={() => (onOpenContinue || onSelect)(item)}
+                  onRemove={onDismissContinue}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === "watchlist" && (
+        <div className="library-section">
+          {visibleSaved.length === 0 ? (
+            emptyState("library.empty.watchlist.title", "library.empty.watchlist.text", browseButton)
+          ) : (
+            <>
+              {sort !== "manual" && (
+                <div className="library-section-note">
+                  {t(`library.sort.${sort}`)}
+                </div>
+              )}
+              <div className="library-grid">{visibleSaved.map(renderWatchlistCard)}</div>
+            </>
+          )}
         </div>
       )}
     </div>

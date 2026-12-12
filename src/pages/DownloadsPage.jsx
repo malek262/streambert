@@ -616,7 +616,18 @@ export default function DownloadsPage({
                   watchedKey={watchedKey}
                   isWatched={watchedKey ? !!watched?.[watchedKey] : false}
                   onMarkWatched={
-                    watchedKey ? () => onMarkWatched?.(watchedKey) : null
+                    watchedKey
+                      ? () =>
+                          onMarkWatched?.(watchedKey, {
+                            id: dl.tmdbId || dl.mediaId,
+                            media_type: dl.mediaType,
+                            title: dl.mediaType === "movie" ? dl.name : undefined,
+                            name: dl.mediaType === "tv" ? dl.name : undefined,
+                            poster_path: dl.posterPath || null,
+                            season: dl.season != null ? Number(dl.season) : null,
+                            episode: dl.episode != null ? Number(dl.episode) : null,
+                          })
+                      : null
                   }
                   onMarkUnwatched={
                     watchedKey ? () => onMarkUnwatched?.(watchedKey) : null

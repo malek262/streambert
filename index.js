@@ -5,8 +5,10 @@
 const {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   session,
+  shell,
   webContents,
   Notification,
 } = require("electron");
@@ -40,12 +42,26 @@ const _bench = (label) =>
 // -- Sub-modules ---------------------------------------------------------------
 const blockStats = require("./src/ipc/blockStats");
 const siteTweaks = require("./src/ipc/siteTweaks");
+const playerGuards = require("./src/ipc/playerGuards");
+const fullscreenBridge = require("./src/ipc/fullscreenBridge");
 const storageIpc = require("./src/ipc/storage");
 const downloadsIpc = require("./src/ipc/downloads");
 const subtitlesIpc = require("./src/ipc/subtitles");
 const hianimeIpc = require("./src/ipc/hianime");
+const arabicSourcesIpc = require("./src/ipc/arabicSources");
+const arabicPlayerIpc = require("./src/ipc/arabicPlayer");
+const sourceHealthIpc = require("./src/ipc/sourceHealth");
+const embedwaveIpc = require("./src/ipc/embedwave");
+const iptvIpc = require("./src/ipc/iptv");
+const iptvGuest = require("./src/ipc/iptvGuest");
+const iptvCustomIpc = require("./src/ipc/iptvCustom");
+const mdblistIpc = require("./src/ipc/mdblist");
+const imdbIpc = require("./src/ipc/imdb");
 const playerIpc = require("./src/ipc/player");
 const discordRpc = require("./src/ipc/discordRpc");
+const userStateIpc = require("./src/ipc/userState");
+const webviewGuard = require("./src/ipc/webviewGuard");
+const diagnosticsIpc = require("./src/ipc/diagnostics");
 
 // -- Ad/tracker block list -----------------------------------------------------
 const BLOCKED_HOSTS = [
@@ -106,6 +122,9 @@ const BLOCKED_HOSTS = [
   "*://hubeamily.com/*",
   "*://*.hubeamily.com/*",
   "*://llvpn.com/*",
+  // nxsha's popunder (the bundle gates it behind a flag it then discards)
+  "*://hai8g.com/*",
+  "*://*.hai8g.com/*",
   "*://americanacademyofthermology.org/*",
   "*://d2pf0ys5xus6n.cloudfront.net/*",
   "*://gillyspencie.com/*",
@@ -276,6 +295,54 @@ const BLOCKED_HOSTS = [
   "*://*.varnishtala.cyou/*",
   "*://1037973644.rsc.cdn77.org/*",
   "*://cdn.pncloudfl.com.cdn.cloudflare.net/*",
+  // Analytics / telemetry used by the current embed providers
+  "*://umami.vidfast.vc/*",
+  "*://analytics.vixcloud.cc/*",
+  "*://www.clarity.ms/*",
+  "*://*.clarity.ms/*",
+  "*://sstatic1.histats.com/*",
+  "*://*.histats.com/*",
+  "*://www.gstatic.com/*",
+];
+
+// -- Trailer session block list ------------------------------------------------
+// The trailer partition plays the official YouTube embed. Its player is served
+// from googleapis / gstatic / fonts, so those hosts must stay open here even
+// though the embed providers in the player partition do not need them.
+const TRAILER_KEEP_OPEN = [
+  "*://googleapis.com/*",
+  "*://gstatic.com/*",
+  "*://www.gstatic.com/*",
+  "*://fonts.googleapis.com/*",
+  "*://fonts.gstatic.com/*",
+  "*://yt3.ggpht.com/ytc/*",
+];
+
+// Ad and telemetry endpoints of the embed player. This removes ad requests and
+// ad-slot bookkeeping; it cannot remove ad media that arrives on the regular
+// video paths, which is why the UI keeps an "Open on YouTube" escape hatch.
+const YOUTUBE_AD_PATTERNS = [
+  "*://*.youtube.com/pagead/*",
+  "*://*.youtube.com/api/stats/ads*",
+  "*://*.youtube.com/api/ads/*",
+  "*://*.youtube.com/get_midroll_*",
+  "*://*.youtube.com/ptracking*",
+  "*://*.youtube.com/youtubei/v1/player/ad_break*",
+  "*://*.youtube-nocookie.com/pagead/*",
+  "*://*.youtube-nocookie.com/api/stats/ads*",
+  "*://*.youtube-nocookie.com/get_midroll_*",
+  "*://*.youtube-nocookie.com/ptracking*",
+  "*://www.google.com/pagead/*",
+  "*://*.googlesyndication.com/*",
+  "*://*.googleadservices.com/*",
+  "*://googleads.g.doubleclick.net/*",
+  "*://s0.2mdn.net/*",
+  "*://*.fwmrm.net/*",
+];
+
+const TRAILER_BLOCKED_HOSTS = [
+  ...BLOCKED_HOSTS.filter((pattern) => !TRAILER_KEEP_OPEN.includes(pattern)),
+  ...YOUTUBE_AD_PATTERNS,
 ];
 
 // -- Module-level state --------------------------------------------------------
@@ -362,7 +429,17 @@ function setYoutubeConsentCookies(sess) {
   }
 }
 
+function hardenSessions() {
+  // Player pages must not be able to ask for the camera, the microphone,
+  // geolocation, notifications or the clipboard.
+  webviewGuard.denyPermissions(session.defaultSession);
+  webviewGuard.denyPermissions(session.fromPartition("persist:player"));
+  webviewGuard.denyPermissions(session.fromPartition("persist:trailer"));
+}
+
 function setupSession(playerSession, trailerSession) {
+  webviewGuard.denyPermissions(playerSession);
+  webviewGuard.denyPermissions(trailerSession);
   const stripHeaders = (details, callback) => {
     const headers = { ...details.responseHeaders };
     for (const key of Object.keys(headers)) {
@@ -393,13 +470,10 @@ function setupSession(playerSession, trailerSession) {
     { urls: ["*://*/*"] },
     stripHeaders,
   );
-  trailerSession.webRequest.onHeadersReceived(
-    { urls: ["*://*/*"] },
-    stripHeaders,
-  );
 
-  // Trailer: block ads only (no media intercept needed)
-  trailerSession.webRequest.onBeforeRequest({ urls: BLOCKED_HOSTS }, (_, cb) =>
+  // Trailer: block ads only (no media intercept needed). The embed is loaded as
+  // a guest page, so its frame headers need no rewriting.
+  trailerSession.webRequest.onBeforeRequest({ urls: TRAILER_BLOCKED_HOSTS }, (_, cb) =>
     cb({ cancel: true }),
   );
 
@@ -538,17 +612,47 @@ function createWindow() {
 
   // Configure the player/trailer sessions BEFORE the guest is created, so the
   // very first player load already has ad blocking + document-start guards.
-  mainWindow.webContents.on("will-attach-webview", () => {
-    if (sessionsConfigured) return;
-    sessionsConfigured = true;
-    setupSession(
-      session.fromPartition("persist:player"),
-      session.fromPartition("persist:trailer"),
-    );
+  mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+    const partition = webPreferences.partition ?? params.partition;
+    if (partition === iptvGuest.IPTV_PARTITION) {
+      if (!iptvIpc.parseEmbed(params.src)) {
+        event.preventDefault();
+        return;
+      }
+      webviewGuard.sanitizePreferences(webPreferences);
+      webPreferences.sandbox = true;
+      webPreferences.webSecurity = true;
+      iptvGuest.configure(session.fromPartition(iptvGuest.IPTV_PARTITION));
+      return;
+    }
+    if (!sessionsConfigured) {
+      sessionsConfigured = true;
+      setupSession(
+        session.fromPartition("persist:player"),
+        session.fromPartition("persist:trailer"),
+      );
+    }
+    // The old handler only triggered session setup: `src` and webPreferences
+    // were never checked, so a compromised renderer could attach a guest with
+    // node integration or point it at file:// / a local service.
+    const verdict = webviewGuard.inspectAttachment(params, webPreferences);
+    if (!verdict.ok) {
+      console.warn(`[webview] blocked attachment: ${verdict.reason}`);
+      event.preventDefault();
+      return;
+    }
+    if (!verdict.known) {
+      console.warn(`[webview] attaching unknown player host: ${params.src}`);
+    }
+    webviewGuard.sanitizePreferences(webPreferences);
   });
 
   // Block popups from webviews, intercept fullscreen, lazy-init sessions
   mainWindow.webContents.on("did-attach-webview", (_, wc) => {
+    if (wc.session === session.fromPartition(iptvGuest.IPTV_PARTITION)) {
+      iptvGuest.attach(wc);
+      return;
+    }
     if (!sessionsConfigured) {
       sessionsConfigured = true;
       const playerSession = session.fromPartition("persist:player");
@@ -563,6 +667,13 @@ function createWindow() {
         wc.once("destroyed", () => playerWcIds.delete(wc.id));
         // Per-site CSS (e.g. show only the player on KinoHub)
         siteTweaks.attach(wc);
+        // Neutralize popup-gated click shields in every frame
+        playerGuards.attach(wc);
+        // Route the guest's fullscreen requests to the app, which fullscreens
+        // the player wrapper so its own overlays stay visible.
+        fullscreenBridge.attach(wc, (want) =>
+          mainWindow.webContents.send("webview-fullscreen-request", { want }),
+        );
       }
     } catch {}
 
@@ -574,6 +685,15 @@ function createWindow() {
       mainWindow.webContents.send("webview-leave-fullscreen"),
     );
   });
+
+  // The renderer follows the window: Esc, the window manager or the app itself
+  // can leave fullscreen without the guest asking.
+  mainWindow.on("enter-full-screen", () =>
+    mainWindow.webContents.send("window-fullscreen-changed", { active: true }),
+  );
+  mainWindow.on("leave-full-screen", () =>
+    mainWindow.webContents.send("window-fullscreen-changed", { active: false }),
+  );
 
   mainWindow.loadFile(path.join(__dirname, "dist/index.html"));
 
@@ -615,12 +735,66 @@ function createWindow() {
 
 // -- Register all IPC modules --------------------------------------------------
 storageIpc.register();
+userStateIpc.register();
+diagnosticsIpc.register();
 downloadsIpc.register(getMainWindow);
 subtitlesIpc.register({
   getDownloads: downloadsIpc.getDownloads,
   saveDownloads: downloadsIpc.saveDownloads,
 });
 hianimeIpc.register();
+arabicSourcesIpc.register();
+sourceHealthIpc.register();
+embedwaveIpc.register();
+iptvIpc.register(ipcMain, getMainWindow);
+iptvCustomIpc.register(ipcMain, getMainWindow, {
+  dir: () => app.getPath("userData"),
+  dialog,
+});
+mdblistIpc.register();
+imdbIpc.register();
+arabicPlayerIpc.setExpiredHandler((payload) => {
+  const mw = getMainWindow();
+  if (mw && !mw.isDestroyed()) {
+    mw.webContents.send("arabic-stream-expired", payload);
+  }
+});
+
+ipcMain.handle("set-arabic-player-video", async (_event, args = {}) => {
+  try {
+    // `allowPrivate` is a main-process-only flag (the custom IPTV playlists).
+    const { allowPrivate, ...rest } = args || {};
+    return await arabicPlayerIpc.setPlayerVideo(rest);
+  } catch (e) {
+    return { error: String(e?.message || e).slice(0, 200) };
+  }
+});
+
+ipcMain.handle("close-arabic-player", (_event, token) =>
+  arabicPlayerIpc.closePlayer(token),
+);
+
+// The app owns fullscreen. A guest's own button asks through the bridge and
+// the host page fullscreens its player wrapper; when the browser refuses that
+// request (it can, when the host frame has no user gesture of its own), the
+// window itself goes fullscreen instead of leaving the player enlarged inside
+// a windowed app.
+ipcMain.handle("set-window-fullscreen", (event, { on } = {}) => {
+  const mw = getMainWindow();
+  if (!mw || mw.isDestroyed() || event.sender !== mw.webContents) return { ok: false };
+  mw.setFullScreen(!!on);
+  return { ok: true, fullscreen: mw.isFullScreen() };
+});
+
+// Ask the official NgoLiveTV embed to open in the system browser: the app's
+// renderer cannot navigate to it, and the provider's own player is the only
+// place where its protected stream path exists.
+ipcMain.handle("iptv-open-external", async (_event, url) => {
+  const embed = iptvIpc.parseEmbed(url);
+  if (!embed) return { ok: false };
+  await shell.openExternal(embed);
+  return { ok: true };
+});
 playerIpc.register(getMainWindow, {
   writeSecretMigration: storageIpc.writeSecretMigration,
 });
@@ -689,6 +863,8 @@ const getPipWindow = () => pipWindow;
 
 ipcMain.handle("open-pip-window", (_, { url, title, userAgent }) => {
   if (!url || url === "about:blank") return { ok: false, reason: "no-url" };
+  const verdict = webviewGuard.inspectUrl(url);
+  if (!verdict.ok) return { ok: false, reason: verdict.reason };
 
   // Guarantee tracker/ad blocking is active in persist:player before any load
   if (!sessionsConfigured) {
@@ -739,6 +915,7 @@ ipcMain.handle("open-pip-window", (_, { url, title, userAgent }) => {
   // Block all popup windows from the streaming site and any nested frames
   installPopupHandler(pipWindow.webContents);
   siteTweaks.attach(pipWindow.webContents);
+  playerGuards.attach(pipWindow.webContents);
 
   // If the site uses <webview> elements (unlikely but safe), block there too
   pipWindow.webContents.on("did-attach-webview", (_, wc) => {
@@ -814,6 +991,7 @@ if (!gotTheLock) {
 
   app.whenReady().then(() => {
     _bench("app ready");
+    hardenSessions();
     createWindow();
   });
   app.on("window-all-closed", () => app.quit());

@@ -1,4 +1,4 @@
-// ── IPC: HiAnime (hianime.at) episode resolver + local player server ──────────
+// ── IPC: HiAnime (hianime.fm) episode resolver + local player server ──────────
 // Re-implementation of the scraping method used by ani-cli (v5.1.6):
 //   1. GET  /search?keyword=…                       → HTML, parse <h3 class="film-name">
 //   2. GET  /api/theme/episode/list/{numericId}      → episode list (data-id / data-number)
@@ -18,8 +18,9 @@ const fs = require("fs");
 const dns = require("dns").promises;
 const netMod = require("net");
 const crypto = require("crypto");
+const { buildPlayerPage } = require("./playerPage");
 
-const BASE_URL = "https://hianime.at";
+const BASE_URL = "https://hianime.fm";
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const OBFUSCATION_KEY = Buffer.from("otaku-embed-v1", "utf8");
@@ -334,6 +335,9 @@ async function hianimeStream(epId, mode) {
   const jsonText = deobfuscateBlob(blobMatch[1]);
   let masterUrl = null;
   let subtitle = null;
+  // Every track the embed ships, not only the default one: the player page
+  // offers them all, because they are timed for this exact stream.
+  let subtitles = [];
   try {
     const cfg = JSON.parse(jsonText);
     const findM3u8 = (v) => {
@@ -356,6 +360,13 @@ async function hianimeStream(epId, mode) {
     const subs = Array.isArray(cfg.subtitles) ? cfg.subtitles : [];
     const def = subs.find((s) => s && s.default) || null;
     subtitle = def?.src || null;
+    subtitles = subs
+      .filter((s) => s && typeof s.src === "string" && s.src)
+      .map((s) => ({
+        url: s.src.replace(/\\\//g, "/"),
+        lang: typeof s.lang === "string" ? s.lang.slice(0, 12) : undefined,
+        label: typeof s.label === "string" ? s.label.slice(0, 40) : undefined,
+      }));
   } catch {
     // JSON.parse failed → same regexes as ani-cli
     const m = jsonText.match(/"src":"([^"]*\.m3u8[^"]*)"/);
@@ -372,7 +383,7 @@ async function hianimeStream(epId, mode) {
   // hls.js reads the master playlist itself and picks the levels
   const resolution = "auto";
 
-  return { masterUrl, referer, malId, subtitle, resolution };
+  return { masterUrl, referer, malId, subtitle, subtitles, resolution };
 }
 
 // ── AniList: resolve correct season title for S2+ ────────────────────────────
@@ -510,24 +521,13 @@ let _currentVideoUrl = null;
 let _currentVideoReferer = BASE_URL + "/";
 let _currentVideoSubtitle = null;
 let _currentVideoStartTime = 0;
+let _currentVideoLabels = {};
+let _currentVideoAccent = null;
+let _currentVideoLanguage = null;
+let _currentVideoSubtitles = [];
 
 function proxied(u) {
   return `/proxy?t=${_serverToken}&url=${encodeURIComponent(u)}`;
-}
-
-function escapeHtmlAttr(s) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-
-// JSON that is safe inside an inline <script>
-function jsonForScript(v) {
-  return JSON.stringify(v)
-    .replace(/</g, "\\u003c")
-    .replace(new RegExp("[\\u2028\\u2029]", "g"), "");
 }
 
 function rewritePlaylist(text, playlistUrl) {
@@ -549,35 +549,20 @@ function rewritePlaylist(text, playlistUrl) {
 }
 
 function buildPlayerHtml(videoUrl, startTime, subtitleUrl, nonce) {
-  const track = subtitleUrl
-    ? `<track kind="subtitles" src="${escapeHtmlAttr(proxied(subtitleUrl))}" srclang="en" label="Subtitles" default>`
-    : "";
-  const start = Number.isFinite(Number(startTime)) ? Number(startTime) : 0;
-  return `<!DOCTYPE html>
-<html><head><meta charset="utf-8">
-<style>*{margin:0;padding:0;box-sizing:border-box}html,body{width:100%;height:100%;background:#000;overflow:hidden}video{width:100%;height:100%;object-fit:contain;display:block}</style>
-</head><body>
-<video id="v" controls playsinline autoplay>${track}</video>
-<script nonce="${nonce}" src="/hls.js?t=${_serverToken}"></script>
-<script nonce="${nonce}">
-  const video=document.getElementById('v');
-  const src=${jsonForScript(proxied(videoUrl))};
-  const startTime=${start};
-  if(window.Hls&&Hls.isSupported()){
-    const hls=new Hls({autoStartLoad:false});
-    hls.loadSource(src);hls.attachMedia(video);
-    hls.on(Hls.Events.MANIFEST_PARSED,()=>{
-      // start on the best quality (like ani-cli); ABR may still adapt downwards
-      hls.startLevel=hls.levels.length-1;
-      hls.startLoad(startTime>0?startTime:-1);
-      video.play().catch(()=>{});
-    });
-  }else if(video.canPlayType('application/vnd.apple.mpegurl')){
-    video.src=src;
-    if(startTime>0)video.addEventListener('loadedmetadata',()=>{video.currentTime=startTime;},{once:true});
-  }
-</script>
-</body></html>`;
+  return buildPlayerPage(
+    {
+      url: videoUrl || "",
+      kind: "m3u8",
+      startTime,
+      subtitle: subtitleUrl || null,
+      subtitleLang: "en",
+      subtitles: _currentVideoSubtitles,
+      labels: _currentVideoLabels,
+      accent: _currentVideoAccent,
+      language: _currentVideoLanguage,
+    },
+    { token: _serverToken, nonce },
+  );
 }
 
 async function proxyRequest(target, req, res, hops = 0) {
@@ -869,10 +854,32 @@ function register() {
     await assertPublicUrl(url);
     await assertPublicUrl(referer);
     if (subtitle) await assertPublicUrl(subtitle);
+    const subtitles = [];
+    for (const entry of Array.isArray(args.subtitles) ? args.subtitles.slice(0, 12) : []) {
+      const entryUrl = asString(entry?.url, 4096);
+      if (!entryUrl || entryUrl === subtitle) continue;
+      try {
+        await assertPublicUrl(entryUrl);
+      } catch {
+        continue;
+      }
+      subtitles.push({
+        url: entryUrl,
+        lang: asString(entry?.lang, 12) || "und",
+        label: asString(entry?.label, 40),
+      });
+    }
     _currentVideoUrl = url;
     _currentVideoReferer = referer;
     _currentVideoSubtitle = subtitle;
+    _currentVideoSubtitles = subtitles;
     _currentVideoStartTime = asPosInt(args.startTime, 0);
+    // A fresh token per stream: the page's /player and /proxy routes only
+    // answer requests that carry the token of a stream this process started.
+    _serverToken = crypto.randomBytes(18).toString("hex");
+    _currentVideoLabels = args.labels && typeof args.labels === "object" ? args.labels : {};
+    _currentVideoAccent = /^#[0-9a-f]{6}$/i.test(args.accent || "") ? args.accent : null;
+    _currentVideoLanguage = typeof args.language === "string" ? args.language.slice(0, 12) : null;
     const server = await getPlayerServer();
     return {
       playerUrl: `http://127.0.0.1:${server.address().port}/player?t=${_serverToken}`,
@@ -970,6 +977,7 @@ function register() {
         isDirectMp4: false,
         referer: stream.referer,
         subtitle: stream.subtitle,
+        subtitles: stream.subtitles,
         malId: stream.malId,
         searchTitle,
         matchedTitle: show.title,

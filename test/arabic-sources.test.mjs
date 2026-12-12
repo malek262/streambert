@@ -1,0 +1,998 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import arabicSources from "../src/ipc/arabicSources.js";
+import { createDomainResolver } from "../src/ipc/arabicDomains.js";
+import { createCache } from "../src/ipc/arabicCache.js";
+
+const { createLayer } = arabicSources;
+
+// ── Stub HTTP layer ─────────────────────────────────────────────────────────
+// Mirrors the surface the resolver layer uses: request / postForm / postJson,
+// a cookie jar factory and the User-Agent constant.
+
+function stubHttp(handler) {
+  const calls = [];
+  const respond = async (url, opts = {}) => {
+    calls.push({
+      url,
+      method: opts.method || "GET",
+      body: opts.body ?? null,
+      headers: opts.headers || {},
+    });
+    const res = await handler(url, opts);
+    if (!res) return { status: 404, headers: {}, body: "", url };
+    return {
+      status: res.status ?? 200,
+      headers: res.headers ?? {},
+      body: res.body ?? "",
+      url: res.url ?? url,
+    };
+  };
+  return {
+    USER_AGENT: "stub-ua",
+    createCookieJar: () => new Map(),
+    request: (url, opts) => respond(url, opts),
+    postForm: (url, form, opts = {}) =>
+      respond(url, { ...opts, method: "POST", body: new URLSearchParams(form).toString() }),
+    postJson: (url, payload, opts = {}) =>
+      respond(url, { ...opts, method: "POST", body: JSON.stringify(payload) }),
+    calls,
+  };
+}
+
+const fixedDomains = (base) => ({
+  seedsFor: () => [base],
+  resolveBase: async () => base,
+  remember: () => {},
+  markDead: () => {},
+  isDead: () => false,
+  knownOrigin: () => base,
+});
+
+const fastLayer = (options) => createLayer({ sleep: async () => {}, ...options });
+
+// ── searchAll ───────────────────────────────────────────────────────────────
+
+test("searchAll runs every query and merges the results", async () => {
+  const layer = fastLayer({ http: stubHttp(() => null) });
+  const asked = [];
+  const hits = await layer.searchAll(["a", "b", "c"], async (query) => {
+    asked.push(query);
+    return [{ url: `https://site.test/${query}`, title: query }];
+  });
+
+  assert.deepEqual([...asked].sort(), ["a", "b", "c"]);
+  assert.equal(hits.length, 3);
+});
+
+test("searchAll keeps the other queries when one fails", async () => {
+  const layer = fastLayer({ http: stubHttp(() => null) });
+  const hits = await layer.searchAll(["a", "b"], async (query) => {
+    if (query === "a") {
+      const error = new Error("HTTP 404 from https://site.test");
+      error.status = 404;
+      throw error;
+    }
+    return [{ url: "https://site.test/b", title: "b" }];
+  });
+  assert.deepEqual(hits.map((hit) => hit.title), ["b"]);
+});
+
+test("searchAll surfaces a host-level failure when nothing was found", async () => {
+  const layer = fastLayer({ http: stubHttp(() => null) });
+  await assert.rejects(
+    () =>
+      layer.searchAll(["a", "b"], async () => {
+        throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+      }),
+    /ECONNREFUSED/,
+  );
+});
+
+// ── withBase ────────────────────────────────────────────────────────────────
+
+test("a 404 on one post never poisons the host", async () => {
+  const dead = [];
+  const base = "https://site.test";
+  const http = stubHttp((url) => (url === `${base}/` ? { status: 200 } : null));
+  const domains = {
+    ...fixedDomains(base),
+    markDead: (sourceId, origin) => dead.push(origin),
+  };
+  const layer = fastLayer({ http, domains });
+  const ctx = layer.createContext({}, "site");
+
+  await assert.rejects(
+    () =>
+      layer.withBase("site", ctx, async () => {
+        const error = new Error("HTTP 404 from https://site.test/post");
+        error.status = 404;
+        throw error;
+      }),
+    /404/,
+  );
+  assert.deepEqual(dead, []);
+  assert.equal(ctx.base, base);
+});
+
+test("a host-level failure moves to the next seed", async () => {
+  const dead = [];
+  const http = stubHttp((url) => {
+    if (url === "https://old.test/") return { status: 200 };
+    if (url === "https://new.test/") return { status: 200 };
+    return null;
+  });
+  const domains = createDomainResolver({
+    request: http.request,
+    seeds: { site: ["https://old.test", "https://new.test"] },
+  });
+  const marked = [];
+  const tracking = {
+    ...domains,
+    markDead: (sourceId, origin, reason) => {
+      marked.push(origin);
+      domains.markDead(sourceId, origin, reason);
+    },
+  };
+  const layer = fastLayer({ http, domains: tracking });
+  const ctx = layer.createContext({}, "site");
+
+  const result = await layer.withBase("site", ctx, async () => {
+    if (ctx.base === "https://old.test") {
+      throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+    }
+    return ctx.base;
+  });
+
+  assert.equal(result, "https://new.test");
+  assert.deepEqual(marked, ["https://old.test"]);
+  assert.equal(dead.length, 0);
+});
+
+// ── selection ───────────────────────────────────────────────────────────────
+
+test("select drops rows without an absolute URL", () => {
+  const layer = fastLayer({ http: stubHttp(() => null) });
+  const ctx = layer.createContext({}, "site");
+  const selection = layer.select(
+    [
+      { url: null, title: "مسلسل باب الحارة الموسم الأول – الحلقة 1" },
+      { url: "null", title: "مسلسل باب الحارة الموسم الأول – الحلقة 1" },
+      { url: "https://site.test/1", title: "مسلسل باب الحارة الموسم الأول – الحلقة 1" },
+    ],
+    ["باب الحارة"],
+    { type: "tv", season: 1, episode: 1, groupByBase: true },
+    ctx,
+  );
+
+  assert.equal(selection.picked.url, "https://site.test/1");
+});
+
+test("the picker keeps the provider kind and season, and the retry queue is built once", () => {
+  const layer = fastLayer({ http: stubHttp(() => null) });
+  const ctx = layer.createContext({}, "site");
+  const candidates = [
+    { url: "https://site.test/s1", title: "مسلسل باب الحارة", kind: "seasons", season: 1 },
+    { url: "https://site.test/s1b", title: "مسلسل باب الحارة", kind: "seasons", season: 1 },
+  ];
+
+  const first = layer.select(
+    candidates,
+    ["باب الحارة"],
+    { type: "tv", groupByBase: true },
+    ctx,
+  );
+  assert.equal(first.picked.url, "https://site.test/s1");
+
+  const queue = ctx.alternates;
+  assert.equal(queue.length, 1);
+  assert.equal(queue[0].url, "https://site.test/s1b");
+  // the provider's own kind and the season must survive the round trip
+  assert.equal(queue[0].kind, "seasons");
+  assert.equal(queue[0].season, 1);
+  assert.equal(queue[0].type, "tv");
+
+  // A retry re-runs select() with the single candidate: the queue must stay.
+  const second = layer.select(
+    [candidates[1]],
+    ["باب الحارة"],
+    { type: "tv", groupByBase: true },
+    ctx,
+  );
+  assert.equal(second.picked.url, "https://site.test/s1b");
+  assert.deepEqual(ctx.alternates, queue);
+});
+
+test("a contradicting season or episode never enters the retry queue", () => {
+  const layer = fastLayer({ http: stubHttp(() => null) });
+  const ctx = layer.createContext({}, "site");
+  const selection = layer.select(
+    [
+      {
+        url: "https://site.test/s1",
+        title: "مسلسل باب الحارة الموسم الأول – الحلقة 1",
+        kind: "seasons",
+        season: 1,
+      },
+      {
+        url: "https://site.test/s2",
+        title: "مسلسل باب الحارة الموسم الثاني – الحلقة 1",
+        kind: "seasons",
+        season: 2,
+      },
+    ],
+    ["باب الحارة"],
+    { type: "tv", season: 1, episode: 1, groupByBase: true },
+    ctx,
+  );
+
+  assert.equal(selection.picked.url, "https://site.test/s1");
+  assert.deepEqual(ctx.alternates, []);
+});
+
+test("a retry never lands on a contradicting season or episode", () => {
+  const layer = fastLayer({ http: stubHttp(() => null) });
+  const alternates = [
+    { url: "https://site.test/s2", title: "مسلسل باب الحارة الموسم الثاني – الحلقة 1", score: 0.9 },
+    { url: "https://site.test/s1e1", title: "مسلسل باب الحارة الموسم الأول – الحلقة 1", score: 0.8 },
+    { url: "https://site.test/s1e2", title: "مسلسل باب الحارة الموسم الأول – الحلقة 2", score: 0.7 },
+    { url: "https://site.test/weak", title: "مسلسل آخر", score: 0.2 },
+  ];
+
+  const next = layer.pickNextAlternate(alternates, new Set(), {
+    type: "tv",
+    season: 1,
+    episode: 1,
+  });
+  assert.equal(next.url, "https://site.test/s1e1");
+
+  const tried = new Set(["https://site.test/s1e1"]);
+  assert.equal(
+    layer.pickNextAlternate(alternates, tried, { type: "tv", season: 1, episode: 1 }),
+    null,
+  );
+});
+
+test("a per-episode page only matches its own episode", () => {
+  const layer = fastLayer({ http: stubHttp(() => null) });
+  assert.equal(
+    layer.matchesEpisode({ title: "مسلسل باب الحارة الموسم الأول – الحلقة 1" }, 1, 1),
+    true,
+  );
+  assert.equal(
+    layer.matchesEpisode({ title: "مسلسل باب الحارة الموسم الأول – الحلقة 2" }, 1, 1),
+    false,
+  );
+  assert.equal(
+    layer.matchesEpisode({ title: "مسلسل باب الحارة الموسم الثاني – الحلقة 1" }, 1, 1),
+    false,
+  );
+  assert.equal(layer.matchesEpisode({ title: "مسلسل باب الحارة" }, 1, 1), false);
+});
+
+// ── verifyStream ────────────────────────────────────────────────────────────
+
+test("a redirecting MP4 is followed before it is called dead", async () => {
+  const http = stubHttp((url, opts) => {
+    if (opts.method === "HEAD") return { status: 302, headers: { location: url } };
+    if (opts.headers?.Range) return { status: 206 };
+    return null;
+  });
+  const layer = fastLayer({ http });
+  const ctx = layer.createContext({}, "site");
+
+  assert.equal(await layer.verifyStream({ kind: "mp4", url: "https://cdn.test/a.mp4" }, ctx), true);
+});
+
+test("a redirect is dead when the player refuses to follow it", async () => {
+  const http = stubHttp((url, opts) => {
+    if (opts.method === "HEAD") return { status: 302, headers: { location: "https://decoy.test/x.mp4" } };
+    if (opts.headers?.Range) return { status: 302, headers: { location: "https://decoy.test/x.mp4" } };
+    return null;
+  });
+  const layer = fastLayer({ http });
+  const ctx = layer.createContext({}, "site");
+
+  assert.equal(
+    await layer.verifyStream(
+      { kind: "mp4", url: "https://cdn.test/a.mp4", followRedirects: false },
+      ctx,
+    ),
+    false,
+  );
+});
+
+test("an HLS stream is only alive when its first segment is served", async () => {
+  const master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://cdn.test/v.m3u8\n";
+  const variant = "#EXTM3U\n#EXTINF:6,\nhttps://cdn.test/s1.ts\n";
+  const layer = (segmentStatus) =>
+    fastLayer({
+      http: stubHttp((url) => {
+        if (url === "https://cdn.test/m.m3u8") return { body: master };
+        if (url === "https://cdn.test/v.m3u8") return { body: variant };
+        if (url === "https://cdn.test/s1.ts") return { status: segmentStatus };
+        return null;
+      }),
+    });
+
+  const ctx = layer(206).createContext({}, "site");
+  assert.equal(
+    await layer(206).verifyStream({ kind: "m3u8", url: "https://cdn.test/m.m3u8" }, ctx),
+    true,
+  );
+
+  const deadCtx = layer(403).createContext({}, "site");
+  assert.equal(
+    await layer(403).verifyStream({ kind: "m3u8", url: "https://cdn.test/m.m3u8" }, deadCtx),
+    false,
+  );
+});
+
+// ── Cinemana ────────────────────────────────────────────────────────────────
+
+const cinemanaBase = "https://cinamana.online";
+const proxy = (target) => `${cinemanaBase}/cinema-stream?url=${encodeURIComponent(target)}`;
+
+function cinemanaHttp() {
+  const exact = {
+    document: {
+      id: "2431225",
+      title: "مسلسل Breaking Bad الموسم الأول – الحلقة 1",
+      url: `${cinemanaBase}/watch=2431225/`,
+      image: null,
+    },
+  };
+  const filler = Array.from({ length: 48 }, (_, i) => ({
+    document: {
+      id: String(1000 + i),
+      title: `مسلسل آخر ${i} الموسم الخامس – الحلقة ${i + 1}`,
+      url: `${cinemanaBase}/watch=${1000 + i}/`,
+      image: null,
+    },
+  }));
+  return stubHttp((url, opts) => {
+    if (url === `${cinemanaBase}/`) return { status: 200 };
+    if (url.endsWith("/wp-admin/admin-ajax.php")) {
+      const form = new URLSearchParams(opts.body || "");
+      const query = form.get("q") || "";
+      const page = Number(form.get("page") || 1);
+      if (query.includes("الموسم")) {
+        return { body: JSON.stringify({ found: 1, hits: [exact] }) };
+      }
+      if (query === "Breaking Bad") {
+        return {
+          body: JSON.stringify({
+            found: 49,
+            hits: page === 1 ? filler : [exact],
+          }),
+        };
+      }
+      return { body: JSON.stringify({ found: 0, hits: [] }) };
+    }
+    if (url.endsWith("/Server.php")) {
+      return {
+        body: 'const masterUrl = "https://master.c.scdns.io/stream/v2/abc/master.m3u8";',
+      };
+    }
+    if (url.includes("/cinema-stream?url=")) {
+      const target = new URL(url).searchParams.get("url");
+      if (target.endsWith("master.m3u8")) {
+        return {
+          body: `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n${proxy(
+            "https://master.c.scdns.io/stream/v2/abc/variant.m3u8",
+          )}\n`,
+        };
+      }
+      if (target.endsWith("variant.m3u8")) {
+        return {
+          body: `#EXTM3U\n#EXTINF:6,\n${proxy(
+            "https://master.c.scdns.io/stream/v2/abc/seg1.ts",
+          )}\n`,
+        };
+      }
+      return { status: 206 };
+    }
+    return null;
+  });
+}
+
+test("Cinemana paginates, picks the exact episode and plays through the site's proxy", async () => {
+  const http = cinemanaHttp();
+  const layer = fastLayer({ http, domains: fixedDomains(cinemanaBase) });
+
+  const res = await layer.resolveArabicSource({
+    sourceId: "cinemana",
+    type: "tv",
+    title: "Breaking Bad",
+    originalTitle: "Breaking Bad",
+    year: 2008,
+    season: 1,
+    episode: 1,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.kind, "m3u8");
+  // the raw CDN URL is IP-bound: the resolved stream goes through /cinema-stream
+  assert.equal(
+    res.url,
+    proxy("https://master.c.scdns.io/stream/v2/abc/master.m3u8"),
+  );
+  assert.equal(res.matched.id, "2431225");
+
+  // the bare title is paged, and the season-qualified query is an addition
+  const searches = http.calls.filter((call) => call.url.endsWith("/wp-admin/admin-ajax.php"));
+  assert.ok(searches.some((call) => /page=2/.test(call.body || "")), "page 2 was requested");
+  assert.ok(
+    searches.some((call) => /الموسم/.test(decodeURIComponent(call.body || ""))),
+    "the qualified query was sent as well",
+  );
+});
+
+// ── Akwam ───────────────────────────────────────────────────────────────────
+
+const akwamBase = "https://akwam.ss";
+
+function akwamHttp() {
+  return stubHttp((url) => {
+    if (url === `${akwamBase}/sitemap.xml`) {
+      return {
+        body: `<sitemapindex>
+          <sitemap><loc>${akwamBase}/sitemap/series-0.xml</loc></sitemap>
+          <sitemap><loc>${akwamBase}/sitemap/movies-0.xml</loc></sitemap>
+          <sitemap><loc>${akwamBase}/sitemap/episodes-0.xml</loc></sitemap>
+        </sitemapindex>`,
+      };
+    }
+    if (url === `${akwamBase}/sitemap/series-0.xml`) {
+      return {
+        body: `<urlset>
+          <url><loc>${akwamBase}/series/59/breaking-bad-الموسم-الاول</loc>
+            <image:image><image:title>Breaking Bad الموسم الاول</image:title></image:image></url>
+          <url><loc>${akwamBase}/series/60/breaking-bad-الموسم-الثاني</loc>
+            <image:image><image:title>Breaking Bad الموسم الثاني</image:title></image:image></url>
+          <url><loc>${akwamBase}/series/2068/bangkok-breaking-الموسم-الاول</loc>
+            <image:image><image:title>Bangkok Breaking الموسم الاول</image:title></image:image></url>
+        </urlset>`,
+      };
+    }
+    if (url.includes("/series/59/")) {
+      return {
+        body: `<a href="${akwamBase}/episode/501/breaking-bad-الموسم-الاول-الحلقة-1">الحلقة 1</a>
+               <a href="${akwamBase}/episode/502/breaking-bad-الموسم-الاول-الحلقة-2">الحلقة 2</a>`,
+      };
+    }
+    if (url.includes("/episode/501/")) {
+      return {
+        body: `<a href="${akwamBase}/watch/9001/501/breaking-bad-s01e01">مشاهدة</a>`,
+      };
+    }
+    if (url.includes("/watch/9001/")) {
+      return {
+        body: `<script type="application/ld+json">{"@type":"VideoObject","contentUrl":"https://s301d1.downet.net/download/tok/hash/Breaking.Bad.S01E01.1080p.mp4"}</script>`,
+      };
+    }
+    if (url.startsWith("https://s301d1.downet.net/")) {
+      return { status: 206 };
+    }
+    return null;
+  });
+}
+
+test("Akwam matches against the sitemap index and caches it", async () => {
+  const http = akwamHttp();
+  const layer = fastLayer({
+    http,
+    domains: fixedDomains(akwamBase),
+    cache: createCache(),
+  });
+
+  const args = {
+    sourceId: "akwam",
+    type: "tv",
+    title: "Breaking Bad",
+    originalTitle: "Breaking Bad",
+    year: 2008,
+    season: 1,
+    episode: 1,
+  };
+  const res = await layer.resolveArabicSource(args);
+
+  assert.equal(res.ok, true);
+  assert.equal(res.kind, "mp4");
+  assert.match(res.url, /^https:\/\/s301d1\.downet\.net\/.*Breaking\.Bad\.S01E01\.1080p\.mp4$/);
+  // relevance search is newest-first and never used while the index is available
+  assert.equal(http.calls.some((call) => call.url.includes("/search?q=")), false);
+
+  const sitemapCalls = http.calls.filter((call) => call.url.includes("/sitemap/series-0.xml"));
+  assert.equal(sitemapCalls.length, 1);
+
+  await layer.resolveArabicSource(args);
+  assert.equal(
+    http.calls.filter((call) => call.url.includes("/sitemap/series-0.xml")).length,
+    1,
+    "the index is cached for a day",
+  );
+});
+
+// ── AlooyTV ─────────────────────────────────────────────────────────────────
+
+const alooyBase = "https://bt.alooy-tv.xyz";
+
+test("AlooyTV searches /search?q= and forces the media type of its MP4", async () => {
+  const http = stubHttp((url) => {
+    if (url.startsWith(`${alooyBase}/search?q=`)) {
+      return {
+        body: `<a href="${alooyBase}/watch/abc123.html">فيلم Oppenheimer 2023 مترجم</a>`,
+      };
+    }
+    if (url === `${alooyBase}/watch/abc123.html`) {
+      return {
+        body: `<video><source src="https://vid1.zvde-dsn-01.xyz/a/oppenheimer.jpg"></video>`,
+      };
+    }
+    if (url.startsWith("https://vid1.zvde-dsn-01.xyz/")) {
+      // a real MP4 served as image/jpeg
+      return { status: 200, headers: { "content-type": "image/jpeg" } };
+    }
+    return null;
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(alooyBase) });
+
+  const res = await layer.resolveArabicSource({
+    sourceId: "alooytv",
+    type: "movie",
+    title: "Oppenheimer",
+    originalTitle: "Oppenheimer",
+    year: 2023,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.contentType, "video/mp4");
+  assert.equal(res.followRedirects, false);
+  assert.equal(res.headers.Referer, `${alooyBase}/`);
+  // `/?s=` is ignored by the site and answers with its homepage
+  assert.equal(http.calls.some((call) => call.url.includes("/?s=")), false);
+});
+
+test("a dead stream retries the next ranked title of the same provider", async () => {
+  const http = stubHttp((url) => {
+    if (url.startsWith(`${alooyBase}/search?q=`)) {
+      return {
+        body: `<a href="${alooyBase}/watch/dead.html">فيلم Oppenheimer 2023 مترجم</a>
+               <a href="${alooyBase}/watch/good.html">فيلم Oppenheimer 2023 مترجم نسخة ثانية</a>`,
+      };
+    }
+    if (url === `${alooyBase}/watch/dead.html`) {
+      return { body: `<video><source src="https://cdn.test/dead.mp4"></video>` };
+    }
+    if (url === `${alooyBase}/watch/good.html`) {
+      return { body: `<video><source src="https://cdn.test/good.mp4"></video>` };
+    }
+    if (url === "https://cdn.test/dead.mp4") return { status: 404 };
+    if (url === "https://cdn.test/good.mp4") return { status: 206 };
+    return null;
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(alooyBase) });
+
+  const res = await layer.resolveArabicSource({
+    sourceId: "alooytv",
+    type: "movie",
+    title: "Oppenheimer",
+    originalTitle: "Oppenheimer",
+    year: 2023,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.url, "https://cdn.test/good.mp4");
+  assert.ok(http.calls.some((call) => call.url === `${alooyBase}/watch/good.html`));
+});
+
+// ── Wecima ──────────────────────────────────────────────────────────────────
+
+test("Wecima uses the nonce live search and only the bare titles", async () => {
+  const base = "https://wecima.energy";
+  const embedUrl = "https://okstream.online/embed/123";
+  const http = stubHttp((url, opts) => {
+    if (url === `${base}/`) {
+      return {
+        body: `var WecimaPro = {"ajax":"${base}/wp-admin/admin-ajax.php","nonce":"64793ae399"};`,
+      };
+    }
+    if (url === `${base}/wp-admin/admin-ajax.php`) {
+      const form = new URLSearchParams(opts.body || "");
+      assert.equal(form.get("action"), "wecima_live_search");
+      assert.equal(form.get("nonce"), "64793ae399");
+      return {
+        body: JSON.stringify({
+          success: true,
+          data: {
+            items: [
+              {
+                id: 1,
+                title: "مشاهدة فيلم Oppenheimer 2023 مترجم",
+                url: `${base}/oppenheimer/`,
+                image: null,
+                year: "2023",
+                quality: "1080p",
+              },
+            ],
+          },
+        }),
+      };
+    }
+    if (url === `${base}/oppenheimer/`) {
+      return {
+        body: `<btn data-url="${Buffer.from(embedUrl).toString("base64")}">سيرفر 1</btn>`,
+      };
+    }
+    if (url === embedUrl) {
+      return { body: `file: "https://cdn.test/master.m3u8"` };
+    }
+    if (url === "https://cdn.test/master.m3u8") {
+      return { body: "#EXTM3U\n#EXTINF:6,\nhttps://cdn.test/s1.ts\n" };
+    }
+    if (url === "https://cdn.test/s1.ts") return { status: 206 };
+    return null;
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(base) });
+
+  const res = await layer.resolveArabicSource({
+    sourceId: "wecima",
+    type: "movie",
+    title: "Oppenheimer",
+    originalTitle: "Oppenheimer",
+    year: 2023,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.url, "https://cdn.test/master.m3u8");
+
+  const queries = http.calls
+    .filter((call) => call.url.endsWith("/wp-admin/admin-ajax.php"))
+    .map((call) => new URLSearchParams(call.body || "").get("q"));
+  // AND-style search: a year or season-qualified query returns nothing
+  assert.ok(queries.length > 0);
+  assert.ok(queries.every((query) => !/2023|الموسم/.test(query)), queries.join(" | "));
+  assert.ok(queries.includes("Oppenheimer"));
+});
+
+// ── Mycima ──────────────────────────────────────────────────────────────────
+
+test("Mycima searches through POST /filtering/ and needs the exact episode", async () => {
+  const base = "https://mycima.directory";
+  const http = stubHttp((url, opts) => {
+    if (url === `${base}/filtering/`) {
+      const form = new URLSearchParams(opts.body || "");
+      assert.ok(form.get("keywords"));
+      return {
+        body: `<div class="BlocksHolder" id="MainFiltar">
+          <div class="GridItem"><div class="Thumb--GridItem">
+            <a href="${base}/مسلسل-باب-الحارة-13-الحلقة-31/" title="مسلسل باب الحارة 13 الحلقة 31"><strong>مسلسل باب الحارة 13 الحلقة 31</strong></a>
+          </div></div>
+          <div class="GridItem"><div class="Thumb--GridItem">
+            <a href="${base}/مسلسل-باب-الحارة-13-الحلقة-30/" title="مسلسل باب الحارة 13 الحلقة 30"><strong>مسلسل باب الحارة 13 الحلقة 30</strong></a>
+          </div></div>
+          <a href="/production/netflix/">Netflix</a>
+        </div>`,
+      };
+    }
+    if (url.includes("الحلقة-31")) {
+      return {
+        body: `<div data-watch="https://govid.live/play/=abc"></div>`,
+      };
+    }
+    if (url.startsWith("https://govid.live/")) {
+      return { body: `const videoUrl = "https://cdn.test/ep31.mp4";` };
+    }
+    if (url === "https://cdn.test/ep31.mp4") return { status: 206 };
+    return null;
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(base) });
+
+  const res = await layer.resolveArabicSource({
+    sourceId: "mycima",
+    type: "tv",
+    title: "باب الحارة",
+    originalTitle: "باب الحارة",
+    season: 13,
+    episode: 31,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.url, "https://cdn.test/ep31.mp4");
+  const posts = http.calls.filter((call) => call.method === "POST");
+  assert.ok(posts.length > 0);
+  assert.ok(posts.every((call) => call.url === `${base}/filtering/`));
+});
+
+// ── FaselHD ─────────────────────────────────────────────────────────────────
+
+test("FaselHD warms the session, throttles a 429 and uses the direct episode links", async () => {
+  const base = "https://web121012x.faselhdx.life";
+  let warmed = false;
+  let posts = 0;
+  const http = stubHttp((url) => {
+    if (url === "https://faselhd.pro/") {
+      warmed = true;
+      return { status: 200, url: `${base}/` };
+    }
+    if (url === `${base}/`) return { status: 200 };
+    if (url === `${base}/wp-admin/admin-ajax.php`) {
+      // a cold session gets a Cloudflare challenge
+      if (!warmed) return { status: 403 };
+      posts += 1;
+      if (posts === 1) return { status: 429 };
+      return {
+        body: `<a href="${base}/seasons/مسلسل-tulsa-king"><img alt="مسلسل Tulsa King"></a>`,
+      };
+    }
+    if (url.includes("/seasons/")) {
+      return {
+        body: `<a href="${base}/episodes/مسلسل-tulsa-king-الموسم-الرابع-الحلقة-1">الحلقة 1</a>
+               <a href="${base}/episodes/مسلسل-tulsa-king-الموسم-الرابع-الحلقة-2">الحلقة 2</a>
+               <script>window.location.href = '${base}/series/مسلسل-tulsa-king-الموسم-الأول'</script>`,
+      };
+    }
+    if (url.includes("/episodes/")) {
+      return { body: `<iframe src="${base}/video_player?player_token=ABC123"></iframe>` };
+    }
+    return null;
+  });
+  const domains = createDomainResolver({
+    request: http.request,
+    seeds: { faselhd: ["https://faselhd.pro"] },
+  });
+  const layer = fastLayer({ http, domains });
+
+  const res = await layer.resolveArabicSource({
+    sourceId: "faselhd",
+    type: "tv",
+    title: "Tulsa King",
+    originalTitle: "Tulsa King",
+    season: 4,
+    episode: 1,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.kind, "webview");
+  assert.equal(res.url, `${base}/video_player?player_token=ABC123`);
+  // the homepage warm-up came from the seed probe, before any POST
+  assert.equal(warmed, true);
+  assert.ok(posts >= 2, "the 429 was retried");
+  // /seasons/<slug> renders the episodes itself: no /series/ hop
+  assert.equal(http.calls.some((call) => call.url.includes("/series/")), false);
+});
+
+// ── Shahid4u ────────────────────────────────────────────────────────────────
+
+test("Shahid4u searches /?s= and reaches the requested episode through the list", async () => {
+  const base = "https://shahid4u.top";
+  const post = (n) => `${base}/مسلسل-tulsa-king-الحلقة-${n}/`;
+  const http = stubHttp((url) => {
+    if (url.startsWith(`${base}/?s=`)) {
+      return {
+        url: `${base}/search/Tulsa+King`,
+        body: `<div class="holdposts"><div class="row MediaGrid">
+          <div class="media-block"><div class="content-box">
+            <a href="${post(6)}" class="fullClick" aria-label="مسلسل Tulsa King الحلقة 6 السادسة مترجم HD"></a>
+          </div></div>
+        </div></div>`,
+      };
+    }
+    if (url === post(6)) {
+      return {
+        body: `<ul class="episodes-list">
+          <li class="active"><a href="${post(6)}" aria-label="الحلقة 6"><h5>الحلقة <span>6</span></h5></a></li>
+          <li><a href="${post(1)}" aria-label="الحلقة 1"><h5>الحلقة <span>1</span></h5></a></li>
+        </ul>
+        <ul class="servers-list"><!--  إضافة السيرفرات الديناميكية هنا --></ul>`,
+      };
+    }
+    if (url === post(1)) {
+      return { body: `<ul class="servers-list"></ul>` };
+    }
+    return null;
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(base) });
+
+  const res = await layer.resolveArabicSource({
+    sourceId: "shahid4u",
+    type: "tv",
+    title: "Tulsa King",
+    originalTitle: "Tulsa King",
+    season: 1,
+    episode: 1,
+  });
+
+  // The stream step is behind a Cloudflare interstitial today: the resolver
+  // reports it instead of opening another server.
+  assert.equal(res.ok, false);
+  assert.equal(res.error, "No playable stream found");
+  assert.ok(
+    http.calls.some((call) => decodeURIComponent(call.url) === post(1)),
+    "episode 1 was reached through the episode list",
+  );
+  assert.equal(http.calls.some((call) => call.url.includes("/search?s=")), false);
+});
+
+// ── Lodynet ─────────────────────────────────────────────────────────────────
+
+test("Lodynet searches /?s= and never falls back to the autocomplete", async () => {
+  const base = "https://lodynet.watch";
+  const http = stubHttp((url) => {
+    if (url.startsWith(`${base}/?s=`)) {
+      return {
+        url: `${base}/search/Oppenheimer`,
+        body: `<a class="SuggestionsItems" href="${base}/latest/">أحدث الحلقات</a>
+               <div id="PrimarySearchResult"></div>`,
+      };
+    }
+    return null;
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(base) });
+
+  const res = await layer.resolveArabicSource({
+    sourceId: "lodynet",
+    type: "movie",
+    title: "Oppenheimer",
+    originalTitle: "Oppenheimer",
+    year: 2023,
+  });
+
+  assert.equal(res.ok, false);
+  assert.equal(
+    http.calls.some((call) => call.url.includes("RequestSearch.php")),
+    false,
+  );
+});
+
+// ── Unknown sources ─────────────────────────────────────────────────────────
+
+test("an unknown source and a missing title are reported, not guessed", async () => {
+  const layer = fastLayer({ http: stubHttp(() => null) });
+  assert.deepEqual(await layer.resolveArabicSource({ sourceId: "nope" }), {
+    ok: false,
+    error: "Unknown source: nope",
+  });
+  assert.deepEqual(await layer.resolveArabicSource({ sourceId: "akwam" }), {
+    ok: false,
+    error: "Missing title",
+  });
+});
+
+// ── Season blocks ───────────────────────────────────────────────────────────
+
+test("a season block that names another season is never played", () => {
+  const layer = fastLayer({ http: stubHttp(() => null) });
+
+  // the site labels its only season "s12" and the request is season 1
+  assert.equal(layer.pickSeason([{ number: 12, episodes: [] }], 1), null);
+  // an unmarked single season is still usable
+  assert.deepEqual(layer.pickSeason([{ number: null, episodes: [] }], 3), {
+    number: null,
+    episodes: [],
+  });
+  assert.deepEqual(
+    layer.pickSeason([{ number: 1 }, { number: 2 }], 2),
+    { number: 2 },
+  );
+  assert.equal(layer.pickSeason([{ number: 1 }, { number: 2 }], 3), null);
+  assert.equal(layer.pickSeason([], 1), null);
+});
+
+test("a decorative anchor whose only label is its own link is not a title", () => {
+  const layer = fastLayer({ http: stubHttp(() => null) });
+  const ctx = layer.createContext({}, "site");
+  const selection = layer.select(
+    [
+      { url: "https://site.test/play", title: "https://bt.alooy tv.xyz/watch/x.html" },
+      { url: "https://site.test/1", title: "مسلسل باب الحارة" },
+    ],
+    ["باب الحارة"],
+    { type: "tv", groupByBase: true },
+    ctx,
+  );
+  assert.equal(selection.picked.url, "https://site.test/1");
+});
+
+// ── The provider's own name for a title ─────────────────────────────────────
+
+function arabicNamedAkwamHttp({ latin = false, deadLatin = false } = {}) {
+  const base = "https://akwam.ss";
+  return stubHttp((url) => {
+    if (url === `${base}/sitemap.xml`) {
+      return {
+        body: `<sitemapindex><sitemap><loc>${base}/sitemap/series-0.xml</loc></sitemap></sitemapindex>`,
+      };
+    }
+    if (url === `${base}/sitemap/series-0.xml`) {
+      return {
+        body: `<urlset>
+          <url><loc>${base}/series/77/alrafaq-الموسم-الاول</loc>
+            <image:image><image:title>الرفاق الموسم الاول</image:title></image:image></url>
+          ${
+            latin
+              ? `<url><loc>${base}/series/78/the-boys-الموسم-الاول</loc>
+            <image:image><image:title>The Boys الموسم الاول</image:title></image:image></url>`
+              : ""
+          }
+        </urlset>`,
+      };
+    }
+    if (url.includes("/series/77/")) {
+      return { body: `<a href="${base}/episode/701/alrafaq-الحلقة-1">الحلقة 1</a>` };
+    }
+    if (url.includes("/series/78/")) {
+      return { body: `<a href="${base}/episode/801/the-boys-الحلقة-1">الحلقة 1</a>` };
+    }
+    if (url.includes("/episode/701/")) {
+      return { body: `<a href="${base}/watch/9100/701/alrafaq-s01e01">مشاهدة</a>` };
+    }
+    if (url.includes("/episode/801/")) {
+      return { body: `<a href="${base}/watch/9200/801/the-boys-s01e01">مشاهدة</a>` };
+    }
+    if (url.includes("/watch/9100/")) {
+      return {
+        body: `<script type="application/ld+json">{"@type":"VideoObject","contentUrl":"https://s301d1.downet.net/download/tok/hash/The.Boys.S01E01.arabic.mp4"}</script>`,
+      };
+    }
+    if (url.includes("/watch/9200/")) {
+      return {
+        body: `<script type="application/ld+json">{"@type":"VideoObject","contentUrl":"https://s301d1.downet.net/download/tok/hash/The.Boys.S01E01.latin.mp4"}</script>`,
+      };
+    }
+    if (url.startsWith("https://s301d1.downet.net/")) {
+      return { status: deadLatin ? 404 : 206 };
+    }
+    return null;
+  });
+}
+
+test("a title the provider only knows under its own name is resolved on the second pass", async () => {
+  const http = arabicNamedAkwamHttp();
+  const layer = fastLayer({
+    http,
+    domains: fixedDomains("https://akwam.ss"),
+    cache: createCache(),
+  });
+  const args = {
+    sourceId: "akwam",
+    type: "tv",
+    title: "The Boys",
+    originalTitle: "The Boys",
+    year: 2019,
+    season: 1,
+    episode: 1,
+  };
+
+  const without = await layer.resolveArabicSource(args);
+  assert.equal(without.ok, false, "the English name matches nothing in an Arabic index");
+
+  const withAlt = await layer.resolveArabicSource({ ...args, altTitles: ["الرفاق"] });
+  assert.equal(withAlt.ok, true);
+  assert.match(withAlt.url, /The\.Boys\.S01E01\.arabic\.mp4$/);
+  assert.equal(withAlt.matched.title, "الرفاق الموسم الاول");
+});
+
+test("a dead stream is not retried under the provider's own name", async () => {
+  const http = arabicNamedAkwamHttp({ latin: true, deadLatin: true });
+  const layer = fastLayer({
+    http,
+    domains: fixedDomains("https://akwam.ss"),
+    cache: createCache(),
+  });
+  const res = await layer.resolveArabicSource({
+    sourceId: "akwam",
+    type: "tv",
+    title: "The Boys",
+    originalTitle: "The Boys",
+    altTitles: ["الرفاق"],
+    season: 1,
+    episode: 1,
+  });
+
+  assert.equal(res.ok, false);
+  // The title was there and its stream failed: a second pass would only repeat it.
+  assert.equal(http.calls.filter((call) => call.url.includes("/series/78/")).length, 1);
+  assert.equal(http.calls.filter((call) => call.url.includes("/series/77/")).length, 0);
+});
