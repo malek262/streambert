@@ -16,14 +16,29 @@ export default function Rail({ children, className = "", label }) {
   const updateEdges = useCallback(() => {
     const track = trackRef.current;
     if (!track) return;
-    setCanLeft(track.scrollLeft > 1);
-    setCanRight(track.scrollLeft + track.clientWidth < track.scrollWidth - 1);
+    // Snap padding and fractional zoom can leave a few pixels at either edge.
+    const distance = track.scrollWidth - track.clientWidth;
+    setCanLeft(distance > 8 && track.scrollLeft > 8);
+    setCanRight(distance - track.scrollLeft > 8);
   }, []);
 
   const measure = useCallback(() => {
-    updateEdges();
     const track = trackRef.current;
     if (!track) return;
+    // Fit whole posters across the viewport, including the rank's left margin.
+    const first = track.firstElementChild;
+    if (first?.matches(".rank-card, .card, .cw-card")) {
+      const style = getComputedStyle(track);
+      const gap = parseFloat(style.columnGap) || 0;
+      const width =
+        track.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight);
+      const target = parseFloat(style.getPropertyValue("--rail-target")) || 160;
+      const columns = Math.max(1, Math.round((width + gap) / (target + gap)));
+      track.style.setProperty("--rail-width", `${(width + gap) / columns - gap}px`);
+    }
+    updateEdges();
     const artwork = track.querySelector(
       ".card-poster, .rank-card__poster, .cw-card__art, .cast-avatar img",
     );
@@ -59,7 +74,9 @@ export default function Rail({ children, className = "", label }) {
     const track = trackRef.current;
     if (!track) return;
     track.scrollBy({
-      left: direction * Math.max(track.clientWidth * 0.85, 240),
+      left:
+        direction *
+        (track.clientWidth + (parseFloat(getComputedStyle(track).columnGap) || 0)),
       behavior:
         document.body.classList.contains("no-anim") ||
         window.matchMedia("(prefers-reduced-motion: reduce)").matches

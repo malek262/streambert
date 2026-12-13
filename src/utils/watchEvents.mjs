@@ -77,7 +77,7 @@ export function makeWatchEvent(item, opts = {}) {
       String(item.release_date || item.first_air_date || "").slice(0, 4) ||
       null,
     vote_average: num(item.vote_average),
-    genres: normalizeGenres(item.genres),
+    genres: normalizeGenres(item.genres?.length ? item.genres : item.genre_ids),
     season: mediaType === "tv" ? season : null,
     episode: mediaType === "tv" ? episode : null,
     episodeName: text(item.episodeName),
@@ -199,6 +199,7 @@ export function eventsToWatchedItems(events) {
     // instead of resolving the title from TMDB.
     if (!event.title) continue;
     out[eventKey(event)] = {
+      genres: event.genres || [],
       id: event.id,
       media_type: event.media_type === "tv" ? "tv" : "movie",
       title: event.title || "",

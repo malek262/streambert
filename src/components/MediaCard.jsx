@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useCallback, memo } from "react";
+import { useState, useCallback, memo } from "react";
+import CardActions from "./CardActions";
 import { useTranslation } from "react-i18next";
 import { imgUrl, isAnimeContent } from "../utils/api";
 import { isUnreleasedItem } from "../utils/dates.mjs";
@@ -6,15 +7,14 @@ import PosterGenres from "./PosterGenres";
 import {
   FilmIcon,
   TVIcon,
+  EyeIcon,
+  TrashIcon,
   WatchedIcon,
   RatingLockIcon,
   BookmarkIcon,
   BookmarkFillIcon,
 } from "./Icons";
 import { ImdbIcon, TmdbIcon } from "./BrandIcons";
-
-const MENU_WIDTH = 200;
-const MENU_ITEM_HEIGHT = 36;
 
 /**
  * Poster card.
@@ -65,21 +65,19 @@ const MediaCard = memo(function MediaCard({
       ? `tv_${item.id}_s${item.season}e${item.episode}`
       : `tv_${item.id}`
     : `movie_${item.id}`;
-  const isWatched = !!watched?.[watchedKey];
-  // A series card cannot mark a single episode, but it can show that the user
-  // already started (or finished) the show.
+  const seriesKey = `tv_${item.id}`;
+  const wholeSeries = isTV && (watchedKey === seriesKey || !!watched?.[seriesKey]);
+  const actionKey = wholeSeries ? seriesKey : watchedKey;
+  const isWatched = !!watched?.[actionKey];
   const isStarted =
     isTV &&
     !isWatched &&
     (watchedTitles
       ? watchedTitles.has(`tv_${item.id}`)
-      : Object.keys(watched || {}).some((key) =>
-          key.startsWith(`tv_${item.id}_s`),
-        ));
-  const canMarkWatched = !isTV || (item.season != null && item.episode != null);
+      : Object.keys(watched || {}).some((key) => key.startsWith(`tv_${item.id}_s`)));
+  const canMarkWatched = Boolean(isWatched ? onMarkUnwatched : onMarkWatched);
 
   const [menu, setMenu] = useState(null);
-  const menuRef = useRef(null);
   const hasMenu = canMarkWatched || !!onRemove || menuItems.length > 0;
 
   const openMenu = useCallback(
@@ -87,57 +85,17 @@ const MediaCard = memo(function MediaCard({
       if (!hasMenu) return;
       event.preventDefault();
       event.stopPropagation();
-      const rect = event.currentTarget?.getBoundingClientRect?.();
-      const x = rect ? rect.left : event.clientX;
-      const y = rect ? rect.bottom + 4 : event.clientY;
-      // Clamp inside the viewport: a card at the right or bottom edge used to
-      // open a menu that was partially off-screen.
-      const itemCount =
-        (canMarkWatched ? 1 : 0) + menuItems.length + (onRemove ? 1 : 0);
-      const height = itemCount * MENU_ITEM_HEIGHT + 12;
-      const maxX = window.innerWidth - MENU_WIDTH - 8;
-      const maxY = window.innerHeight - height - 8;
-      setMenu({
-        x: Math.max(8, Math.min(x, maxX)),
-        y: Math.max(8, Math.min(y, maxY)),
-      });
+      const trigger =
+        event.currentTarget.querySelector(".card-menu-btn") || event.currentTarget;
+      const point =
+        event.type === "contextmenu" && (event.clientX || event.clientY)
+          ? { x: event.clientX, y: event.clientY }
+          : null;
+      const keyboard = !point && event.detail === 0;
+      setMenu((previous) => (previous && !point ? null : { trigger, point, keyboard }));
     },
-    [hasMenu, canMarkWatched, menuItems.length, onRemove],
+    [hasMenu],
   );
-
-  useEffect(() => {
-    if (!menu) return undefined;
-    const close = () => setMenu(null);
-    const onKey = (event) => {
-      if (event.key === "Escape") {
-        setMenu(null);
-        return;
-      }
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-      const items = menuRef.current?.querySelectorAll(".context-menu-item");
-      if (!items?.length) return;
-      event.preventDefault();
-      const current = [...items].indexOf(document.activeElement);
-      const next =
-        event.key === "ArrowDown"
-          ? (current + 1) % items.length
-          : (current - 1 + items.length) % items.length;
-      items[next]?.focus();
-    };
-    window.addEventListener("click", close);
-    window.addEventListener("contextmenu", close);
-    window.addEventListener("keydown", onKey);
-    // Focus the first entry so the menu is usable from the keyboard.
-    const raf = requestAnimationFrame(() => {
-      menuRef.current?.querySelector(".context-menu-item")?.focus();
-    });
-    return () => {
-      window.removeEventListener("click", close);
-      window.removeEventListener("contextmenu", close);
-      window.removeEventListener("keydown", onKey);
-      cancelAnimationFrame(raf);
-    };
-  }, [menu]);
 
   const activate = useCallback(() => onClick?.(), [onClick]);
 
@@ -205,32 +163,32 @@ const MediaCard = memo(function MediaCard({
             </div>
           )}
 
-          {ratingSource && (
-            <div
-              className={`card-rating card-rating--${ratingSource}`}
-              title={
-                ratingSource === "imdb"
-                  ? t("mediaCard.imdbRating", { rating: ratingValue.toFixed(1) })
-                  : t("mediaCard.tmdbRating", { rating: ratingValue.toFixed(1) })
-              }
-            >
-              {ratingSource === "imdb" ? (
-                <ImdbIcon height={13} />
-              ) : (
-                <TmdbIcon height={13} />
-              )}
-              <span className="card-rating__value">{ratingValue.toFixed(1)}</span>
-            </div>
-          )}
+          <div className="poster-caption">
+            {ratingSource && (
+              <div
+                className={`card-rating card-rating--${ratingSource}`}
+                title={
+                  ratingSource === "imdb"
+                    ? t("mediaCard.imdbRating", { rating: ratingValue.toFixed(1) })
+                    : t("mediaCard.tmdbRating", { rating: ratingValue.toFixed(1) })
+                }
+              >
+                {ratingSource === "imdb" ? (
+                  <ImdbIcon height={13} />
+                ) : (
+                  <TmdbIcon height={13} />
+                )}
+                <span className="card-rating__value">{ratingValue.toFixed(1)}</span>
+              </div>
+            )}
 
-          {!isUnreleased && <PosterGenres item={item} />}
+            {!isUnreleased && <PosterGenres item={item} />}
+          </div>
           {onToggleSave && !isUnreleased && (
             <button
               type="button"
               className={`card-save-btn${isSaved ? " card-save-btn--on" : ""}`}
-              aria-label={
-                isSaved ? t("movie.saved") : t("movie.save")
-              }
+              aria-label={isSaved ? t("movie.saved") : t("movie.save")}
               title={isSaved ? t("movie.saved") : t("movie.save")}
               aria-pressed={isSaved}
               onClick={(event) => {
@@ -247,7 +205,6 @@ const MediaCard = memo(function MediaCard({
               type="button"
               className="card-menu-btn"
               aria-label={t("mediaCard.moreActions")}
-              title={t("mediaCard.moreActions")}
               aria-haspopup="menu"
               aria-expanded={!!menu}
               onClick={openMenu}
@@ -274,36 +231,31 @@ const MediaCard = memo(function MediaCard({
       </div>
 
       {menu && (
-        <div
-          ref={menuRef}
-          className="context-menu"
-          role="menu"
-          aria-label={t("mediaCard.moreActions")}
-          style={{ top: menu.y, left: menu.x }}
-          onClick={(event) => event.stopPropagation()}
-        >
+        <CardActions anchor={menu} close={setMenu} label={t("mediaCard.moreActions")}>
           {canMarkWatched &&
             (isWatched ? (
               <button
                 className="context-menu-item"
                 role="menuitem"
                 onClick={() => {
-                  onMarkUnwatched?.(watchedKey);
+                  onMarkUnwatched?.(actionKey);
                   setMenu(null);
                 }}
               >
-                {t("mediaCard.markUnwatched")}
+                <EyeIcon />
+                {t(wholeSeries ? "mediaCard.undoSeries" : "mediaCard.markUnwatched")}
               </button>
             ) : (
               <button
                 className="context-menu-item"
                 role="menuitem"
                 onClick={() => {
-                  onMarkWatched?.(watchedKey, item);
+                  onMarkWatched?.(actionKey, item);
                   setMenu(null);
                 }}
               >
-                {t("mediaCard.markWatched")}
+                <WatchedIcon size={17} />
+                {t(wholeSeries ? "mediaCard.markSeries" : "mediaCard.markWatched")}
               </button>
             ))}
           {menuItems.map((entry) => (
@@ -316,6 +268,17 @@ const MediaCard = memo(function MediaCard({
                 setMenu(null);
               }}
             >
+              {entry.label === t("mediaCard.hideFromHome") && (
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  aria-hidden="true"
+                >
+                  <path d="M3 3l18 18M9 5c5-2 10 2 13 7l-3 4M6 6l-4 6c4 6 9 8 15 5M10 10a3 3 0 004 4" />
+                </svg>
+              )}
               {entry.label}
             </button>
           ))}
@@ -328,10 +291,11 @@ const MediaCard = memo(function MediaCard({
                 setMenu(null);
               }}
             >
+              <TrashIcon />
               {removeLabel || t("mediaCard.removeFromContinue")}
             </button>
           )}
-        </div>
+        </CardActions>
       )}
     </>
   );

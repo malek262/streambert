@@ -67,10 +67,18 @@ async function verifyControls() {
       const bounds = selector => rail.querySelector(selector).getBoundingClientRect();
       const arrow = bounds('.rail-arrow--right');
       const poster = bounds('.card-poster, .rank-card__poster');
+      const edge = bounds('.rail-track').right;
+      for (const card of rail.querySelector('.rail-track').children) {
+        const rect = card.getBoundingClientRect();
+        if (rect.left < edge - 1 && rect.right > edge + 1) throw new Error('Partial poster at rest');
+      }
       if (arrow.left < bounds('.rail-track').right || arrow.right > innerWidth ||
           Math.abs(arrow.top + arrow.height / 2 - poster.top - poster.height / 2) > 3 ||
           getComputedStyle(rail.querySelector('.rail-arrow')).opacity !== '1') throw new Error('Rail navigation overlaps or is hidden');
-      if (bounds('.card-rating').top > poster.top + 15 || bounds('.poster-genres').bottom > poster.bottom + 1) throw new Error('Poster overlay outside artwork');
+      if (rail.querySelector('.rail-arrow--left')) throw new Error('Back arrow at start');
+      const score = bounds('.card-rating');
+      const genres = bounds('.poster-genres');
+      if (score.top < poster.top + poster.height / 2 || score.bottom > genres.top || genres.bottom > poster.bottom + 1) throw new Error('Incorrect poster stacking');
     }
     document.querySelector('.saved-thumb__remove').click();
     await frame();
@@ -87,6 +95,32 @@ async function verifyControls() {
     document.querySelector('.rail-arrow--right').click();
     await frame();
     if (!document.querySelector('.rail-track').scrollLeft) throw new Error('Arrow did not scroll');
+    const logos = document.querySelectorAll('.provider-row img');
+    if (logos.length !== 2 || logos[0].src !== logos[1].src) throw new Error('Inconsistent Netflix logo');
+    const actions = document.querySelectorAll('.card-menu-btn');
+    const open = async index => {
+      actions[index].click();
+      await frame();
+      const button = actions[index].getBoundingClientRect();
+      const menus = document.querySelectorAll('.card-actions');
+      if (menus.length !== 1) throw new Error('Expected a single card menu');
+      const rect = menus[0].getBoundingClientRect();
+      if (Math.abs(rect.top - button.bottom) > 10 || rect.left > button.right || rect.right < button.left) throw new Error('Card menu not anchored');
+      return menus[0];
+    };
+    await open(0);
+    const menu = await open(1);
+    if (!menu.textContent.includes('Mark entire series')) throw new Error('Series action missing');
+    menu.querySelector('button').click();
+    await frame();
+    const card = actions[1].closest('.card');
+    if (!card.querySelector('.watched-mark')) throw new Error('Series check missing');
+    if (card.querySelector('.card-watched-badge').getBoundingClientRect().right >= actions[1].getBoundingClientRect().left) throw new Error('Check obscures actions');
+    await open(1);
+    document.body.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, pointerType:'mouse'}));
+    await new Promise(resolve => setTimeout(resolve, 300));
+    if (document.querySelector('.card-actions')) throw new Error('Menu stuck after pointer exit');
+    await open(2);
   })()`);
   fs.writeFileSync(
     "screenshots/discovery/Shelves.png",

@@ -1551,10 +1551,16 @@ export default function TVPage({
   // ── Season watched helpers ─────────────────────────────────────────────────
   // Memoized map: seasonNum → "all" | "some" | "none"
   // Recomputed only when watched/seasons change, not on every render.
+  const seriesKey = `tv_${item.id}`;
+  const seriesWatched = !!watched?.[seriesKey];
   const seasonWatchedMap = useMemo(() => {
     const map = {};
     for (const s of seasons) {
       const num = s.season_number;
+      if (seriesWatched && !isUnreleased(s.air_date)) {
+        map[num] = "all";
+        continue;
+      }
       const count =
         num === selectedSeason
           ? currentSeasonEpisodes.length || s.episode_count || 0
@@ -1577,7 +1583,7 @@ export default function TVPage({
       }
     }
     return map;
-  }, [seasons, selectedSeason, currentSeasonEpisodes, watched, item.id]);
+  }, [seasons, selectedSeason, currentSeasonEpisodes, watched, item.id, seriesWatched]);
 
   const isSeasonWatched = useCallback(
     (seasonNum) => seasonWatchedMap[seasonNum] === "all",
@@ -2415,7 +2421,7 @@ export default function TVPage({
     : title;
 
   const currentEpWatched = currentProgressKey
-    ? !!watched?.[currentProgressKey]
+    ? seriesWatched || !!watched?.[currentProgressKey]
     : false;
 
   return (
@@ -2564,9 +2570,9 @@ export default function TVPage({
                   <button
                     className="btn btn-ghost watched-btn"
                     style={{ marginLeft: "auto" }}
-                    onClick={() => onMarkUnwatched?.(currentProgressKey)}
+                    onClick={() => onMarkUnwatched?.(seriesWatched ? seriesKey : currentProgressKey)}
                   >
-                    <WatchedIcon size={14} /> {t("tv.player.watched")}
+                    <WatchedIcon size={14} /> {t(seriesWatched ? "mediaCard.undoSeries" : "tv.player.watched")}
                   </button>
                 ) : (
                   <button
@@ -3467,7 +3473,7 @@ export default function TVPage({
                         itemId={item.id}
                         selectedSeason={selectedSeason}
                         epPct={progress[pk] || 0}
-                        epWatched={!!watched?.[pk]}
+                        epWatched={!isUnreleased(ep.air_date) && (seriesWatched || !!watched?.[pk])}
                         playing={playing}
                         selectedEpNumber={selectedEp?.episode_number}
                         downloadsByEpisodeKey={downloadsByEpisodeKey}
@@ -3514,10 +3520,10 @@ export default function TVPage({
         <ContextMenu
           x={epMenu.x}
           y={epMenu.y}
-          isWatched={!!watched?.[epMenu.pk]}
+          isWatched={seriesWatched || !!watched?.[epMenu.pk]}
           hasProgress={(progress?.[epMenu.pk] ?? 0) > 0}
           watchedLabel={t("tv.contextMenu.markWatched")}
-          unwatchedLabel={t("tv.contextMenu.markUnwatched")}
+          unwatchedLabel={t(seriesWatched ? "mediaCard.undoSeries" : "tv.contextMenu.markUnwatched")}
           onMarkWatched={() =>
             onMarkWatched?.(epMenu.pk, {
               ...details,
@@ -3527,7 +3533,7 @@ export default function TVPage({
               episodeName: epMenu.episodeName,
             })
           }
-          onMarkUnwatched={() => onMarkUnwatched?.(epMenu.pk)}
+          onMarkUnwatched={() => onMarkUnwatched?.(seriesWatched ? seriesKey : epMenu.pk)}
           onMarkNotStarted={() => {
             onMarkUnwatched?.(epMenu.pk);
             saveProgress?.(epMenu.pk, 0);
@@ -3543,9 +3549,9 @@ export default function TVPage({
           y={seasonMenu.y}
           isWatched={isSeasonWatched(seasonMenu.seasonNum)}
           watchedLabel={t("tv.contextMenu.markSeasonWatched")}
-          unwatchedLabel={t("tv.contextMenu.markSeasonUnwatched")}
+          unwatchedLabel={t(seriesWatched ? "mediaCard.undoSeries" : "tv.contextMenu.markSeasonUnwatched")}
           onMarkWatched={() => markSeasonWatched(seasonMenu.seasonNum)}
-          onMarkUnwatched={() => markSeasonUnwatched(seasonMenu.seasonNum)}
+          onMarkUnwatched={() => seriesWatched ? onMarkUnwatched?.(seriesKey) : markSeasonUnwatched(seasonMenu.seasonNum)}
           onClose={() => setSeasonMenu(null)}
         />
       )}

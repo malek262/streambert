@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizeProviderName } from "../src/utils/providerNames.mjs";
+import { normalizeProviderName, providerBrand } from "../src/utils/providerNames.mjs";
+
+test("provider and network variants use a common brand without conflating add-ons", () => {
+  assert.equal(providerBrand("Netflix Standard with Ads"), "netflix");
+  assert.equal(providerBrand("Apple TV+"), providerBrand("Apple TV Plus"));
+  assert.equal(providerBrand("Amazon Prime Video"), providerBrand("Prime Video"));
+  assert.notEqual(providerBrand("HBO"), providerBrand("HBO Max"));
+});
 
 test("ad-supported and channel variants collapse to their brand", () => {
   assert.equal(normalizeProviderName("Netflix Standard with Ads"), "Netflix");

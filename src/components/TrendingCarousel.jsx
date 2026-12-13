@@ -115,13 +115,15 @@ const CarouselSlot = memo(function CarouselSlot({
           </div>
         )}
 
-        {isCenter && !isUnreleased && <PosterGenres item={item} />}
+        <div className="poster-caption">
         {isCenter && (imdbRating > 0 || item.vote_average > 0) && (
           <div className="card-rating">
             {imdbRating > 0 ? <ImdbIcon height={13} /> : <TmdbIcon height={13} />}
             <span className="card-rating__value">{Number(imdbRating > 0 ? imdbRating : item.vote_average).toFixed(1)}</span>
           </div>
         )}
+        {isCenter && !isUnreleased && <PosterGenres item={item} />}
+        </div>
         {isCenter && (
           <div className="carousel-badge-wrap">
             <RatingBadge cert={ageRating} restricted={restricted} />

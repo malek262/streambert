@@ -18,6 +18,8 @@ export default function PersonPage({
   onSelect,
   onBack,
   watched,
+  onMarkWatched,
+  onMarkUnwatched,
   rowFilterSets,
   hideWatchedMode,
 }) {
@@ -135,6 +137,8 @@ export default function PersonPage({
                 key={`${item.media_type}_${item.id}`}
                 item={item}
                 watched={watched}
+                onMarkWatched={onMarkWatched}
+                onMarkUnwatched={onMarkUnwatched}
                 onClick={() => onSelect(item)}
                 meta={[
                   (item.release_date || item.first_air_date || "").slice(0, 4),
@@ -157,6 +161,8 @@ export default function PersonPage({
                 key={`${item.media_type}_${item.id}`}
                 item={item}
                 watched={watched}
+                onMarkWatched={onMarkWatched}
+                onMarkUnwatched={onMarkUnwatched}
                 onClick={() => onSelect(item)}
                 meta={[
                   (item.release_date || item.first_air_date || "").slice(0, 4),

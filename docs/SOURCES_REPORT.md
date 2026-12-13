@@ -1,5 +1,8 @@
 # Streambert — streaming sources: how each one is reached and played
 
+Network and provider artwork share a renderer. Netflix uses a bundled full
+wordmark. Other brands reuse the first working image in the session.
+
 Poster overlays reuse the existing rating and genre metadata. IMDb takes
 precedence when available; the TMDB fallback carries its own mark.
 

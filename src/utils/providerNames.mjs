@@ -14,3 +14,13 @@ export function normalizeProviderName(name) {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+export function providerBrand(name) {
+  const key = normalizeProviderName(name)
+    .toLowerCase()
+    .replace(/\+/g, "plus")
+    .replace(/[\s.-]+/g, "");
+  if (key === "amazonprimevideo") return "primevideo";
+  if (key === "netflixstandard" || key === "netflixbasic") return "netflix";
+  return key;
+}

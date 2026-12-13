@@ -300,13 +300,15 @@ export function RankedShelf({ items, title, ratingsMap, mdblistRatings, onSelect
                 ) : (
                   <span className="rank-card__placeholder">{name}</span>
                 )}
-                {value > 0 && (
-                  <span className="card-rating">
-                    {imdb > 0 ? <ImdbIcon height={13} /> : <TmdbIcon height={13} />}
-                    <span className="card-rating__value">{value.toFixed(1)}</span>
-                  </span>
-                )}
-                <PosterGenres item={item} />
+                <span className="poster-caption">
+                  {value > 0 && (
+                    <span className="card-rating">
+                      {imdb > 0 ? <ImdbIcon height={13} /> : <TmdbIcon height={13} />}
+                      <span className="card-rating__value">{value.toFixed(1)}</span>
+                    </span>
+                  )}
+                  <PosterGenres item={item} />
+                </span>
                 {rating?.cert && <span className="rank-card__cert">{rating.cert}</span>}
               </span>
               <span className="rank-card__title" title={name}>

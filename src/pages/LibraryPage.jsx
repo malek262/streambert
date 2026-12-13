@@ -224,6 +224,7 @@ export default function LibraryPage({
           id: group.id,
           media_type: group.media_type,
           title: group.title,
+          genres: group.genres,
           poster_path: group.poster_path,
           backdrop_path: group.backdrop_path,
           release_date: isSeries ? undefined : group.year ? `${group.year}-01-01` : undefined,
@@ -263,7 +264,7 @@ export default function LibraryPage({
     const meta = [
       group.year,
       isSeries ? t("common.series") : t("common.movie"),
-      isSeries
+      isSeries && group.episodeCount > 0 && !watched[group.key]
         ? t("library.episodesWatched", { count: group.episodeCount })
         : null,
       isSeries && group.lastSeason != null && group.lastEpisode != null
@@ -292,6 +293,7 @@ export default function LibraryPage({
           id: group.id,
           media_type: group.media_type,
           title: group.title || t("library.untitled"),
+          genres: group.genres || backfilledGenres[group.key],
           poster_path: group.poster_path,
           backdrop_path: group.backdrop_path,
           release_date: !isSeries && group.year ? `${group.year}-01-01` : undefined,

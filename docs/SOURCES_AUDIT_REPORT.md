@@ -1,5 +1,8 @@
 # Streambert — Independent Audit of the Source Layer (Global + Arabic)
 
+Artwork normalization uses brand names rather than equating network IDs with
+provider IDs. Availability queries retain the selected region and service IDs.
+
 Poster genres use existing title data, including saved genre IDs. Sidebar
 visibility is a local watchlist attribute and does not affect source selection.
 

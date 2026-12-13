@@ -74,9 +74,10 @@ export function groupWatched(watched = {}, records = {}, history = []) {
       groups.set(mediaKey, group);
     }
     group.keys.push(key);
-    group.episodeCount += 1;
+    if (parsed.episode != null) group.episodeCount += 1;
 
     if (source) {
+      if (source.genres?.length && !group.genres?.length) group.genres = source.genres;
       group.needsMeta = false;
       if (!group.title && (source.title || source.name)) {
         group.title = source.title || source.name;

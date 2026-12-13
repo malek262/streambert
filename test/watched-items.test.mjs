@@ -22,6 +22,11 @@ test("watched keys are parsed into type, id and episode", () => {
   assert.equal(parseWatchedKey(""), null);
 });
 
+test("a whole-series mark does not count as a fictional episode", () => {
+  const [group] = groupWatched({tv_45: true, tv_45_s1e2: true});
+  assert.equal(group.episodeCount, 1);
+});
+
 test("a series folds its watched episodes into one title", () => {
   const watched = { tv_45_s1e1: true, tv_45_s1e2: true, tv_45_s2e1: true, movie_7: true };
   const records = {

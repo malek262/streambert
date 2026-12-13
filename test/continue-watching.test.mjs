@@ -13,6 +13,13 @@ const seasons = [
 ];
 const counts = { tv_45: seasons };
 
+test("a whole-series mark suppresses stale episode resumes without destroying progress", () => {
+  const history = [{ id: 45, media_type: "tv", season: 1, episode: 2 }];
+  const progress = { tv_45_s1e2: 38 };
+  assert.deepEqual(buildContinueRows({ history, progress, watched: { tv_45: true } }), []);
+  assert.equal(buildContinueRows({ history, progress })[0]._kind, "resume");
+});
+
 const row = (season, episode, watchedAt = 1) => ({
   id: 45,
   media_type: "tv",

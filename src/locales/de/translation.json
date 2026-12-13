@@ -990,6 +990,8 @@
     }
   },
   "mediaCard": {
+    "markSeries": "Ganze Serie als gesehen markieren",
+    "undoSeries": "Serienmarkierung aufheben",
     "noImage": "",
     "unreleased": "",
     "markWatched": "",

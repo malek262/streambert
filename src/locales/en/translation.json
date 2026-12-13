@@ -1136,10 +1136,12 @@
     "listTotal": "{{count}} titles in this list"
   },
   "mediaCard": {
+    "markSeries": "Mark entire series as watched",
+    "undoSeries": "Undo series mark",
     "noImage": "No Image",
     "unreleased": "🔒 Unreleased",
-    "markWatched": "✓ Mark as Watched",
-    "markUnwatched": "↩ Mark as Unwatched",
+    "markWatched": "Mark as watched",
+    "markUnwatched": "Mark as unwatched",
     "imdbRating": "IMDb {{rating}}",
     "tmdbRating": "TMDB {{rating}}",
     "removeFromContinue": "Remove from Continue Watching",

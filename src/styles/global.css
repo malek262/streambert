@@ -56,6 +56,7 @@
     --surface3: #222222;
     --border: #2a2a2a;
     --red: #e50914;
+    --watched: #53d6a0;
     --red2: #ff1a24;
     --red-dim: color-mix(in srgb, var(--red) 15%, transparent);
     --red-glow: 0 0 30px color-mix(in srgb, var(--red) 30%, transparent);
@@ -302,6 +303,7 @@ body,
 }
 
 .saved-thumb__open {
+    padding: 0;
     display: block;
     border: 0;
     background: none;
@@ -618,20 +620,14 @@ body,
     z-index: 4;
     width: 34px;
     height: 52px;
-    background: color-mix(in srgb, var(--surface) 82%, transparent);
-    border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
-    border-radius: var(--radius-xl);
+    background: none;
+    border: none;
     color: var(--text);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: background var(--dur-base);
-}
-
-.hero-arrow:hover {
-    background: var(--red);
-    color: #fff;
+    filter: drop-shadow(0 1px 5px #0009);
 }
 
 .hero-arrow--left {
@@ -876,9 +872,7 @@ body.compact-mode .card-title {
 body.compact-mode .card-year {
     font-size: 10px;
 }
-body.compact-mode .rail-track > .card {
-    width: 120px;
-}
+body.compact-mode .rail-track:has(> .card) { --rail-target: 132px; }
 
 @media (prefers-reduced-motion: reduce) {
     *,
@@ -977,17 +971,25 @@ body.no-anim *::after {
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.poster-genres {
+.poster-caption {
     position: absolute;
     inset: auto 0 0;
     z-index: 2;
+    display: grid;
+    justify-items: start;
+    gap: 5px;
+    padding: 42px 10px 11px;
+    background: linear-gradient(transparent, #0006 36%, #000e);
+    pointer-events: none;
+}
+.poster-caption:empty { display: none; }
+.poster-genres {
     display: flex;
-    flex-wrap: wrap;
+    max-width: 100%;
+    min-width: 0;
     align-items: center;
     gap: 3px 7px;
-    padding: 38px 10px 11px;
     color: #fff;
-    background: linear-gradient(transparent, #0006 38%, #000d);
     font-size: .75rem;
     font-weight: 500;
     line-height: 1.3;
@@ -2101,11 +2103,12 @@ body.no-anim *::after {
 
 /* Continue Watching cards in a rail have a fixed width, so one card can never
    span the whole row and two cards look balanced. */
+.rail-track:has(> .cw-card) { --rail-target: 300px; }
 .rail-track > .cw-card {
-    flex: 0 0 300px;
-    width: 300px;
+    flex: 0 0 var(--rail-width, 300px);
+    width: var(--rail-width, 300px);
     min-width: 0;
-    max-width: 300px;
+    max-width: none;
 }
 
 /* A row that has not been fetched yet: keeps the page height stable. */
@@ -2819,8 +2822,8 @@ kbd {
 /* ── Watched badge on poster cards ─────────────────────────────────────── */
 .card-watched-badge {
     position: absolute;
-    top: 38px;
-    right: 6px;
+    top: 6px;
+    left: 6px;
     z-index: 4;
     line-height: 0;
     border-radius: 50%;
@@ -2880,7 +2883,20 @@ kbd {
     background: rgba(72, 199, 116, 0.1) !important;
 }
 
-.episode-card.ep-watched:not(.playing, :hover) .episode-thumb img { opacity: .72; }
+.episode-card.ep-watched:not(.playing) {
+    border-color: color-mix(in srgb, var(--watched) 34%, var(--border));
+    background: linear-gradient(105deg, color-mix(in srgb, var(--watched) 10%, var(--surface)), var(--surface) 92%);
+}
+.episode-card.ep-watched:not(.playing):is(:hover, :focus-visible) {
+    border-color: color-mix(in srgb, var(--watched) 74%, var(--border));
+    background: color-mix(in srgb, var(--watched) 12%, var(--surface));
+}
+.episode-card.ep-watched .episode-num, .season-btn.season-watched:not(.active) {
+    color: color-mix(in srgb, var(--watched) 70%, var(--text));
+}
+.episode-card.ep-watched .watched-mark { width: 17px; height: 17px; }
+.season-btn.season-watched { border-color: color-mix(in srgb, var(--watched) 45%, var(--border)); }
+.season-btn.season-watched.active { background: #186446; }
 
 /* ── Right-click context menu ───────────────────────────────────────────── */
 .context-menu {
@@ -2926,6 +2942,23 @@ kbd {
 .context-menu-item:hover {
     background: color-mix(in srgb, var(--text) 8%, transparent);
 }
+.context-menu.card-actions {
+    width: max-content;
+    max-width: min(300px, calc(100vw - 16px));
+    max-height: calc(100vh - 16px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-radius: 12px;
+    padding: 5px;
+    background: color-mix(in srgb, var(--surface2) 96%, transparent);
+    border-color: color-mix(in srgb, var(--text) 15%, transparent);
+    box-shadow: 0 12px 42px #0007, 0 2px 6px #0004;
+    backdrop-filter: blur(14px);
+}
+.card-actions .context-menu-item { padding: 11px 12px; gap: 10px; font-weight: 500; border-radius: 7px; }
+.card-actions .context-menu-item:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--text) 10%, transparent); outline-offset: -1px; }
+.card-actions .context-menu-item svg { width: 17px; height: 17px; flex: none; }
+.card-menu-btn[aria-expanded="true"] { opacity: 1; background: var(--red); }
 
 .saved-thumb.drag-over {
     outline: 2px solid var(--red);
@@ -4613,8 +4646,8 @@ kbd {
     top: 50%;
     transform: translateY(-50%);
     z-index: 20;
-    background: color-mix(in srgb, var(--bg) 80%, transparent);
-    border: 1px solid var(--border);
+    background: none;
+    border: none;
     color: var(--text);
     width: 34px;
     height: 48px;
@@ -4627,14 +4660,7 @@ kbd {
         background 0.18s,
         border-color 0.18s,
         color 0.18s;
-    backdrop-filter: blur(4px);
     padding: 0;
-}
-
-.carousel-btn:hover {
-    background: var(--red);
-    border-color: var(--red);
-    color: #fff;
 }
 
 .carousel-btn--left {
@@ -5072,7 +5098,7 @@ html[data-win-titlebar][data-maximized] .main {
 }
 
 .rail-track > .card {
-    width: 160px;
+    width: var(--rail-width, 160px);
 }
 
 .rail-arrow {
@@ -5081,10 +5107,9 @@ html[data-win-titlebar][data-maximized] .main {
     transform: translateY(-50%);
     width: calc(var(--rail-lane) - 8px);
     height: 52px;
-    background: var(--surface2);
-    border-radius: var(--radius-xl);
+    background: none;
     z-index: 5;
-    border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
+    border: none;
     color: var(--text);
     display: flex;
     align-items: center;
@@ -5101,10 +5126,16 @@ html[data-win-titlebar][data-maximized] .main {
     left: calc(100% + 4px);
 }
 
-.rail-arrow:is(:hover, :focus-visible) {
-    background: var(--red);
-    border-color: var(--red2);
-    color: #fff;
+:is(.rail-arrow, .hero-arrow, .carousel-btn) svg {
+    width: 32px;
+    height: 32px;
+    stroke-width: 1.65;
+    opacity: .8;
+    transition: transform var(--dur-base) var(--ease), opacity var(--dur-base);
+}
+:is(.rail-arrow, .hero-arrow, .carousel-btn):is(:hover, :focus-visible) svg {
+    opacity: 1;
+    transform: scale(1.16);
 }
 
 /* ── Card rating ────────────────────────────────────────────────────────── */
@@ -5153,12 +5184,7 @@ html[data-win-titlebar][data-maximized] .main {
 }
 
 .card-rating {
-    position: absolute;
-    left: 7px;
-    top: 7px;
-    border-radius: 6px;
-    padding: 5px 7px;
-    background: rgb(6 6 7 / 80%);
+    line-height: 1;
     z-index: 3;
     display: inline-flex;
     align-items: center;
@@ -5849,7 +5875,7 @@ html[data-win-titlebar][data-maximized] .main {
 /* ── Top 10 ranked row ───────────────────────────────────────────────────── */
 /* Top ten: a two-digit rank bridges the left margin and the poster. */
 .rail-track > .rank-card {
-    --art: clamp(155px, 12vw, 208px);
+    --art: calc(var(--rail-width, 224px) / 1.28);
     isolation: isolate;
     flex: 0 0 auto;
     display: grid;
@@ -5895,6 +5921,8 @@ html[data-win-titlebar][data-maximized] .main {
 }
 
 .rail--ranked .rail-track {
+    --rail-target: 224px;
+    scroll-padding-inline: 4px;
     gap: clamp(14px, 1.6vw, 30px);
     padding: 10px 4px;
 }

@@ -972,16 +972,20 @@ the host keyboard shortcuts paused and seeked the guest.
   context. Shared cards resolve up to two genres from existing metadata.
 - Detail pages use a common backdrop treatment and a compact vote breakdown.
   Provider marks preserve their aspect ratios; missing artwork falls back to
-  a name. Watched episodes use a check instead of a green frame.
+  a name. Watched episodes use a green check and a low-contrast green tint.
 - Settings menus accept keyboard navigation. The Linux quality job renders
   the actual discovery controls in an isolated Electron fixture and captures
   country, runtime and calendar states without account credentials.
 
 **Poster and navigation follow-up.** Top 10 uses two-digit ranks. Ratings sit
-above the artwork at the left and genres sit inside its bottom edge. Available
+above genres at the bottom left, with watched marks at the top left. Available
 rail arrows occupy the gutters. The shared page scroller resets on route changes.
 The sidebar close button hides a shortcut; Watchlist → Add to sidebar restores it.
 Reordering visible shortcuts preserves hidden watchlist entries.
+
+Card actions render outside paint-contained grids, anchored to the trigger.
+A whole-series mark suppresses resumes until undone and preserves episode
+progress. It does not insert a placeholder episode into History.
 
 ### 11.9 Hero composition and autoplay clock
 

@@ -140,14 +140,14 @@ export const WatchedIcon = ({ size = 22 }) => (
       cx="12"
       cy="12"
       r="11"
-      fill="var(--surface)"
-      stroke="var(--text2)"
+      fill="var(--watched, #53d6a0)"
+      stroke="#0b3628"
       strokeWidth="1.5"
     />
     <path
       d="M6.5 12.5l3.5 3.5 7-7"
-      stroke="var(--text)"
-      strokeWidth="2.2"
+      stroke="#062c1d"
+      strokeWidth="2.5"
       strokeLinecap="round"
       strokeLinejoin="round"
     />

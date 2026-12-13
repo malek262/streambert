@@ -160,7 +160,7 @@ export function buildContinueRows({
 
   const out = [];
   for (const [mediaKey, rows] of byTitle) {
-    if (dismissed?.[mediaKey]) continue;
+    if (dismissed?.[mediaKey] || watched[mediaKey]) continue;
     rows.sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0));
 
     const isEpisode = (row) =>

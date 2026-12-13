@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { normalizeProviderName } from "./providerNames.mjs";
+import { normalizeProviderName, providerBrand } from "./providerNames.mjs";
 import { tmdbFetch } from "./api";
 import { getRatingCountry } from "./ageRating";
 import { storage } from "./storage";
@@ -67,8 +67,9 @@ function uniqueBrands(entries) {
   const out = [];
   for (const entry of entries) {
     const logo = toLogo(entry);
-    if (!logo.name || seen.has(logo.name.toLowerCase())) continue;
-    seen.add(logo.name.toLowerCase());
+    const brand = providerBrand(logo.name);
+    if (!brand || seen.has(brand)) continue;
+    seen.add(brand);
     out.push(logo);
     if (out.length >= MAX_LOGOS) break;
   }

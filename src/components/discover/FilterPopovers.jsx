@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { imgUrl, tmdbFetch } from "../../utils/api";
+import { tmdbFetch } from "../../utils/api";
+import ProviderMark from "../ProviderMark";
 import { localDate, localDaysAgo } from "../../utils/dates.mjs";
 import { rangeFill } from "../../utils/visualControls.mjs";
 import DateRangePicker from "../DateRangePicker";
@@ -340,9 +341,7 @@ export function ChoicePopover({
             <span className="db-option__check">
               {current === option.value ? "✓" : ""}
             </span>
-            {logos[option.value] && <img className="db-network-logo" alt=""
-              src={imgUrl(logos[option.value], "w185")} loading="lazy"
-              onError={event => { event.currentTarget.hidden = true; }} />}
+            {valueKey === "network" && <ProviderMark withLabel name={option.label} logo={logos[option.value]} />}
             {option.label}
           </button>
         ))}
@@ -528,8 +527,7 @@ export function ProvidersPopover({
               onClick={() => toggle(id)}
             >
               <span className="db-option__check">{checked ? "✓" : ""}</span>
-              {provider.logo_path && <img className="db-provider-logo" src={imgUrl(provider.logo_path, "w92")}
-                loading="lazy" alt="" onError={event => { event.currentTarget.hidden = true; }} />}
+              <ProviderMark withLabel name={provider.provider_name} logo={provider.logo_path} />
               {provider.provider_name}
             </button>
           );

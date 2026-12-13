@@ -1098,6 +1098,13 @@ export default function App() {
     (key, item = null, opts = {}) => {
       const source = opts.source || EVENT_SOURCE.MARKED;
       commitEvents((previous) => {
+        // A series mark is not a play event or a synthetic episode in season 0.
+        if (/^tv_\d+$/.test(key)) {
+          const event = makeWatchEvent({ ...item, ...parseWatchedKey(key) }, {
+            source, watched: true, history: false,
+          });
+          return upsertWatchEvent(previous, event);
+        }
         const existing = previous.find((event) => eventKey(event) === key);
         if (existing) {
           const updated = item
@@ -1289,10 +1296,13 @@ export default function App() {
     [handleSelectResult],
   );
 
-  // Memoized, avoids re-mapping on every download-progress event
+  // A library sort must never override the order of dragged shortcuts.
+  const manualList = useMemo(
+    () => orderWithShortcuts(saved, savedOrder).map(key => saved[key]),
+    [saved, savedOrder],
+  );
   const savedList = useMemo(() => {
-    const orderedKeys = orderWithShortcuts(saved, savedOrder);
-    const list = orderedKeys.map((k) => saved[k]).filter(Boolean);
+    const list = manualList;
     if (librarySort === "title")
       return [...list].sort((a, b) =>
         (a.title || "").localeCompare(b.title || ""),
@@ -1315,9 +1325,9 @@ export default function App() {
         (b.year || "").localeCompare(a.year || ""),
       );
     return list;
-  }, [saved, savedOrder, librarySort]);
+  }, [manualList, librarySort]);
 
-  const shortcuts = useMemo(() => savedList.filter(item => !item.sidebarHidden), [savedList]);
+  const shortcuts = useMemo(() => manualList.filter(item => !item.sidebarHidden), [manualList]);
   const handleReorderSaved = useCallback((visibleOrder) => {
     const newOrder = orderWithShortcuts(saved, savedOrder, visibleOrder);
     setSavedOrder(newOrder);
@@ -1550,6 +1560,8 @@ export default function App() {
               <PersonPage
                 key={`person:${selected.id}`}
                 person={selected}
+                onMarkWatched={markWatched}
+                onMarkUnwatched={markUnwatched}
                 apiKey={apiKey}
                 onSelect={handleSelectResult}
                 onBack={navigateBack}
