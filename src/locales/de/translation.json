@@ -865,6 +865,7 @@
   },
   "discover": {
     "month": "Monat",
+    "clearDate": "Dieses Datum löschen",
     "invalidRange": "Grenzen prüfen. Das Minimum darf das Maximum nicht überschreiten.",
     "scopeCatalog": "Katalogsortierung über alle Seiten",
     "scopeLoaded": "Geladene Titel sortieren und filtern",

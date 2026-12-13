@@ -154,7 +154,7 @@ export function RangePopover({
 
   return (
     <PopoverShell
-      title={title}
+      title={unit ? `${title} (${unit.trim()})` : title}
       kind={kind}
       onRemove={onRemove}
       invalid={(low !== "" && high !== "" && Number(low) > Number(high)) ||
@@ -163,7 +163,7 @@ export function RangePopover({
     >
       <div className="db-range-grid">
         <label className="db-field">
-          <span>{t("discover.builder.atLeast")}{unit}</span>
+          <span>{t("discover.builder.atLeast")}</span>
           <input
             type="number"
             className="db-input"
@@ -190,7 +190,7 @@ export function RangePopover({
           />
         </label>
         <label className="db-field">
-          <span>{t("discover.builder.atMost")}{unit}</span>
+          <span>{t("discover.builder.atMost")}</span>
           <input
             type="number"
             className="db-input"
@@ -435,12 +435,15 @@ export function ProvidersPopover({
   useEffect(() => {
     if (!apiKey) return undefined;
     const controller = new AbortController();
+    setProviders([]);
     tmdbFetch(
       `/watch/providers/${mediaType}?watch_region=${model.watchRegion}`,
       apiKey,
       { signal: controller.signal },
     )
-      .then((data) => setProviders(Array.isArray(data?.results) ? data.results : []))
+      .then((data) => {
+        if (!controller.signal.aborted) setProviders(Array.isArray(data?.results) ? data.results : []);
+      })
       .catch(() => {});
     return () => controller.abort();
   }, [apiKey, mediaType, model.watchRegion]);
@@ -486,7 +489,7 @@ export function ProvidersPopover({
         <select
           className="db-select"
           value={model.watchRegion}
-          onChange={(event) => onChange({ ...model, watchRegion: event.target.value })}
+          onChange={(event) => onChange({ ...model, watchRegion: event.target.value, providers: [] })}
         >
           {WATCH_REGIONS.map((region) => (
             <option key={region} value={region}>

@@ -13,7 +13,7 @@ async function verifyControls() {
   await run(
     `document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => resolve(true))))`,
   );
-  fs.mkdirSync("screenshots", { recursive: true });
+  fs.mkdirSync("screenshots/discovery", { recursive: true });
   for (const name of ["Country", "Runtime", "Release date"]) {
     await run(`(async () => {
       const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -31,11 +31,13 @@ async function verifyControls() {
       } else if (label === 'Runtime') {
         const range = get('input[type=range]');
         check(getComputedStyle(range).appearance === 'none', 'Native slider visible');
+        check(Number(range.max) === 600, 'Saved runtime limit cannot be selected');
         check(getComputedStyle(get('.db-done')).backgroundColor === 'rgb(229, 9, 20)', 'Unexpected action color');
       } else {
         get('.date-end').click();
         await frame();
         check(get('.date-calendar') && get('.date-grid button'), 'Missing inline calendar');
+        check(!get('.date-calendar .db-link'), 'An empty date cannot be cleared');
       }
       const bounds = get('.db-popover').getBoundingClientRect();
       check(bounds.right <= innerWidth && bounds.bottom <= innerHeight && bounds.top >= 0, label + ' is clipped');
@@ -43,7 +45,7 @@ async function verifyControls() {
       check(get('.detail-rating img').naturalWidth > 0, 'Missing rating mark');
     })()`);
     const capture = await win.webContents.capturePage();
-    fs.writeFileSync(`screenshots/${name}.png`, capture.toPNG());
+    fs.writeFileSync(`screenshots/discovery/${name}.png`, capture.toPNG());
     await run(`(async () => {
       const day = document.querySelector('.date-grid button');
       if (day) day.click();

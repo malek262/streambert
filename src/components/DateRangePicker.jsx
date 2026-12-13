@@ -127,9 +127,11 @@ export default function DateRangePicker({ from, to, onChange }) {
               ),
             )}
           </div>
-          <button type="button" className="db-link" onClick={() => select("")}>
-            {t("discover.builder.clear")}
-          </button>
+          {dates[edge] && (
+            <button type="button" className="db-link" onClick={() => select("")}>
+              {t("discover.clearDate")}
+            </button>
+          )}
         </div>
       )}
     </>

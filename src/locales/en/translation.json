@@ -919,6 +919,7 @@
   },
   "discover": {
     "month": "Month",
+    "clearDate": "Clear this date",
     "invalidRange": "Check the limits. The minimum cannot exceed the maximum.",
     "scopeCatalog": "Catalog order across pages",
     "scopeLoaded": "Sort and filter loaded titles",

@@ -160,6 +160,7 @@ const MediaCard = memo(function MediaCard({
         tabIndex={0}
         onClick={onClick}
         onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || event.repeat) return;
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             activate();

@@ -31,7 +31,7 @@ jobs:
         if: always()
         with:
           name: discovery-render
-          path: screenshots/*.png
+          path: screenshots/discovery/*.png
           if-no-files-found: ignore
 
   build:
