@@ -229,7 +229,7 @@ export function SubtitleBrowser({
                     cursor: "pointer",
                     borderBottom: "1px solid var(--border)",
                     background: isSelected
-                      ? "rgba(229,9,20,0.08)"
+                      ? "color-mix(in srgb, var(--red) 8%, transparent)"
                       : "transparent",
                     display: "flex",
                     alignItems: "flex-start",
@@ -242,7 +242,7 @@ export function SubtitleBrowser({
                   }}
                   onMouseLeave={(e) => {
                     e.currentTarget.style.background = isSelected
-                      ? "rgba(229,9,20,0.08)"
+                      ? "color-mix(in srgb, var(--red) 8%, transparent)"
                       : "transparent";
                   }}
                 >

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo, memo } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
+import { rangeFill } from "../utils/visualControls.mjs";
 import {
   DownloadIcon,
   TrashIcon,
@@ -1172,6 +1173,7 @@ const LocalFileCard = memo(function LocalFileCard({
                       <div>
                         <input
                           type="range"
+                          aria-label={t("downloads.resumeAt", { time: secsToHms(popoverSecs) })}
                           min={0}
                           max={Math.floor(videoDuration)}
                           step={1}
@@ -1180,12 +1182,7 @@ const LocalFileCard = memo(function LocalFileCard({
                             Math.floor(videoDuration),
                           )}
                           onChange={handleSliderChange}
-                          style={{
-                            width: "100%",
-                            accentColor: "var(--red)",
-                            cursor: "pointer",
-                            height: 3,
-                          }}
+                          style={{ "--fill": rangeFill(popoverSecs, 0, Math.floor(videoDuration)) }}
                         />
                         <div
                           style={{
@@ -1210,6 +1207,7 @@ const LocalFileCard = memo(function LocalFileCard({
                     {/* Text input + Reset + Save */}
                     <div style={{ display: "flex", gap: 5 }}>
                       <div
+                        className="time-field"
                         style={{
                           flex: 1,
                           minWidth: 0,
@@ -1279,6 +1277,7 @@ const LocalFileCard = memo(function LocalFileCard({
                               ref={ref}
                               type="text"
                               inputMode="numeric"
+                              aria-label={t(placeholderKey)}
                               maxLength={2}
                               value={value}
                               placeholder={t(placeholderKey)}

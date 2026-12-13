@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { tmdbFetch } from "../../utils/api";
+import { imgUrl, tmdbFetch } from "../../utils/api";
+import { localDate, localDaysAgo } from "../../utils/dates.mjs";
+import { rangeFill } from "../../utils/visualControls.mjs";
+import DateRangePicker from "../DateRangePicker";
 import {
   LANGUAGE_OPTIONS,
   NETWORK_OPTIONS,
@@ -10,7 +13,7 @@ import {
 
 // ── Shared popover shell ─────────────────────────────────────────────────────
 
-function PopoverShell({ title, kind, onRemove, onCopy, onDone, children }) {
+function PopoverShell({ title, kind, onRemove, onDone, invalid, children }) {
   const { t } = useTranslation();
   return (
     <div className="db-popover" role="dialog" aria-label={title}>
@@ -19,36 +22,18 @@ function PopoverShell({ title, kind, onRemove, onCopy, onDone, children }) {
         {kind && <span className="db-popover__kind">{kind}</span>}
       </div>
       <div className="db-popover__body">{children}</div>
+      {invalid && <div role="alert" className="db-range-error">{t("discover.invalidRange")}</div>}
       <div className="db-popover__foot">
         <button type="button" className="db-link db-link--danger" onClick={onRemove}>
-          {t("discover.builder.remove")}
+          {t("discover.builder.clear")}
         </button>
         <span className="db-popover__spacer" />
-        {onCopy && (
-          <button type="button" className="db-link" onClick={onCopy}>
-            {t("discover.builder.copy")}
-          </button>
-        )}
-        <button type="button" className="db-done" onClick={onDone}>
-          {t("discover.builder.done")}
+        <button type="button" className="db-done" disabled={invalid} onClick={onDone}>
+          {t("discover.apply")}
         </button>
       </div>
     </div>
   );
-}
-
-function useCopy() {
-  const [copied, setCopied] = useState(false);
-  const copy = (text) => {
-    navigator.clipboard?.writeText(text).then(
-      () => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1400);
-      },
-      () => {},
-    );
-  };
-  return { copied, copy };
 }
 
 // ── Genre ────────────────────────────────────────────────────────────────────
@@ -59,7 +44,6 @@ export function GenrePopover({ model, genres, onChange, onRemove, onDone }) {
     model.genresExclude.length && !model.genresInclude.length ? "exclude" : "include",
   );
   const [filter, setFilter] = useState("");
-  const { copied, copy } = useCopy();
 
   const key = mode === "exclude" ? "genresExclude" : "genresInclude";
   const selected = model[key];
@@ -80,28 +64,11 @@ export function GenrePopover({ model, genres, onChange, onRemove, onDone }) {
     onChange({ ...model, [key]: next });
   };
 
-  const summary = () => {
-    const include = model.genresInclude
-      .map((id) => genres.find((genre) => String(genre.id) === id)?.name || id)
-      .join(", ");
-    const exclude = model.genresExclude
-      .map((id) => genres.find((genre) => String(genre.id) === id)?.name || id)
-      .join(", ");
-    return [
-      include ? `is ${include}` : null,
-      exclude ? `is not ${exclude}` : null,
-      model.genreMatch === "all" ? "all required" : null,
-    ]
-      .filter(Boolean)
-      .join("; ");
-  };
-
   return (
     <PopoverShell
       title={t("discover.builder.genre")}
       kind={t("discover.builder.content")}
       onRemove={onRemove}
-      onCopy={() => copy(summary())}
       onDone={onDone}
     >
       <div className="db-segmented">
@@ -159,7 +126,6 @@ export function GenrePopover({ model, genres, onChange, onRemove, onDone }) {
         />
         {t("discover.builder.mustHaveAll")}
       </label>
-      {copied && <span className="db-copied">{t("discover.builder.copied")}</span>}
     </PopoverShell>
   );
 }
@@ -182,7 +148,6 @@ export function RangePopover({
   onDone,
 }) {
   const { t } = useTranslation();
-  const { copy } = useCopy();
   const low = model[minKey];
   const high = model[maxKey];
   const number = (value) => (value === "" ? "" : Number(value));
@@ -192,12 +157,13 @@ export function RangePopover({
       title={title}
       kind={kind}
       onRemove={onRemove}
-      onCopy={() => copy(`${title}: ${low || min} – ${high || max}${unit}`)}
+      invalid={(low !== "" && high !== "" && Number(low) > Number(high)) ||
+        [low, high].some(value => value !== "" && (value < min || value > max))}
       onDone={onDone}
     >
       <div className="db-range-grid">
         <label className="db-field">
-          <span>{t("discover.builder.atLeast")}</span>
+          <span>{t("discover.builder.atLeast")}{unit}</span>
           <input
             type="number"
             className="db-input"
@@ -212,6 +178,8 @@ export function RangePopover({
           />
           <input
             type="range"
+            aria-label={t("discover.builder.atLeast")}
+            style={{ "--fill": rangeFill(low === "" ? min : low, min, max) }}
             min={min}
             max={max}
             step={step}
@@ -222,7 +190,7 @@ export function RangePopover({
           />
         </label>
         <label className="db-field">
-          <span>{t("discover.builder.atMost")}</span>
+          <span>{t("discover.builder.atMost")}{unit}</span>
           <input
             type="number"
             className="db-input"
@@ -237,6 +205,8 @@ export function RangePopover({
           />
           <input
             type="range"
+            aria-label={t("discover.builder.atMost")}
+            style={{ "--fill": rangeFill(high === "" ? max : high, min, max) }}
             min={min}
             max={max}
             step={step}
@@ -264,49 +234,26 @@ const DATE_SHORTCUTS = [
 
 export function ReleaseDatePopover({ model, onChange, onRemove, onDone }) {
   const { t } = useTranslation();
-  const { copy } = useCopy();
-
-  const applyShortcut = (days) => {
-    const date = new Date();
-    date.setDate(date.getDate() - days);
-    onChange({ ...model, releaseFrom: date.toISOString().slice(0, 10) });
-  };
+  const from = model.releaseFrom.length === 4 ? `${model.releaseFrom}-01-01` : model.releaseFrom;
+  const to = model.releaseTo.length === 4 ? `${model.releaseTo}-12-31` : model.releaseTo;
+  const changeDates = (releaseFrom, releaseTo) => onChange({ ...model, releaseFrom, releaseTo });
 
   return (
     <PopoverShell
       title={t("discover.builder.releaseDate")}
       kind={t("discover.builder.dates")}
       onRemove={onRemove}
-      onCopy={() => copy(`${model.releaseFrom || "…"} → ${model.releaseTo || "…"}`)}
+      invalid={Boolean(from && to && from > to)}
       onDone={onDone}
     >
-      <div className="db-range-grid">
-        <label className="db-field">
-          <span>{t("discover.builder.from")}</span>
-          <input
-            type="date"
-            className="db-input"
-            value={model.releaseFrom.length === 4 ? `${model.releaseFrom}-01-01` : model.releaseFrom}
-            onChange={(event) => onChange({ ...model, releaseFrom: event.target.value })}
-          />
-        </label>
-        <label className="db-field">
-          <span>{t("discover.builder.to")}</span>
-          <input
-            type="date"
-            className="db-input"
-            value={model.releaseTo.length === 4 ? `${model.releaseTo}-12-31` : model.releaseTo}
-            onChange={(event) => onChange({ ...model, releaseTo: event.target.value })}
-          />
-        </label>
-      </div>
+      <DateRangePicker from={from} to={to} onChange={changeDates} />
       <div className="db-shortcuts">
         {DATE_SHORTCUTS.map((shortcut) => (
           <button
             type="button"
             key={shortcut.id}
             className="db-pill"
-            onClick={() => applyShortcut(shortcut.days)}
+            onClick={() => changeDates(localDaysAgo(shortcut.days), localDate())}
           >
             {t(`discover.builder.last.${shortcut.id}`)}
           </button>
@@ -319,6 +266,7 @@ export function ReleaseDatePopover({ model, onChange, onRemove, onDone }) {
 // ── Single choice (language / country / network) ─────────────────────────────
 
 export function ChoicePopover({
+  apiKey,
   title,
   kind,
   options,
@@ -330,7 +278,25 @@ export function ChoicePopover({
 }) {
   const { t } = useTranslation();
   const [filter, setFilter] = useState("");
-  const { copy } = useCopy();
+  const [logos, setLogos] = useState({});
+
+  useEffect(() => {
+    if (!apiKey || valueKey !== "network") return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const queue = options.values();
+    const fetchLogos = async () => {
+      for (const { value } of queue) {
+        if (signal.aborted) return;
+        const network = await tmdbFetch(`/network/${value}`, apiKey, { signal }).catch(() => null);
+        if (network?.logo_path && !signal.aborted) {
+          setLogos(previous => ({ ...previous, [value]: network.logo_path }));
+        }
+      }
+    };
+    for (let i = 0; i < 3; i++) fetchLogos();
+    return () => controller.abort();
+  }, [apiKey, options, valueKey]);
 
   const visible = useMemo(() => {
     const needle = filter.trim().toLowerCase();
@@ -347,11 +313,6 @@ export function ChoicePopover({
       title={title}
       kind={kind}
       onRemove={onRemove}
-      onCopy={() =>
-        copy(
-          options.find((option) => option.value === current)?.label || current || "",
-        )
-      }
       onDone={onDone}
     >
       <input
@@ -379,6 +340,9 @@ export function ChoicePopover({
             <span className="db-option__check">
               {current === option.value ? "✓" : ""}
             </span>
+            {logos[option.value] && <img className="db-network-logo" alt=""
+              src={imgUrl(logos[option.value], "w185")} loading="lazy"
+              onError={event => { event.currentTarget.hidden = true; }} />}
             {option.label}
           </button>
         ))}
@@ -411,13 +375,11 @@ const VOTE_STEPS = [50, 100, 300, 500, 1000, 5000, 10000];
 
 export function VotesPopover({ model, onChange, onRemove, onDone }) {
   const { t } = useTranslation();
-  const { copy } = useCopy();
   return (
     <PopoverShell
       title={t("discover.builder.votes")}
       kind={t("discover.builder.ratings")}
       onRemove={onRemove}
-      onCopy={() => copy(`${model.votesMin}+ votes`)}
       onDone={onDone}
     >
       <label className="db-field">
@@ -469,7 +431,6 @@ export function ProvidersPopover({
   const { t } = useTranslation();
   const [providers, setProviders] = useState([]);
   const [filter, setFilter] = useState("");
-  const { copy } = useCopy();
 
   useEffect(() => {
     if (!apiKey) return undefined;
@@ -519,17 +480,6 @@ export function ProvidersPopover({
       title={t("discover.builder.whereToWatch")}
       kind={t("discover.builder.availability")}
       onRemove={onRemove}
-      onCopy={() =>
-        copy(
-          model.providers
-            .map(
-              (id) =>
-                providers.find((provider) => String(provider.provider_id) === id)
-                  ?.provider_name || id,
-            )
-            .join(", "),
-        )
-      }
       onDone={onDone}
     >
       <div className="db-row">
@@ -575,6 +525,8 @@ export function ProvidersPopover({
               onClick={() => toggle(id)}
             >
               <span className="db-option__check">{checked ? "✓" : ""}</span>
+              {provider.logo_path && <img className="db-provider-logo" src={imgUrl(provider.logo_path, "w92")}
+                loading="lazy" alt="" onError={event => { event.currentTarget.hidden = true; }} />}
               {provider.provider_name}
             </button>
           );
@@ -592,13 +544,11 @@ export function ProvidersPopover({
 
 export function FlagPopover({ title, kind, label, valueKey, model, onChange, onRemove, onDone }) {
   const { t } = useTranslation();
-  const { copy } = useCopy();
   return (
     <PopoverShell
       title={title}
       kind={kind}
       onRemove={onRemove}
-      onCopy={() => copy(label)}
       onDone={onDone}
     >
       <label className="db-check">
@@ -617,19 +567,11 @@ export function FlagPopover({ title, kind, label, valueKey, model, onChange, onR
 
 export function ReleaseStatusPopover({ model, onChange, onRemove, onDone }) {
   const { t } = useTranslation();
-  const { copy } = useCopy();
   return (
     <PopoverShell
       title={t("discover.builder.releaseStatus")}
       kind={t("discover.builder.dates")}
       onRemove={onRemove}
-      onCopy={() =>
-        copy(
-          model.releasedOnly
-            ? t("discover.builder.releasedOnly")
-            : t("discover.builder.includeUnreleased"),
-        )
-      }
       onDone={onDone}
     >
       <label className="db-check">

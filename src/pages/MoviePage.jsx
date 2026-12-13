@@ -1596,6 +1596,9 @@ export default function MoviePage({
           backdrops={d.images?.backdrops}
         />
         <div className="detail-gradient" />
+        <button className="detail-back" onClick={onBack}>
+          <BackIcon /> {t("movie.back")}
+        </button>
         <div className="detail-content">
           <div className="detail-poster" style={{ position: "relative" }}>
             {d.poster_path ? (
@@ -1621,10 +1624,7 @@ export default function MoviePage({
             )}
           </div>
           <div className="detail-info">
-            <button className="detail-back" onClick={onBack}>
-              <BackIcon /> {t("movie.back")}
-            </button>
-            <div className="detail-title">{title}</div>
+            <h1 className="detail-title">{title}</h1>
             <div className="detail-meta">
               <PrimaryRating ratings={mdblistRatings} fallback={displayScore} />
               {year && <span>{year}</span>}
@@ -1761,8 +1761,8 @@ export default function MoviePage({
                 </button>
               ))}
             </div>
-            <ProviderRow item={item} />
-            <ImdbFacts type="movie" id={item.id} apiKey={apiKey} ratings={mdblistRatings} />
+            <ProviderRow item={{ ...item, media_type: "movie" }} />
+            <ImdbFacts certificate={rating.cert} type="movie" id={item.id} apiKey={apiKey} ratings={mdblistRatings} />
           </div>
         </div>
       </div>

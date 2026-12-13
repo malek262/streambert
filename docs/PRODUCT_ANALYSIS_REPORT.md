@@ -1,6 +1,6 @@
 # Streambert (fork) — Product, Architecture & Competitive Analysis
 
-**Original review:** 2026-12-07. **Latest follow-up:** 2026-12-13 (§11.15).
+**Original review:** 2026-12-07. **Latest follow-up:** 2026-12-13 (§11.16).
 **Original scope:** branch `feat/player-sources`, working tree clean, 102 files / +22,755 lines versus `origin/main` (upstream `truelockmc/streambert`). Sections 1–10 and the appendices describe that baseline unless noted; §11 records subsequent changes.
 **Method:** static read of the full renderer, main process, preload bridges, IPC modules, styles, tests and CI. No runtime profiling; performance statements are derived from request counts and code paths, not measurements.
 
@@ -961,6 +961,21 @@ the host keyboard shortcuts paused and seeked the guest.
   percentage and elapsed seconds. Watchlist removal is available on the card.
 - Public IMDb remains an optional source for similarity and IMDb shelves;
   it is not a catalog-wide sortable index. No per-card GraphQL fan-out was added.
+
+### 11.16 Shared visual controls and title artwork (2026-12-13)
+
+- Focus follows the active accent. Numeric fields, downloads, player volume and
+  discovery ranges use themed controls. The inline Gregorian calendar uses
+  local dates and locale week starts. Apply validates ranges; Clear removes
+  the filter. The old clipboard actions are gone.
+- Top 10 uses filled rank numerals, aligned poster metadata and year/genre
+  context. Shared cards resolve up to two genres from existing metadata.
+- Detail pages use a common backdrop treatment and a compact vote breakdown.
+  Provider marks preserve their aspect ratios; missing artwork falls back to
+  a name. Watched episodes use a check instead of a green frame.
+- Settings menus accept keyboard navigation. The Linux quality job renders
+  the actual discovery controls in an isolated Electron fixture and captures
+  country, runtime and calendar states without account credentials.
 
 ### 11.9 Hero composition and autoplay clock
 

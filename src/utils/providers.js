@@ -47,8 +47,10 @@ function writeCache() {
   }
 }
 
-const keyOf = (item) =>
-  item?.id == null ? null : `${item.media_type === "tv" ? "tv" : "movie"}_${item.id}`;
+const keyOf = (item) => {
+  if (item?.id == null) return null;
+  return item.media_type === "tv" ? `tv_${item.id}` : `movie_${item.id}_${getRatingCountry(storage)}`;
+};
 
 const toLogo = (entry) => {
   const name = normalizeProviderName(entry?.provider_name ?? entry?.name ?? "");
@@ -81,7 +83,7 @@ async function fetchOne(item, region) {
   }
 
   const data = await tmdbFetch(`/movie/${item.id}/watch/providers`, _apiKey);
-  const entry = data?.results?.[region] || data?.results?.US || null;
+  const entry = data?.results?.[region];
   if (!entry) return null;
   // Subscription first: renting or buying a film is not where it streams.
   const logos = uniqueBrands([
@@ -122,7 +124,7 @@ export function requestProviders(item) {
       writeCache();
       notify(key);
     } catch {
-      readCache()[key] = { ts: Date.now(), data: null };
+      // A transient network error says nothing about regional availability.
       notify(key);
     } finally {
       _pending.delete(key);

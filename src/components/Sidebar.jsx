@@ -192,7 +192,7 @@ export default function Sidebar({
                     left: 0,
                     right: 0,
                     height: 3,
-                    background: "var(--accent, #e50914)",
+                    background: "var(--red)",
                     borderRadius: 2,
                     pointerEvents: "none",
                   }}

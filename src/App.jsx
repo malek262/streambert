@@ -1589,7 +1589,7 @@ export default function App() {
               left: 0,
               right: 0,
               zIndex: 9999,
-              background: "rgba(229,9,20,0.92)",
+              background: "color-mix(in srgb, var(--red) 92%, transparent)",
               backdropFilter: "blur(8px)",
               display: "flex",
               alignItems: "center",

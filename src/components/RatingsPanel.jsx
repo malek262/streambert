@@ -50,10 +50,12 @@ export function PrimaryRating({ ratings, fallback = null, fallbackLabel = "TMDB"
     const votes = formatVotes(ratings?.imdb?.votes);
     return (
       <span className="detail-rating detail-rating--imdb" title={t("ratings.imdb")}>
-        <ImdbIcon height={18} />
+        <ImdbIcon height={22} />
         <span className="detail-rating__value">{imdb.toFixed(1)}</span>
         <span className="detail-rating__max">/10</span>
-        {votes && <span className="detail-rating__votes">{votes}</span>}
+        {votes && <span className="detail-rating__votes" title={Number(ratings.imdb.votes).toLocaleString()}>
+          {t("ratings.votesShort", { count: votes })}
+        </span>}
       </span>
     );
   }

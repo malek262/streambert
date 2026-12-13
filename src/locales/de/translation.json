@@ -2,8 +2,8 @@
   "common": {
     "close": "",
     "save": "",
-    "movie": "",
-    "series": "",
+    "movie": "Film",
+    "series": "Serie",
     "previous": "",
     "next": "",
     "back": "Zurück",
@@ -773,7 +773,7 @@
     "watchedLabel": "",
     "markWatched": "",
     "markWatchedButton": "",
-    "resumeAt": "",
+    "resumeAt": "Bei {{time}} fortsetzen",
     "watch": "",
     "resume": "",
     "showInFolder": "",
@@ -864,6 +864,8 @@
     }
   },
   "discover": {
+    "month": "Monat",
+    "invalidRange": "Grenzen prüfen. Das Minimum darf das Maximum nicht überschreiten.",
     "scopeCatalog": "Katalogsortierung über alle Seiten",
     "scopeLoaded": "Geladene Titel sortieren und filtern",
     "scopeList": "Geladene Liste vor der Seiteneinteilung sortieren",
@@ -961,6 +963,18 @@
     "offline": "Entdecken ist offline nicht verfügbar.",
     "apiKeyRequired": "Füge ein TMDB Read Access Token hinzu, um Entdecken zu verwenden.",
     "builder": {
+      "year": "Jahr",
+      "from": "Von",
+      "to": "Bis",
+      "choose": "Auswählen…",
+      "clear": "Löschen",
+      "atLeast": "Mindestens",
+      "atMost": "Höchstens",
+      "minutes": "Minuten",
+      "runtime": "Laufzeit",
+      "releaseDate": "Veröffentlichungsdatum",
+      "network": "TV-Sender",
+      "whereToWatch": "Wo zu sehen",
       "mdblistKeyMissing": "",
       "catalogFallback": "",
       "catalogFallbackLimit": "",
@@ -1235,6 +1249,10 @@
         "player": "Player wird gestartet…"
       }
     }
+  },
+  "ratings": {
+    "imdb": "IMDb-Bewertung",
+    "votesShort": "{{count}} Stimmen"
   },
   "detail": {
     "moreLikeThis": "",

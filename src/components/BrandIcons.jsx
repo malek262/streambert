@@ -1,9 +1,26 @@
+import imdb from "./marks/imdb.svg";
+import themoviedatabase from "./marks/themoviedatabase.svg";
+import trakt from "./marks/trakt.svg";
+import metacritic from "./marks/metacritic.svg";
+import myanimelist from "./marks/myanimelist.svg";
+
+const mark = (src, alt, aspect = 1) =>
+  function BrandMark({ height = 14 }) {
+    return (
+      <img
+        className="brand-icon"
+        src={src}
+        alt={alt}
+        style={{ height, width: Math.round(height * aspect), objectFit: "contain" }}
+      />
+    );
+  };
+
 // ── Rating source marks ───────────────────────────────────────────────────────
 // Small inline marks for the rating sources the app shows. They are drawn with
 // SVG so they stay crisp on a poster scrim and need no network request.
 
-const SANS =
-  "'Arial Black', 'Helvetica Neue', Arial, 'Segoe UI', Roboto, sans-serif";
+const SANS = "'Arial Black', 'Helvetica Neue', Arial, 'Segoe UI', Roboto, sans-serif";
 
 const Wordmark = ({
   height = 14,
@@ -24,43 +41,9 @@ const Wordmark = ({
   </svg>
 );
 
-export const ImdbIcon = ({ height = 14 }) => (
-  <Wordmark height={height} width={44} viewBox="0 0 44 20" title="IMDb">
-    <rect width="44" height="20" rx="4" fill="#f5c518" />
-    <text
-      x="22"
-      y="14.6"
-      textAnchor="middle"
-      fontFamily={SANS}
-      fontWeight="900"
-      fontSize="12.5"
-      letterSpacing="-0.4"
-      fill="#111"
-    >
-      IMDb
-    </text>
-  </Wordmark>
-);
+export const ImdbIcon = mark(imdb, "IMDb", 24 / 11);
 
-// Same pill shape as IMDb, but a saturated blue with white text: the old
-// yellow-to-teal gradient was indistinguishable from the IMDb mark at 13 px.
-export const TmdbIcon = ({ height = 14 }) => (
-  <Wordmark height={height} width={44} viewBox="0 0 44 20" title="TMDB">
-    <rect width="44" height="20" rx="4" fill="#01b4e4" />
-    <text
-      x="22"
-      y="14.4"
-      textAnchor="middle"
-      fontFamily={SANS}
-      fontWeight="900"
-      fontSize="11.5"
-      letterSpacing="-0.3"
-      fill="#fff"
-    >
-      TMDB
-    </text>
-  </Wordmark>
-);
+export const TmdbIcon = mark(themoviedatabase, "TMDB");
 
 export const MdblistIcon = ({ height = 14 }) => (
   <Wordmark height={height} width={44} viewBox="0 0 44 20" title="MDBList">
@@ -104,22 +87,7 @@ export const AudienceIcon = ({ height = 14 }) => (
   </Wordmark>
 );
 
-export const MetacriticIcon = ({ height = 14 }) => (
-  <Wordmark height={height} width={20} viewBox="0 0 20 20" title="Metacritic">
-    <circle cx="10" cy="10" r="9" fill="#66cc33" />
-    <text
-      x="10"
-      y="14"
-      textAnchor="middle"
-      fontFamily={SANS}
-      fontWeight="900"
-      fontSize="11"
-      fill="#fff"
-    >
-      M
-    </text>
-  </Wordmark>
-);
+export const MetacriticIcon = mark(metacritic, "Metacritic");
 
 export const LetterboxdIcon = ({ height = 14 }) => (
   <Wordmark height={height} width={34} viewBox="0 0 34 20" title="Letterboxd">
@@ -129,22 +97,7 @@ export const LetterboxdIcon = ({ height = 14 }) => (
   </Wordmark>
 );
 
-export const TraktIcon = ({ height = 14 }) => (
-  <Wordmark height={height} width={20} viewBox="0 0 20 20" title="Trakt">
-    <rect width="20" height="20" rx="4" fill="#ed1c24" />
-    <text
-      x="10"
-      y="14.4"
-      textAnchor="middle"
-      fontFamily={SANS}
-      fontWeight="900"
-      fontSize="12"
-      fill="#fff"
-    >
-      T
-    </text>
-  </Wordmark>
-);
+export const TraktIcon = mark(trakt, "Trakt");
 
 export const RogerEbertIcon = ({ height = 14 }) => (
   <Wordmark height={height} width={28} viewBox="0 0 28 20" title="RogerEbert">
@@ -163,23 +116,7 @@ export const RogerEbertIcon = ({ height = 14 }) => (
   </Wordmark>
 );
 
-export const MyAnimeListIcon = ({ height = 14 }) => (
-  <Wordmark height={height} width={38} viewBox="0 0 38 20" title="MyAnimeList">
-    <rect width="38" height="20" rx="4" fill="#2e51a2" />
-    <text
-      x="19"
-      y="14.2"
-      textAnchor="middle"
-      fontFamily={SANS}
-      fontWeight="900"
-      fontSize="11"
-      letterSpacing="-0.2"
-      fill="#fff"
-    >
-      MAL
-    </text>
-  </Wordmark>
-);
+export const MyAnimeListIcon = mark(myanimelist, "MyAnimeList");
 
 const BY_SOURCE = {
   imdb: ImdbIcon,

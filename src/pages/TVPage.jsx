@@ -2433,6 +2433,9 @@ export default function TVPage({
               backdrops={d.images?.backdrops}
             />
             <div className="detail-gradient" />
+            <button className="detail-back" onClick={onBack}>
+              <BackIcon /> {t("tv.back")}
+            </button>
             <div className="detail-content">
               <div className="detail-poster">
                 {d.poster_path ? (
@@ -2453,10 +2456,7 @@ export default function TVPage({
                 )}
               </div>
               <div className="detail-info">
-                <button className="detail-back" onClick={onBack}>
-                  <BackIcon /> {t("tv.back")}
-                </button>
-                <div className="detail-title">{title}</div>
+                <h1 className="detail-title">{title}</h1>
                 <div className="detail-meta">
                   <PrimaryRating ratings={mdblistRatings} fallback={displayScore} />
                   {year && <span>{year}</span>}
@@ -2535,8 +2535,8 @@ export default function TVPage({
                     </button>
                   ))}
                 </div>
-                <ProviderRow item={item} />
-                <ImdbFacts type="tv" id={item.id} apiKey={apiKey} ratings={mdblistRatings} />
+                <ProviderRow item={{ ...item, media_type: "tv" }} />
+                <ImdbFacts certificate={rating.cert} type="tv" id={item.id} apiKey={apiKey} ratings={mdblistRatings} />
               </div>
             </div>
           </div>
@@ -3268,8 +3268,8 @@ export default function TVPage({
                       animation: "slideDown 0.2s ease",
                     }}
                     onMouseEnter={(e) => {
-                      e.currentTarget.style.background = "rgba(229,9,20,0.85)";
-                      e.currentTarget.style.borderColor = "rgba(229,9,20,0.5)";
+                      e.currentTarget.style.background = "color-mix(in srgb, var(--red) 85%, transparent)";
+                      e.currentTarget.style.borderColor = "color-mix(in srgb, var(--red) 50%, transparent)";
                     }}
                     onMouseLeave={(e) => {
                       e.currentTarget.style.background = "rgba(0,0,0,0.72)";
@@ -3401,6 +3401,7 @@ export default function TVPage({
                   return (
                     <button
                       key={s.season_number}
+                      aria-pressed={selectedSeason === s.season_number}
                       className={`season-btn ${selectedSeason === s.season_number ? "active" : ""} ${sw === "all" ? "season-watched" : sw.startsWith("some") ? "season-partial" : ""}`}
                       onClick={() => setSelectedSeason(s.season_number)}
                       onContextMenu={(e) => {
@@ -3633,6 +3634,16 @@ const EpisodeCard = memo(function EpisodeCard({
   return (
     <div
       className={`episode-card ${isPlaying ? "playing" : ""} ${epWatched ? "ep-watched" : ""} ${restricted ? "episode-card--restricted" : ""} ${epUnreleased ? "episode-card--unreleased" : ""}`}
+      role="button"
+      tabIndex={restricted || epUnreleased ? -1 : 0}
+      aria-disabled={restricted || epUnreleased}
+      onKeyDown={event => {
+        if (event.target !== event.currentTarget || restricted || epUnreleased || event.repeat) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onPlay(ep);
+        }
+      }}
       onClick={() => (restricted || epUnreleased ? null : onPlay(ep))}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -3708,7 +3719,7 @@ const EpisodeCard = memo(function EpisodeCard({
               style={{
                 borderColor:
                   epDownload.status === "downloading"
-                    ? "rgba(229,9,20,0.5)"
+                    ? "color-mix(in srgb, var(--red) 50%, transparent)"
                     : "rgba(72,199,116,0.5)",
                 color:
                   epDownload.status === "downloading"
@@ -3716,7 +3727,7 @@ const EpisodeCard = memo(function EpisodeCard({
                     : "#4caf50",
                 background:
                   epDownload.status === "downloading"
-                    ? "rgba(229,9,20,0.12)"
+                    ? "color-mix(in srgb, var(--red) 12%, transparent)"
                     : "rgba(72,199,116,0.18)",
               }}
               onClick={(e) => {

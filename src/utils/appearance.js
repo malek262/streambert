@@ -54,8 +54,7 @@ export const ACCENT_PRESETS = [
 ];
 
 export function applyAccentColor(presetId) {
-  const preset =
-    ACCENT_PRESETS.find((p) => p.id === presetId) ?? ACCENT_PRESETS[0];
+  const preset = ACCENT_PRESETS.find((p) => p.id === presetId) ?? ACCENT_PRESETS[0];
   const root = document.documentElement;
   root.style.setProperty("--red", preset.color);
   root.style.setProperty("--red2", preset.color2);
@@ -171,12 +170,14 @@ export const DEFAULT_CUSTOM_VARS = {
  * @param {object|null} customVars - only used when themeId === "custom"
  */
 export function applyTheme(themeId, customVars = null) {
-  const preset =
-    THEME_PRESETS.find((t) => t.id === themeId) ?? THEME_PRESETS[0];
-  const vars =
-    themeId === "custom" ? (customVars ?? DEFAULT_CUSTOM_VARS) : preset.vars;
+  const preset = THEME_PRESETS.find((t) => t.id === themeId) ?? THEME_PRESETS[0];
+  const vars = themeId === "custom" ? (customVars ?? DEFAULT_CUSTOM_VARS) : preset.vars;
   const root = document.documentElement;
   for (const [prop, value] of Object.entries(vars)) {
     root.style.setProperty(prop, value);
   }
+  // Use the resolved color for shorthand hex and rgb() custom themes too.
+  const channels = getComputedStyle(root).backgroundColor.match(/\d+/g);
+  const [r, g, b] = (channels || []).map(Number);
+  root.style.colorScheme = r * 299 + g * 587 + b * 114 > 128000 ? "light" : "dark";
 }

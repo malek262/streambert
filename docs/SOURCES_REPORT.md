@@ -1,5 +1,10 @@
 # Streambert — streaming sources: how each one is reached and played
 
+**Provider marks.** Series network wordmarks and film availability logos use
+TMDB artwork. Movie availability is cached by title and country. Discovery
+loads network artwork only while the network picker is open, with three
+concurrent requests at most. Rating marks are bundled locally.
+
 **Astra source boundary (2026-12-13).** Home and View all share the same
 ranked feeds. Catalog selection is explicit: an MDBList quota error no longer
 appends unrelated TMDB results. Public IMDb charts, lists and searches retain

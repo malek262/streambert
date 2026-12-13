@@ -200,9 +200,18 @@ export default function DiscoverBuilder({
       if (!popup || !trigger) return;
       const bounds = trigger.getBoundingClientRect();
       popup.style.left = `${Math.min(0, window.innerWidth - bounds.left - popup.offsetWidth - 20)}px`;
+      const below = window.innerHeight - bounds.bottom - 24;
+      const above = bounds.top - 24;
+      const up = below < 350 && above > below;
+      popup.style.top = up ? "auto" : "calc(100% + 8px)";
+      popup.style.bottom = up ? "calc(100% + 8px)" : "auto";
+      popup.style.maxHeight = `${Math.max(160, Math.min(540, up ? above : below))}px`;
     };
     position();
+    const observer = new ResizeObserver(position);
+    if (trigger) observer.observe(trigger);
     window.addEventListener("resize", position);
+    document.addEventListener("scroll", position, true);
     const close = (event) => {
       if (event.type === "keydown" && event.key !== "Escape") return;
       if (event.type === "pointerdown" && editor.current?.contains(event.target)) return;
@@ -213,6 +222,8 @@ export default function DiscoverBuilder({
     document.addEventListener("pointerdown", close);
     document.addEventListener("keydown", close);
     return () => {
+      observer.disconnect();
+      document.removeEventListener("scroll", position, true);
       window.removeEventListener("resize", position);
       document.removeEventListener("pointerdown", close);
       document.removeEventListener("keydown", close);
@@ -245,19 +256,6 @@ export default function DiscoverBuilder({
     setOpenKey(null);
     onChange(next);
     onApply(next);
-  };
-
-  const copyAll = () => {
-    const payload = {
-      backend,
-      mediaType,
-      ...Object.fromEntries(
-        active.map((filter) => [filter.key, filter.values]),
-      ),
-      sort: model.sort,
-      order: model.order,
-    };
-    navigator.clipboard?.writeText(JSON.stringify(payload, null, 2)).catch(() => {});
   };
 
   const clearAll = () => {
@@ -323,7 +321,7 @@ export default function DiscoverBuilder({
             minKey="runtimeMin"
             maxKey="runtimeMax"
             min={0}
-            max={300}
+            max={600}
             step={5}
             unit={` ${t("discover.builder.minutes")}`}
           />
@@ -355,6 +353,7 @@ export default function DiscoverBuilder({
             title={t("discover.builder.network")}
             kind={t("discover.builder.content")}
             options={NETWORK_CHOICES}
+            apiKey={apiKey}
             valueKey="network"
           />
         );
@@ -592,9 +591,6 @@ export default function DiscoverBuilder({
 
             {active.length > 0 && (
               <>
-                <button type="button" className="db-link" onClick={copyAll}>
-                  {t("discover.builder.copyAll")}
-                </button>
                 <button type="button" className="db-link" onClick={clearAll}>
                   {t("discover.builder.clearAll")}
                 </button>

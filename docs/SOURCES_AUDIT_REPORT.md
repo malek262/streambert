@@ -1,5 +1,10 @@
 # Streambert — Independent Audit of the Source Layer (Global + Arabic)
 
+**Regional availability audit.** A missing local result previously fell back
+to the US and could persist across region changes. Film provider records now
+include the region in the cache key and only display that region's response.
+Transient failures no longer create week-long negative cache entries.
+
 **Astra follow-up (2026-12-13, code audit).** The previous assumption that the
 local player was never injected twice was incorrect: Movie and TV can mount it
 in the same guest as external sources. The shared script checks the document

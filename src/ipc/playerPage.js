@@ -129,6 +129,7 @@ function buildPlayerPage(config = {}, { token = "", nonce = "" } = {}) {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{
+  color-scheme:dark;
   --red:${accent}; --red2:color-mix(in srgb,var(--red) 68%,white); --red-dim:color-mix(in srgb,var(--red) 22%,transparent);
   --text:#f0f0f0; --text2:#c0c0c0; --text3:#909090;
   --panel:rgba(14,14,14,.88); --line:rgba(255,255,255,.14);
@@ -192,7 +193,10 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
   font-variant-numeric:tabular-nums;white-space:nowrap;padding:0 4px}
 .time b{font-weight:600;color:var(--text)}
 .vol{display:flex;align-items:center;gap:4px}
-#vol{width:84px;accent-color:var(--red);cursor:pointer}
+#vol{accent-color:var(--red);appearance:none;width:84px;height:24px;background:none;cursor:pointer}
+#vol::-webkit-slider-runnable-track{height:4px;border-radius:8px;background:linear-gradient(to right,var(--red) var(--fill),#ffffff50 var(--fill))}
+#vol::-webkit-slider-thumb{appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:white;border:2px solid var(--red)}
+#vol:focus-visible{outline:1px solid var(--red2);outline-offset:2px}
 
 .seek{position:relative;height:16px;display:flex;align-items:center;cursor:pointer;touch-action:none}
 .seek-track{position:relative;width:100%;height:4px;border-radius:2px;background:rgba(255,255,255,.18);overflow:hidden}
@@ -463,6 +467,7 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
     muteBtn.classList.toggle('is-muted', video.muted || video.volume === 0);
     muteBtn.setAttribute('aria-label', video.muted || video.volume === 0 ? labels.unmute : labels.mute);
     if (!dragging) vol.value = String(video.muted ? 0 : video.volume);
+    vol.style.setProperty('--fill', (Number(vol.value) * 100) + '%');
   }
 
   function updateFullscreen() {
@@ -738,6 +743,7 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
   stage.addEventListener('touchstart', showControls, { passive: true });
   document.addEventListener('keydown', function (event) {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.target === vol && event.key.startsWith('Arrow')) return;
     var key = event.key;
     if (key === ' ' || key === 'k' || key === 'K') { event.preventDefault(); togglePlay(); }
     else if (key === 'ArrowLeft') { event.preventDefault(); video.currentTime = Math.max(0, video.currentTime - 10); }

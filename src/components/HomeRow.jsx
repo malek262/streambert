@@ -12,6 +12,7 @@ import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { useMdblistRatings } from "../utils/mdblist";
 import { isRestricted } from "../utils/ageRating";
 import { useHomeRow } from "../utils/useHomeRows";
+import { cardGenres } from "../utils/visualControls.mjs";
 
 /** One home row: data, ratings and the shelf (or carousel) that shows it. */
 export default function HomeRow({
@@ -242,14 +243,16 @@ export default function HomeRow({
             const imdb = Number(mdblistRatings?.[key]?.imdb?.value);
             const hasImdb = Number.isFinite(imdb) && imdb > 0;
             const tmdb = Number(item.vote_average);
-            const value = hasImdb ? imdb : Number.isFinite(tmdb) ? tmdb : null;
+            const value = hasImdb ? imdb : tmdb > 0 ? tmdb : null;
+            const subtitle = [(item.release_date || item.first_air_date || "").slice(0, 4),
+              cardGenres(item)[0] || t(type === "tv" ? "common.series" : "common.movie")].filter(Boolean).join(" · ");
             return (
               <button
                 type="button"
                 className="rank-card"
                 key={key}
                 onClick={() => onSelect(item)}
-                aria-label={item.title || item.name}
+                aria-label={`${index + 1}. ${item.title || item.name}`}
               >
                 <span className="rank-card__body">
                   <span className="rank-card__num" aria-hidden="true">
@@ -272,7 +275,8 @@ export default function HomeRow({
                   )}
                   </span>
                 </span>
-                <span className="rank-card__title">{item.title || item.name}</span>
+                <span className="rank-card__title" title={item.title || item.name}>{item.title || item.name}</span>
+                <span className="rank-card__meta">{subtitle}</span>
               </button>
             );
           })}

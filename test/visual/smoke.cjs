@@ -1,0 +1,66 @@
+const { app, BrowserWindow } = require("electron");
+const fs = require("node:fs");
+const path = require("node:path");
+
+async function verifyControls() {
+  const win = new BrowserWindow({
+    width: 1060,
+    height: 780,
+    webPreferences: { backgroundThrottling: false },
+  });
+  const run = (code) => win.webContents.executeJavaScript(code);
+  await win.loadFile(path.resolve("dist/visual/index.html"));
+  await run(
+    `document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => resolve(true))))`,
+  );
+  fs.mkdirSync("screenshots", { recursive: true });
+  for (const name of ["Country", "Runtime", "Release date"]) {
+    await run(`(async () => {
+      const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const check = (ok, message) => { if (!ok) throw new Error(message); };
+      const label = ${JSON.stringify(name)};
+      const get = selector => document.querySelector(selector);
+      const chip = [...document.querySelectorAll('.db-chip')].find(el => el.querySelector('.db-chip__label').textContent === label);
+      check(chip, 'Missing filter: ' + label);
+      chip.click();
+      await frame();
+      if (label === 'Country') {
+        const input = get('.db-popover input');
+        input.focus();
+        check(getComputedStyle(input).outlineStyle === 'none', 'Native outline visible');
+      } else if (label === 'Runtime') {
+        const range = get('input[type=range]');
+        check(getComputedStyle(range).appearance === 'none', 'Native slider visible');
+        check(getComputedStyle(get('.db-done')).backgroundColor === 'rgb(229, 9, 20)', 'Unexpected action color');
+      } else {
+        get('.date-end').click();
+        await frame();
+        check(get('.date-calendar') && get('.date-grid button'), 'Missing inline calendar');
+      }
+      const bounds = get('.db-popover').getBoundingClientRect();
+      check(bounds.right <= innerWidth && bounds.bottom <= innerHeight && bounds.top >= 0, label + ' is clipped');
+      await get('.detail-rating img').decode();
+      check(get('.detail-rating img').naturalWidth > 0, 'Missing rating mark');
+    })()`);
+    const capture = await win.webContents.capturePage();
+    fs.writeFileSync(`screenshots/${name}.png`, capture.toPNG());
+    await run(`(async () => {
+      const day = document.querySelector('.date-grid button');
+      if (day) day.click();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      document.querySelector('.db-done').click();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      if (document.querySelector('.db-popover')) throw new Error('Apply did not close');
+      if (day && !document.querySelector('.db-chip--active')) throw new Error('Date not applied');
+    })()`);
+  }
+}
+
+app
+  .whenReady()
+  .then(verifyControls)
+  .then(() => app.exit(0))
+  .catch((error) => {
+    console.error(error);
+    app.exit(1);
+  });

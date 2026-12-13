@@ -48,24 +48,47 @@ import { formatBytes } from "../utils/storage";
 function SettingsSelect({ value, onChange, options, style }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
+  const trigger = useRef(null);
   const selectedLabel =
     options.find((o) => String(o.value) === String(value))?.label ?? value;
 
   useEffect(() => {
+    if (!open) return;
+    const active = ref.current?.querySelector('[aria-pressed="true"]');
+    active?.focus({ preventScroll: true });
+    active?.scrollIntoView({ block: "nearest" });
     const handler = (e) => {
       if (ref.current && !ref.current.contains(e.target)) setOpen(false);
     };
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
-  }, []);
+  }, [open]);
 
   return (
     <div
       ref={ref}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={event => {
+        if (event.key === "Escape" && open) {
+          event.stopPropagation();
+          setOpen(false);
+          trigger.current?.focus();
+        }
+        if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+        event.preventDefault();
+        if (!open) return setOpen(true);
+        const choices = [...ref.current.querySelectorAll(".settings-choice")];
+        const index = choices.indexOf(document.activeElement);
+        choices[(index + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length]?.focus();
+      }}
       style={{ position: "relative", display: "inline-block", ...style }}
     >
       {/* Trigger button */}
       <button
+        ref={trigger}
+        aria-expanded={open}
         type="button"
         onClick={() => setOpen((o) => !o)}
         style={{
@@ -76,7 +99,7 @@ function SettingsSelect({ value, onChange, options, style }) {
           padding: "9px 14px",
           background: open ? "var(--surface3)" : "var(--surface2)",
           border: `1px solid ${open ? "var(--red)" : "var(--border)"}`,
-          boxShadow: open ? "0 0 0 3px rgba(229,9,20,0.12)" : "none",
+          boxShadow: open ? "0 0 0 1px color-mix(in srgb, var(--red) 12%, transparent)" : "none",
           borderRadius: 8,
           color: "var(--text)",
           fontFamily: "var(--font-body)",
@@ -136,33 +159,41 @@ function SettingsSelect({ value, onChange, options, style }) {
           {options.map((o) => {
             const active = String(o.value) === String(value);
             return (
-              <div
+              <button
+                className="settings-choice"
+                type="button"
+                aria-pressed={active}
                 key={o.value}
-                onMouseDown={() => {
+                onClick={() => {
                   onChange(o.value);
                   setOpen(false);
+                  trigger.current?.focus();
                 }}
                 style={{
+                  display: "block",
+                  width: "100%",
+                  textAlign: "start",
+                  border: "none",
                   padding: "8px 12px",
                   fontSize: 14,
                   borderRadius: 7,
                   cursor: "pointer",
                   color: active ? "var(--red)" : "var(--text)",
-                  background: active ? "rgba(229,9,20,0.10)" : "transparent",
+                  background: active ? "color-mix(in srgb, var(--red) 10%, transparent)" : "transparent",
                   fontWeight: active ? 600 : 400,
                   transition: "background 0.1s, color 0.1s",
                   whiteSpace: "nowrap",
                 }}
                 onMouseEnter={(e) => {
                   if (!active)
-                    e.currentTarget.style.background = "rgba(255,255,255,0.06)";
+                    e.currentTarget.style.background = "var(--surface2)";
                 }}
                 onMouseLeave={(e) => {
                   if (!active) e.currentTarget.style.background = "transparent";
                 }}
               >
                 {o.label}
-              </div>
+              </button>
             );
           })}
         </div>
@@ -219,8 +250,8 @@ function ResetConfirmDialog({ onConfirm, onCancel }) {
             width: 52,
             height: 52,
             borderRadius: "50%",
-            background: "rgba(229,9,20,0.12)",
-            border: "1px solid rgba(229,9,20,0.3)",
+            background: "color-mix(in srgb, var(--red) 12%, transparent)",
+            border: "1px solid color-mix(in srgb, var(--red) 30%, transparent)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -326,8 +357,8 @@ function ConfirmDialog({
             width: 52,
             height: 52,
             borderRadius: "50%",
-            background: "rgba(229,9,20,0.12)",
-            border: "1px solid rgba(229,9,20,0.3)",
+            background: "color-mix(in srgb, var(--red) 12%, transparent)",
+            border: "1px solid color-mix(in srgb, var(--red) 30%, transparent)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -530,8 +561,8 @@ function CleanRow({
             danger
               ? {
                   color: hovered ? "#fff" : "var(--red)",
-                  background: hovered ? "rgba(229,9,20,0.85)" : "transparent",
-                  borderColor: hovered ? "transparent" : "rgba(229,9,20,0.35)",
+                  background: hovered ? "color-mix(in srgb, var(--red) 85%, transparent)" : "transparent",
+                  borderColor: hovered ? "transparent" : "color-mix(in srgb, var(--red) 35%, transparent)",
                   opacity: busy ? 0.5 : 1,
                   transition: "all 0.2s",
                 }
@@ -685,8 +716,8 @@ function VersionSection() {
               display: "inline-flex",
               alignItems: "center",
               gap: 6,
-              background: "rgba(229,9,20,0.12)",
-              border: "1px solid rgba(229,9,20,0.4)",
+              background: "color-mix(in srgb, var(--red) 12%, transparent)",
+              border: "1px solid color-mix(in srgb, var(--red) 40%, transparent)",
               color: "var(--red)",
               borderRadius: 8,
               padding: "6px 14px",
@@ -696,10 +727,10 @@ function VersionSection() {
               transition: "background 0.2s",
             }}
             onMouseEnter={(e) =>
-              (e.currentTarget.style.background = "rgba(229,9,20,0.22)")
+              (e.currentTarget.style.background = "color-mix(in srgb, var(--red) 22%, transparent)")
             }
             onMouseLeave={(e) =>
-              (e.currentTarget.style.background = "rgba(229,9,20,0.12)")
+              (e.currentTarget.style.background = "color-mix(in srgb, var(--red) 12%, transparent)")
             }
           >
             {t("settings.version.available", { version: result.latest })}
@@ -2015,8 +2046,8 @@ function LibraryPrivacySection() {
               marginTop: 12,
               fontSize: 13,
               color: "var(--red)",
-              background: "rgba(229,9,20,0.08)",
-              border: "1px solid rgba(229,9,20,0.2)",
+              background: "color-mix(in srgb, var(--red) 8%, transparent)",
+              border: "1px solid color-mix(in srgb, var(--red) 20%, transparent)",
               borderRadius: 8,
               padding: "10px 14px",
             }}
@@ -2870,7 +2901,7 @@ function SectionGroupHeader({ title, subtitle }) {
           {title}
         </div>
         <div
-          style={{ flex: 1, height: 1, background: "rgba(229,9,20,0.18)" }}
+          style={{ flex: 1, height: 1, background: "color-mix(in srgb, var(--red) 18%, transparent)" }}
         />
       </div>
       {subtitle && (
@@ -3311,7 +3342,7 @@ function SettingsTopBar({ sectionRefs, contentRef }) {
         zIndex: 100,
         background: "var(--bg, #141414)",
         borderBottom: "1px solid var(--border)",
-        padding: "0 48px",
+        padding: "0 var(--gutter)",
         backdropFilter: "blur(12px)",
       }}
     >
@@ -3328,6 +3359,7 @@ function SettingsTopBar({ sectionRefs, contentRef }) {
           {searchOpen ? (
             <div
               ref={searchBarRef}
+              className="settings-search-field"
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -3335,10 +3367,9 @@ function SettingsTopBar({ sectionRefs, contentRef }) {
                 flex: 1,
                 maxWidth: 540,
                 background: "var(--surface2)",
-                border: `1px solid ${noMatch ? "#ff3860" : "var(--red)"}`,
+                border: `1px solid ${noMatch ? "#ff3860" : "var(--focus)"}`,
                 borderRadius: 8,
                 padding: "5px 8px 5px 12px",
-                boxShadow: `0 0 0 3px ${noMatch ? "rgba(255,56,96,0.1)" : "rgba(229,9,20,0.1)"}`,
                 transition: "border-color 0.15s, box-shadow 0.15s",
               }}
             >
@@ -3574,7 +3605,7 @@ function SettingsTopBar({ sectionRefs, contentRef }) {
               gap: 8,
               background: navOpen ? "var(--surface3)" : "var(--surface2)",
               border: `1px solid ${navOpen ? "var(--red)" : "var(--border)"}`,
-              boxShadow: navOpen ? "0 0 0 3px rgba(229,9,20,0.1)" : "none",
+              boxShadow: navOpen ? "0 0 0 1px color-mix(in srgb, var(--red) 10%, transparent)" : "none",
               borderRadius: 8,
               padding: "6px 14px",
               fontSize: 13,
@@ -3657,7 +3688,7 @@ function SettingsTopBar({ sectionRefs, contentRef }) {
                   }}
                   onMouseEnter={(e) =>
                     (e.currentTarget.style.background =
-                      "rgba(255,255,255,0.07)")
+                      "var(--surface2)")
                   }
                   onMouseLeave={(e) =>
                     (e.currentTarget.style.background = "transparent")
@@ -3965,8 +3996,7 @@ export default function SettingsPage({
 
       <div
         ref={contentRef}
-        className="fade-in"
-        style={{ padding: "40px 48px 80px" }}
+        className="fade-in settings-content"
       >
         {/* Page title */}
         <div
@@ -4429,7 +4459,7 @@ export default function SettingsPage({
                       marginTop: 1,
                       boxShadow:
                         introSkipMode === value
-                          ? "0 0 0 3px rgba(229,9,20,0.18)"
+                          ? "0 0 0 1px color-mix(in srgb, var(--red) 18%, transparent)"
                           : "none",
                       transition: "all 0.15s",
                       display: "flex",
@@ -4703,7 +4733,7 @@ export default function SettingsPage({
             <div
               style={{
                 padding: "22px 24px",
-                background: "rgba(229,9,20,0.03)",
+                background: "color-mix(in srgb, var(--red) 3%, transparent)",
               }}
             >
               <div
@@ -4733,8 +4763,8 @@ export default function SettingsPage({
                         fontWeight: 700,
                         letterSpacing: 1,
                         color: "var(--red)",
-                        background: "rgba(229,9,20,0.12)",
-                        border: "1px solid rgba(229,9,20,0.25)",
+                        background: "color-mix(in srgb, var(--red) 12%, transparent)",
+                        border: "1px solid color-mix(in srgb, var(--red) 25%, transparent)",
                         padding: "2px 7px",
                         borderRadius: 4,
                         textTransform: "uppercase",
@@ -4762,11 +4792,11 @@ export default function SettingsPage({
                     style={{
                       color: resetHovered ? "#fff" : "var(--red)",
                       background: resetHovered
-                        ? "rgba(229,9,20,0.85)"
-                        : "rgba(229,9,20,0.08)",
+                        ? "color-mix(in srgb, var(--red) 85%, transparent)"
+                        : "color-mix(in srgb, var(--red) 8%, transparent)",
                       border: resetHovered
                         ? "1px solid transparent"
-                        : "1px solid rgba(229,9,20,0.3)",
+                        : "1px solid color-mix(in srgb, var(--red) 30%, transparent)",
                       transition: "all 0.2s",
                     }}
                   >

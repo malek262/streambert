@@ -134,19 +134,19 @@ export const WatchedIcon = ({ size = 22 }) => (
     width={size}
     height={size}
     fill="none"
-    style={{ filter: "drop-shadow(0 0 4px rgba(72,199,116,0.7))" }}
+    className="watched-mark"
   >
     <circle
       cx="12"
       cy="12"
       r="11"
-      fill="#1a2e1a"
-      stroke="#48c774"
+      fill="var(--surface)"
+      stroke="var(--text2)"
       strokeWidth="1.5"
     />
     <path
       d="M6.5 12.5l3.5 3.5 7-7"
-      stroke="#48c774"
+      stroke="var(--text)"
       strokeWidth="2.2"
       strokeLinecap="round"
       strokeLinejoin="round"

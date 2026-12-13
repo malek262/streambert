@@ -321,7 +321,7 @@
     color: var(--text2);
     font-size: var(--fs-label);
 }
-.iptv-page :is(button, select):focus-visible { outline: 2px solid var(--red2); outline-offset: -2px; }
+.iptv-page button:focus-visible { outline: 1px solid var(--focus); outline-offset: -2px; }
 
 @media (max-width: 840px) {
     .iptv-desk { grid-template-columns: minmax(0, 1fr); }

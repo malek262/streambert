@@ -8,7 +8,7 @@ import { useImdbTitle } from "../utils/imdbClient";
  * Renders nothing while loading and nothing when IMDb has no data, so a page
  * never shows an empty block.
  */
-export default function ImdbFacts({ type, id, apiKey, ratings = null }) {
+export default function ImdbFacts({ type, id, apiKey, ratings = null, certificate }) {
   const { t } = useTranslation();
   const { facts, loading } = useImdbTitle(type, id, apiKey);
 
@@ -21,11 +21,12 @@ export default function ImdbFacts({ type, id, apiKey, ratings = null }) {
   const metacritic = stripHasMetacritic ? null : facts.metacritic;
   const metacriticReviews = stripHasMetacritic ? null : facts.metacriticReviews;
 
+  const showCertificate = facts.certificate && facts.certificate !== certificate;
   const hasAnything =
     metacritic != null ||
-    facts.awardNominations != null ||
-    facts.certificate ||
-    facts.productionStatus;
+    facts.awardNominations > 0 ||
+    showCertificate ||
+    (facts.productionStatus && facts.productionStatus !== "Released");
   if (!hasAnything) return null;
 
   return (
@@ -39,13 +40,13 @@ export default function ImdbFacts({ type, id, apiKey, ratings = null }) {
           ) : null}
         </span>
       )}
-      {facts.awardNominations != null && (
+      {facts.awardNominations > 0 && (
         <span className="imdb-facts__item">
           <span className="imdb-facts__label">{t("detail.imdb.awards")}</span>
           <strong>{facts.awardNominations}</strong>
         </span>
       )}
-      {facts.certificate && (
+      {showCertificate && (
         <span className="imdb-facts__item">
           <span className="imdb-facts__label">{t("detail.imdb.certificate")}</span>
           <strong>{facts.certificate}</strong>
