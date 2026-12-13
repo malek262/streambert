@@ -692,8 +692,13 @@ export default function App() {
   }, [apiKey]);
 
   useEffect(() => {
+    if (offline || page !== "home") return;
     fetchTrending();
-  }, [fetchTrending]);
+    const timer = setInterval(() => {
+      if (!document.hidden) fetchTrending();
+    }, 30 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [fetchTrending, offline, page]);
 
   const retryHome = useCallback(() => {
     if (offline) return;
@@ -1106,6 +1111,7 @@ export default function App() {
       });
       // A watched title has no resume position: drop the stale percentage so it
       // cannot reappear when the flag is removed again.
+      storage.set("dlTime_" + key, null);
       setProgress((prev) => {
         if (!(key in prev)) return prev;
         const next = { ...prev };
@@ -1425,6 +1431,7 @@ export default function App() {
               <DiscoverPage
                 key={`${selected.kind || "discover"}:${selected.id || "default"}:${selected.mediaType || "movie"}`}
                 category={selected}
+                progress={progress}
                 apiKey={apiKey}
                 onSelect={handleSelectResult}
                 onBack={navigateBack}
@@ -1502,6 +1509,7 @@ export default function App() {
                 history={history}
                 inProgress={inProgress}
                 saved={savedList}
+                onToggleSave={toggleSave}
                 progress={progress}
                 onSelect={handleSelectResult}
                 onOpenContinue={openContinue}

@@ -139,6 +139,11 @@ export function sortOptionsFor(backend, mediaType = "movie", { clientSorts = tru
     // The MDBList backend already sorts by IMDb rating and votes server-side.
     if (option.client) return clientSorts && backend !== "mdblist";
     return backend === "mdblist" ? !!option.mdblist : !!option.tmdb?.[type];
+  }).map((option) => {
+    if (backend === "mdblist" && ["rating", "votes"].includes(option.key)) {
+      return { ...option, labelKey: `discover.sorts.${option.mdblist}` };
+    }
+    return option;
   });
 }
 
@@ -156,6 +161,7 @@ export function resolveSort(model, mediaType = "movie") {
       SORT_OPTIONS.find((entry) => entry.key === "popularity");
     return { sort: option.mdblist, sortOrder: order };
   }
+  if (clientSortFieldOf(model.sort)) return { sortBy: "popularity.desc" };
   const option =
     SORT_OPTIONS.find((entry) => entry.key === model.sort && entry.tmdb?.[type]) ||
     SORT_OPTIONS.find((entry) => entry.key === "popularity");
@@ -858,7 +864,7 @@ export function getPresets(backend, mediaType = "movie") {
     });
   }
 
-  return presets;
+  return presets.filter((preset) => backend === "mdblist" || preset.id !== "score");
 }
 
 /** Apply a quick pick, dropping whatever the active backend cannot express. */

@@ -102,8 +102,9 @@ export function normalizeEntryRatings(ratings) {
   for (const entry of ratings) {
     const source = String(entry?.source || "").toLowerCase();
     if (!source) continue;
-    const value = toNumber(entry?.value);
     const score = toNumber(entry?.score);
+    const value = toNumber(entry?.value) ??
+      (source === "imdb" && score != null && score >= 0 && score <= 100 ? score / 10 : null);
     const votes = toNumber(entry?.votes);
     if (value == null && score == null) continue;
     out[source] = { value, score, votes };

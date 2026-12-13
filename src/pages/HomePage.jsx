@@ -156,7 +156,7 @@ export default function HomePage({
 
       {/* ── Hero slider (always first) ── */}
       {!loading && heroItems.length > 0 && (
-        <HeroCarousel items={heroItems} onSelect={onSelect} />
+        <HeroCarousel items={heroItems} onSelect={onSelect} onToggleSave={onToggleSave} isSaved={isSaved} />
       )}
 
       {/* ── Rows in user-configured order ── */}

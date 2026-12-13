@@ -27,6 +27,7 @@ export default function LibraryPage({
   history,
   inProgress,
   saved,
+  onToggleSave,
   progress,
   onSelect,
   onOpenContinue,
@@ -139,22 +140,21 @@ export default function LibraryPage({
     });
   }, [watchedWithState, needle, watchedType, watchedStatus]);
 
-  const watchedTypeCounts = useMemo(
-    () => ({
-      all: watchedWithState.length,
-      series: watchedWithState.filter((group) => group.media_type === "tv").length,
-      movies: watchedWithState.filter((group) => group.media_type === "movie").length,
-    }),
-    [watchedWithState],
-  );
-  const watchedStatusCounts = useMemo(
-    () => ({
-      all: watchedWithState.length,
-      completed: watchedWithState.filter((group) => group.state === "completed").length,
-      watching: watchedWithState.filter((group) => group.state === "watching").length,
-    }),
-    [watchedWithState],
-  );
+  const matchingTitles = watchedWithState.filter(group =>
+    String(group.title || "").toLowerCase().includes(needle));
+  const typePool = matchingTitles.filter(group => watchedStatus === "all" || group.state === watchedStatus);
+  const statusPool = matchingTitles.filter(group => watchedType === "all" ||
+    group.media_type === (watchedType === "series" ? "tv" : "movie"));
+  const watchedTypeCounts = {
+    all: typePool.length,
+    series: typePool.filter(group => group.media_type === "tv").length,
+    movies: typePool.filter(group => group.media_type === "movie").length,
+  };
+  const watchedStatusCounts = {
+    all: statusPool.length,
+    completed: statusPool.filter(group => group.state === "completed").length,
+    watching: statusPool.filter(group => group.state === "watching").length,
+  };
   const visibleSaved = useMemo(
     () =>
       needle
@@ -348,6 +348,8 @@ export default function LibraryPage({
         ageRating={rating.cert}
         restricted={isRestricted(rating.minAge, ageLimitSetting)}
         imdbRating={gridRatings[key]?.imdb?.value ?? null}
+        onToggleSave={onToggleSave}
+        isSaved
         onClick={() => onSelect(item)}
       />
     );
@@ -368,7 +370,7 @@ export default function LibraryPage({
                 role="tab"
                 aria-selected={tab === id}
                 className={`library-tab${tab === id ? " library-tab--active" : ""}`}
-                onClick={() => setTab(id)}
+                onClick={() => { setTab(id); setConfirmClear(false); }}
               >
                 {t(`library.tabs.${id}`)}
                 <span className="library-tab__count">
@@ -387,26 +389,30 @@ export default function LibraryPage({
 
         {tab === "watched" && (
           <div className="library-toolbar__row library-toolbar__row--filters">
-            <div className="history-filters">
+            <div className="history-filters" role="group" aria-label={t("library.typeLabel")}>
+              <span className="library-filter-label">{t("library.typeLabel")}</span>
               {["all", "series", "movies"].map((id) => (
                 <button
                   key={id}
                   type="button"
                   className={`history-filter${watchedType === id ? " history-filter--active" : ""}`}
                   onClick={() => setWatchedType(id)}
+                  aria-pressed={watchedType === id}
                 >
                   {t(`library.filters.${id}`)}
                   <span className="history-filter__count">{watchedTypeCounts[id]}</span>
                 </button>
               ))}
             </div>
-            <div className="history-filters">
+            <div className="history-filters" role="group" aria-label={t("library.statusLabel")}>
+              <span className="library-filter-label">{t("library.statusLabel")}</span>
               {["all", "completed", "watching"].map((id) => (
                 <button
                   key={id}
                   type="button"
                   className={`history-filter${watchedStatus === id ? " history-filter--active" : ""}`}
                   onClick={() => setWatchedStatus(id)}
+                  aria-pressed={watchedStatus === id}
                 >
                   {t(`library.status.${id}`)}
                   <span className="history-filter__count">{watchedStatusCounts[id]}</span>
@@ -418,16 +424,18 @@ export default function LibraryPage({
 
         <div className="library-toolbar__row library-toolbar__row--filters">
           {tab === "history" ? (
-            <div className="history-filters">
+            <div className="history-filters" role="group" aria-label={t("library.typeLabel")}>
+              <span className="library-filter-label">{t("library.typeLabel")}</span>
               {HISTORY_FILTERS.map((id) => (
                 <button
                   key={id}
                   type="button"
                   className={`history-filter${filter === id ? " history-filter--active" : ""}`}
                   onClick={() => setFilter(id)}
+                  aria-pressed={filter === id}
                 >
                   {t(`library.filters.${id}`)}
-                  <span className="history-filter__count">{groups[id].length}</span>
+                  <span className="history-filter__count">{filterGroups(groups[id], query).length}</span>
                 </button>
               ))}
             </div>
@@ -438,6 +446,7 @@ export default function LibraryPage({
             <input
               className="history-search"
               type="search"
+              aria-label={t("library.searchAll")}
               value={query}
               placeholder={t("library.searchAll")}
               onChange={(event) => setQuery(event.target.value)}

@@ -85,13 +85,14 @@ const withType = (items, mediaType) =>
   (items || []).map((item) => ({ ...item, media_type: mediaType }));
 
 /** Fetch pages until `needed` released items are collected. */
-async function fetchReleased(fetchPage, needed, signal, maxPages = MAX_PAGES) {
+async function fetchReleased(fetchPage, needed, signal, maxPages = MAX_PAGES, start = 1, onNext) {
   let collected = [];
-  for (let page = 1; page <= maxPages; page += 1) {
+  for (let page = start; page < start + maxPages; page += 1) {
     const data = await fetchPage(page, signal);
     const results = (data?.results || []).filter((item) => !isUnreleased(item));
     collected = dedupeMediaItems([...collected, ...results]);
     const totalPages = Math.min(data?.total_pages || 1, 500);
+    onNext?.(page < totalPages ? page + 1 : null);
     if (collected.length >= needed || page >= totalPages) break;
   }
   return collected;
@@ -148,7 +149,7 @@ function seedWeightOf(source, { progress = {}, watched = {} }) {
   return Math.min(1, 0.35 + (0.65 * (progress[key] || 0)) / 100);
 }
 
-async function loadRecommended({ needed, apiKey, history, progress, watched, signal, excludeKeys }) {
+async function loadRecommended({ needed, apiKey, history, progress, watched, signal, excludeKeys, page = 1, onNext }) {
   const sources = recentSources(history, { progress, watched });
   if (!sources.length) return [];
 
@@ -157,26 +158,31 @@ async function loadRecommended({ needed, apiKey, history, progress, watched, sig
       const type = source.media_type === "tv" ? "tv" : "movie";
       try {
         const recommendations = await tmdbFetch(
-          `/${type}/${source.id}/recommendations`,
+          `/${type}/${source.id}/recommendations?page=${page}`,
           apiKey,
           { signal },
         );
         let items = withType(recommendations?.results, type);
         // `similar` fills the gap when TMDB has no recommendation list.
-        if (items.length < 6) {
+        if (page < recommendations?.total_pages) onNext?.(page + 1);
+        if (page === 1 && items.length < 6) {
           const similar = await tmdbFetch(`/${type}/${source.id}/similar`, apiKey, {
             signal,
+          }).catch((error) => {
+            if (error?.name === "AbortError") throw error;
+            return null;
           });
           items = dedupeMediaItems([...items, ...withType(similar?.results, type)]);
         }
         return { seed: { ...source, weight: seedWeightOf(source, { progress, watched }) }, items };
       } catch (error) {
         if (error?.name === "AbortError") throw error;
-        return { seed: source, items: [] };
+        return { seed: source, items: [], error };
       }
     }),
   );
 
+  if (groups.every(group => group.error)) throw groups[0].error;
   const profile = buildTasteProfile(history, { progress });
   const ranked = rankRecommendations({
     groups,
@@ -202,7 +208,7 @@ function abortIfCancelled(signal) {
   throw error;
 }
 
-async function loadRow(
+export async function loadRow(
   row,
   {
     needed,
@@ -212,7 +218,8 @@ async function loadRow(
     watched,
     signal,
     rowFilterSets,
-    hideWatchedMode,
+    page = 1,
+    onNext,
   },
 ) {
   const excludeKeys = new Set([
@@ -308,6 +315,7 @@ async function loadRow(
           ),
         needed,
         signal,
+        MAX_PAGES, page, onNext,
       );
 
     case "trendingTV":
@@ -318,25 +326,31 @@ async function loadRow(
           ),
         needed,
         signal,
+        MAX_PAGES, page, onNext,
       );
 
     case "topRated": {
+      // Read an equal page window on both sides so neither skips titles.
+      const count = onNext ? Infinity : Math.ceil(needed / 2) + 2;
+      const next = (cursor) => { if (cursor === page + 2) onNext?.(cursor); };
       const [movies, shows] = await Promise.all([
         fetchReleased(
           (page, abort) =>
             tmdbFetch(`/movie/top_rated?page=${page}`, apiKey, { signal: abort }).then(
               (data) => ({ ...data, results: withType(data?.results, "movie") }),
             ),
-          Math.ceil(needed / 2) + 2,
+          count,
           signal,
+          onNext ? 2 : MAX_PAGES, page, next,
         ),
         fetchReleased(
           (page, abort) =>
             tmdbFetch(`/tv/top_rated?page=${page}`, apiKey, { signal: abort }).then(
               (data) => ({ ...data, results: withType(data?.results, "tv") }),
             ),
-          Math.ceil(needed / 2) + 2,
+          count,
           signal,
+          onNext ? 2 : MAX_PAGES, page, next,
         ),
       ]);
       const merged = [];
@@ -381,6 +395,8 @@ async function loadRow(
 
     case "recommended":
       return loadRecommended({
+        page,
+        onNext,
         needed,
         apiKey,
         history,
@@ -416,11 +432,18 @@ export function useHomeRow(
   },
 ) {
   const [state, setState] = useState(() => ({
-    items: readRowCache(row?.id),
+    items: row?.id === "recommended" ? [] : readRowCache(row?.id),
     loading: true,
     error: null,
   }));
   const [reloadToken, setReloadToken] = useState(0);
+  useEffect(() => {
+    if (!enabled || offline || !["top10", "trendingMovies", "trendingTV"].includes(row?.id)) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) setReloadToken(token => token + 1);
+    }, 30 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [enabled, offline, row?.id]);
   const runRef = useRef(0);
 
   // Only the recommendation shelf reads the watch history, and it refetches
@@ -474,7 +497,7 @@ export function useHomeRow(
             hideWatchedMode,
           });
           if (run !== runRef.current) return;
-          writeRowCache(row?.id, items);
+          if (row.id !== "recommended") writeRowCache(row.id, items);
           setState({ items, loading: false, error: null });
           return;
         } catch (error) {
@@ -496,7 +519,7 @@ export function useHomeRow(
           // Out of retries: keep the last known good items on screen (if any)
           // and let the row show its error state with a manual retry.
           setState({
-            items: readRowCache(row?.id),
+            items: row.id === "recommended" ? [] : readRowCache(row.id),
             loading: false,
             error,
           });

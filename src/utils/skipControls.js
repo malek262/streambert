@@ -11,18 +11,7 @@
 /** The guest-side script: UI + keyboard. */
 export const SKIP_CONTROLS_JS = `
 (function() {
-  if (window.__skipControlsInjected) return;
-  var style = document.createElement('style');
-  style.innerHTML =
-    '*:focus, *:focus-visible {' +
-    'outline: none !important;' +
-    'box-shadow: none !important;' +
-    '}' +
-    'video:focus, video:focus-visible {' +
-    'outline: none !important;' +
-    'box-shadow: none !important;' +
-    '}';
-  document.head.appendChild(style);
+  if (window.__skipControlsInjected || document.body?.hasAttribute('data-streambert-player')) return;
   window.__skipControlsInjected = true;
 
   var BACK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:26px;height:26px"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-4.53"/><text x="13.5" y="15.5" text-anchor="middle" font-size="6.5" fill="currentColor" stroke="none" font-weight="800" font-family="system-ui,sans-serif">15</text></svg>';
@@ -91,30 +80,23 @@ export const SKIP_CONTROLS_JS = `
     idleTimer = setTimeout(function() { wrap.style.opacity = '0'; }, 2500);
   }
   document.addEventListener('mousemove', show, true);
-  document.addEventListener('keydown', function(e) {
+  function onKey(e) {
     const active = document.activeElement;
 
-    // Keine Shortcuts wenn User tippt
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.defaultPrevented) return;
+    if (![' ', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     if (
       active &&
-      active.matches('input, textarea, [contenteditable="true"]')
+      active.matches('input, textarea, select, [contenteditable="true"]')
     ) {
       return;
     }
 
-    // Key repeat blockieren (wenn Taste gehalten wird)
-    if (e.repeat) return;
-
     const v = document.querySelector('video');
     if (!v) return;
-
-    // Throttle (max 1 Aktion alle 250ms)
-    const now = Date.now();
-    if (window.__skipKeyCooldown && now < window.__skipKeyCooldown) return;
-    window.__skipKeyCooldown = now + 250;
-
-    if (e.code === 'Space') {
-      e.preventDefault(); // verhindert Scrollen
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key === ' ') {
       if (v.paused) v.play();
       else v.pause();
       show();
@@ -126,19 +108,26 @@ export const SKIP_CONTROLS_JS = `
     }
 
     if (e.key === 'ArrowRight') {
-      v.currentTime = Math.min(v.duration || 0, v.currentTime + 10);
+      v.currentTime = Math.min(v.duration || Infinity, v.currentTime + 10);
       show();
     }
-  }, true);
+  }
+  document.addEventListener('keydown', onKey, true);
+  window.__removeSkipControls = function() {
+    clearTimeout(idleTimer);
+    document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('mousemove', show, true);
+    wrap.remove();
+    window.__skipControlsInjected = false;
+    delete window.__removeSkipControls;
+  };
 })();
 `;
 
 /** Removes what the script above added. */
 export const REMOVE_SKIP_CONTROLS_JS = `
 (() => {
-  const el = document.getElementById('__skip-ui');
-  if (el) el.remove();
-  window.__skipControlsInjected = false;
+  window.__removeSkipControls?.();
 })()
 `;
 

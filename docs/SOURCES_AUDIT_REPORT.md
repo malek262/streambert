@@ -1,5 +1,12 @@
 # Streambert — Independent Audit of the Source Layer (Global + Arabic)
 
+**Astra follow-up (2026-12-13, code audit).** The previous assumption that the
+local player was never injected twice was incorrect: Movie and TV can mount it
+in the same guest as external sources. The shared script checks the document
+marker and removes its listeners on teardown. The Live TV empty state now
+distinguishes filtered favourites from an empty collection and offers a way to
+include failed attempts. This does not establish provider availability.
+
 > **Second field report, 2026-12-12 (VERIFIED live).**
 >
 > **Live TV: what was the app and what was the provider.** NgoLiveTV's host

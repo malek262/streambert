@@ -2122,8 +2122,7 @@ export default function TVPage({
 
   useEffect(() => {
     const wv = webviewRef.current;
-    // Every source: the app's own player page is the one guest that already
-    // has these shortcuts, and it is never a `webview` here.
+    // The script checks the guest document for the built-in player marker.
     if (!wv || !playing) return undefined;
 
     const inject = () => {

@@ -23,6 +23,8 @@
     "quit": "Quit App"
   },
   "library": {
+    "typeLabel": "Format",
+    "statusLabel": "Progress",
     "title": "My Library",
     "subtitle": "Watch history, progress, and saved titles",
     "watchlist": "Watchlist ({{count}})",
@@ -867,6 +869,8 @@
     "markProgress": "Mark progress:"
   },
   "home": {
+    "pauseSlides": "Pause slideshow",
+    "resumeSlides": "Resume slideshow",
     "viewAll": "View all",
     "rows": {
       "continue": "Continue Watching",
@@ -914,6 +918,10 @@
     }
   },
   "discover": {
+    "scopeCatalog": "Catalog order across pages",
+    "scopeLoaded": "Sort and filter loaded titles",
+    "scopeList": "Sort the fetched list before paging",
+    "sortLabel": "Sort by",
     "title": "Discover",
     "eyebrow": "TMDB CATALOG",
     "back": "Back",
@@ -969,16 +977,16 @@
       "revenue.asc": "Lowest revenue",
       "first_air_date.desc": "Newest air dates",
       "first_air_date.asc": "Oldest air dates",
-      "popularity": "Most popular",
-      "rating": "Highest rated (TMDB)",
-      "votes": "Most rated (TMDB)",
-      "release": "Newest releases",
+      "popularity": "Popularity",
+      "rating": "TMDB rating",
+      "votes": "TMDB votes",
+      "release": "Release date",
       "score": "MDBList score",
-      "revenue": "Highest revenue",
+      "revenue": "Revenue",
       "metacritic": "Metacritic",
       "tomatoes": "Rotten Tomatoes",
       "letterboxd": "Letterboxd",
-      "title": "Title (A–Z)",
+      "title": "Title",
       "rank": "List order",
       "scoreAverage": "Average score",
       "releasedigital": "Digital release date",
@@ -992,8 +1000,8 @@
       "added": "Date added",
       "random": "Random",
       "trakt": "Trakt",
-      "imdbRating": "Highest rated (IMDb)",
-      "imdbVotes": "Most rated (IMDb)"
+      "imdbRating": "IMDb rating",
+      "imdbVotes": "IMDb votes"
     },
     "country": "Country",
     "allCountries": "All countries",
@@ -1039,7 +1047,7 @@
       "buy": "Buy"
     },
     "builder": {
-      "builderTab": "Builder",
+      "builderTab": "Browse",
       "searchTab": "Search",
       "source": "Source",
       "addFilter": "Add filter",
@@ -1453,6 +1461,7 @@
     "otherRelease": "other release"
   },
   "iptv": {
+    "showAllChannels": "Show all channels, including failed attempts",
     "title": "Live TV",
     "intro": "Public channels from NgoLiveTV, grouped by what you want to watch. Playback opens the broadcaster's own player.",
     "playlist": "Playlist",

@@ -164,9 +164,8 @@ export default function DiscoverBuilder({
     [filterLabels],
   );
   const [openKey, setOpenKey] = useState(null);
-  const [addedKeys, setAddedKeys] = useState([]);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef(null);
+  const editor = useRef(null);
+  const beforeEdit = useRef(null);
   const [providerNames, setProviderNames] = useState({});
 
   const genreNames = useMemo(
@@ -193,23 +192,32 @@ export default function DiscoverBuilder({
     [active],
   );
 
-  // Chips = active filters plus filters the user added but has not filled in yet.
-  const chips = useMemo(() => {
-    const keys = [...new Set([...active.map((f) => f.key), ...addedKeys])];
-    return keys.map((key) => ({
-      key,
-      filter: activeByKey[key] || null,
-    }));
-  }, [active, addedKeys, activeByKey]);
-
   useEffect(() => {
-    if (!menuOpen) return undefined;
-    const close = (event) => {
-      if (!menuRef.current?.contains(event.target)) setMenuOpen(false);
+    if (!openKey) return;
+    const trigger = editor.current?.querySelector(".db-chip");
+    const popup = editor.current?.querySelector(".db-popover");
+    const position = () => {
+      if (!popup || !trigger) return;
+      const bounds = trigger.getBoundingClientRect();
+      popup.style.left = `${Math.min(0, window.innerWidth - bounds.left - popup.offsetWidth - 20)}px`;
     };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [menuOpen]);
+    position();
+    window.addEventListener("resize", position);
+    const close = (event) => {
+      if (event.type === "keydown" && event.key !== "Escape") return;
+      if (event.type === "pointerdown" && editor.current?.contains(event.target)) return;
+      if (event.key === "Escape") trigger?.focus();
+      onChange(beforeEdit.current);
+      setOpenKey(null);
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("resize", position);
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [openKey, onChange]);
 
   const sorts = useMemo(
     () => sortOptionsProp || sortOptionsFor(backend, mediaType),
@@ -234,16 +242,9 @@ export default function DiscoverBuilder({
 
   const removeFilter = (key) => {
     const next = clearFilter(model, key);
-    setAddedKeys((previous) => previous.filter((entry) => entry !== key));
     setOpenKey(null);
     onChange(next);
     onApply(next);
-  };
-
-  const addFilter = (key) => {
-    setMenuOpen(false);
-    if (!addedKeys.includes(key)) setAddedKeys((previous) => [...previous, key]);
-    setOpenKey(key);
   };
 
   const copyAll = () => {
@@ -261,10 +262,9 @@ export default function DiscoverBuilder({
 
   const clearAll = () => {
     let next = model;
-    for (const key of [...active.map((filter) => filter.key), ...addedKeys]) {
+    for (const { key } of active) {
       next = clearFilter(next, key);
     }
-    setAddedKeys([]);
     setOpenKey(null);
     onChange(next);
     onApply(next);
@@ -288,7 +288,7 @@ export default function DiscoverBuilder({
         return (
           <RangePopover
             {...common}
-            title={t("discover.builder.rating")}
+            title={t(labels.rating)}
             kind={t("discover.builder.ratings")}
             minKey="ratingMin"
             maxKey="ratingMax"
@@ -395,6 +395,7 @@ export default function DiscoverBuilder({
                 type="button"
                 key={type}
                 className={mediaType === type ? "active" : ""}
+                aria-pressed={mediaType === type}
                 onClick={() => onMediaTypeChange(type)}
               >
                 {t(
@@ -439,6 +440,7 @@ export default function DiscoverBuilder({
             <button
               type="button"
               className={backend === "tmdb" ? "active" : ""}
+              aria-pressed={backend === "tmdb"}
               onClick={() => onBackendChange("tmdb")}
             >
               TMDB
@@ -446,6 +448,7 @@ export default function DiscoverBuilder({
             <button
               type="button"
               className={backend === "mdblist" ? "active" : ""}
+              aria-pressed={backend === "mdblist"}
               onClick={() => onBackendChange("mdblist")}
             >
               MDBList
@@ -457,9 +460,11 @@ export default function DiscoverBuilder({
           <div className="db-sort">
             <select
               className="db-select"
+              aria-label={t("discover.sortLabel")}
               value={model.sort}
               onChange={(event) => {
-                const next = { ...model, sort: event.target.value };
+                const sort = event.target.value;
+                const next = { ...model, sort, order: sort === "title" ? "asc" : "desc" };
                 onChange(next);
                 onApply(next);
               }}
@@ -471,7 +476,7 @@ export default function DiscoverBuilder({
               ))}
             </select>
             {sortHint && <span className="db-hint db-sort__hint">{sortHint}</span>}
-            <button
+            {!["rank", "random"].includes(model.sort) && <button
               type="button"
               className="db-icon-btn"
               title={t(
@@ -488,8 +493,9 @@ export default function DiscoverBuilder({
                 onApply(next);
               }}
             >
-              {model.order === "asc" ? "↑" : "↓"}
-            </button>
+              {model.order === "asc" ? "↑ " : "↓ "}
+              {t(model.order === "asc" ? "discover.builder.ascending" : "discover.builder.descending")}
+            </button>}
           </div>
         )}
       </div>
@@ -527,6 +533,7 @@ export default function DiscoverBuilder({
             onClick={() => {
               onQueryChange("");
               onSearchYearChange("");
+              onSearchSubmit(true);
             }}
           >
             {t("discover.builder.clear")}
@@ -537,37 +544,8 @@ export default function DiscoverBuilder({
       {mode === "browse" || availableFilters ? (
         <>
           <div className="db-chips">
-            <div className="db-menu-wrap" ref={menuRef}>
-              <button
-                type="button"
-                className="db-add"
-                onClick={() => setMenuOpen((open) => !open)}
-                aria-expanded={menuOpen}
-              >
-                + {t("discover.builder.addFilter")}
-              </button>
-              {menuOpen && (
-                <div className="db-menu" role="menu">
-                  {available.map((key) => (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      key={key}
-                      onClick={() => addFilter(key)}
-                    >
-                      {t(labels[key])}
-                    </button>
-                  ))}
-                  {!hasMdblistKey && (
-                    <div className="db-menu__note">
-                      {t("discover.builder.mdblistKeyHint")}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {chips.map(({ key, filter }) => {
+            {available.map((key) => {
+              const filter = activeByKey[key];
               const label = t(labels[key]);
               const summary = filter
                 ? describe(filter, t, {
@@ -578,37 +556,41 @@ export default function DiscoverBuilder({
                 : "";
               const isOpen = openKey === key;
               return (
-                <div className="db-chip-wrap" key={key}>
+                <div className="db-chip-wrap" key={key} ref={isOpen ? editor : null}>
                   <button
                     type="button"
                     className={`db-chip${filter ? " db-chip--active" : ""}${
                       isOpen ? " db-chip--open" : ""
                     }`}
-                    onClick={() => setOpenKey(isOpen ? null : key)}
+                    onClick={() => {
+                      if (isOpen) onChange(beforeEdit.current);
+                      else beforeEdit.current = model;
+                      setOpenKey(isOpen ? null : key);
+                    }}
                     aria-expanded={isOpen}
                   >
                     <span className="db-chip__label">{label}</span>
                     <span className="db-chip__value">
-                      {summary || t("discover.builder.choose")}
+                      {summary || "⌄"}
                     </span>
                   </button>
-                  <button
+                  {filter && <button
                     type="button"
                     className="db-chip__remove"
-                    aria-label={t("discover.builder.remove")}
+                    aria-label={`${t("discover.builder.remove")} ${label}`}
                     onClick={(event) => {
                       event.stopPropagation();
                       removeFilter(key);
                     }}
                   >
                     ×
-                  </button>
+                  </button>}
                   {isOpen && renderPopover(key)}
                 </div>
               );
             })}
 
-            {chips.length > 0 && (
+            {active.length > 0 && (
               <>
                 <button type="button" className="db-link" onClick={copyAll}>
                   {t("discover.builder.copyAll")}
@@ -625,18 +607,6 @@ export default function DiscoverBuilder({
                 {t("discover.builder.reset")}
               </button>
             )}
-            {/* In search mode the form above owns Search / Clear; a second
-                button here would fire the same query twice. */}
-            {mode !== "search" && (
-              <button
-                type="button"
-                className="db-btn db-btn--primary"
-                onClick={() => commit(model)}
-                disabled={loading}
-              >
-                {t("discover.builder.search")}
-              </button>
-            )}
           </div>
 
           {mode === "browse" && presets?.length > 0 && (
@@ -650,7 +620,6 @@ export default function DiscoverBuilder({
                   key={preset.id}
                   className="db-pill"
                   onClick={() => {
-                    setAddedKeys([]);
                     setOpenKey(null);
                     onPreset(preset);
                   }}

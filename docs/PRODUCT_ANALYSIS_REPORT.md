@@ -1,6 +1,6 @@
 # Streambert (fork) — Product, Architecture & Competitive Analysis
 
-**Original review:** 2026-12-07. **Latest follow-up:** 2026-12-11 (§11.12).
+**Original review:** 2026-12-07. **Latest follow-up:** 2026-12-13 (§11.15).
 **Original scope:** branch `feat/player-sources`, working tree clean, 102 files / +22,755 lines versus `origin/main` (upstream `truelockmc/streambert`). Sections 1–10 and the appendices describe that baseline unless noted; §11 records subsequent changes.
 **Method:** static read of the full renderer, main process, preload bridges, IPC modules, styles, tests and CI. No runtime profiling; performance statements are derived from request counts and code paths, not measurements.
 
@@ -936,6 +936,31 @@ Reported from the running app the day after the custom playlists shipped.
 the assembled app (isolated profile, driven over the DevTools protocol): a
 custom channel played, its fullscreen button entered and left, Esc left it, and
 the host keyboard shortcuts paused and seeked the guest.
+
+### 11.15 Astra: Home, Discover and Library (2026-12-13)
+
+- Hero interleaves TMDB weekly movie and TV trends. Up to eight slides rotate
+  from a daily offset in a pool of twenty. Backdrops, release and hide rules
+  gate admission. The 6.5-second clock pauses offscreen and has a manual toggle.
+  The language-specific trend snapshot lasts 30 minutes. Visible Home checks
+  again every 30 minutes, including active daily and weekly trend shelves.
+- Top 10 Today is a filtered TMDB daily trend (6/10, 150 votes minimum), not
+  viewer counts. Continue Watching uses local history, progress and watched
+  episodes. The six-hour shelf cache is a fallback, not a refresh cadence.
+- Recommended uses up to eight distinct seeds from the last 30 days, preferring
+  watched titles or at least 15% progress. Home and View all now share ranking,
+  reasons, exclusions and a mixed starting type. The preview survives a failed
+  expansion. Local filters and sorting never replace a ranked shelf with Discover.
+- Catalog browsing targets 48 visible TMDB items within four pages per batch.
+  TMDB search advances the submitted query, not edits in the input. MDBList
+  catalogs use opaque cursors and server IMDb order. TMDB IMDb ordering uses
+  loaded ratings only. Explicit list views sort the fetched pool (up to 1,000)
+  before showing batches of 60. The old implicit 300-vote demotion has been
+  removed from Discover. Use the votes filter to impose an explicit minimum.
+- Library counts respect the other active facet and search. Watched clears
+  percentage and elapsed seconds. Watchlist removal is available on the card.
+- Public IMDb remains an optional source for similarity and IMDb shelves;
+  it is not a catalog-wide sortable index. No per-card GraphQL fan-out was added.
 
 ### 11.9 Hero composition and autoplay clock
 

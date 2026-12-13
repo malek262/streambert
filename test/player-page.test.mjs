@@ -472,9 +472,12 @@ test("keyboard play, seek and fullscreen work with the same controls as clicks",
   key("ArrowLeft");
   assert.equal(video.currentTime, 0);
   key("ArrowRight");
-  assert.equal(video.currentTime, 5);
+  assert.equal(video.currentTime, 10);
   assert.equal(key("ArrowRight", { ctrlKey: true }).defaultPrevented, false);
-  assert.equal(video.currentTime, 5);
+  assert.equal(video.currentTime, 10);
+  video.currentTime = 97;
+  key("ArrowRight");
+  assert.equal(video.currentTime, 100);
 
   const full = get("fsBtn");
   assert.equal(full.getAttribute("aria-label"), "Fullscreen");

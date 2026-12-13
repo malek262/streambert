@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { imgUrl } from "../utils/api";
 import { useMdblistRatings } from "../utils/mdblist";
 import { storage, STORAGE_KEYS } from "../utils/storage";
-import { PlayIcon, ChevronLeftIcon, ChevronRightIcon } from "./Icons";
+import { BookmarkFillIcon, BookmarkIcon, PlayIcon, ChevronLeftIcon, ChevronRightIcon } from "./Icons";
 import { ImdbIcon, TmdbIcon } from "./BrandIcons";
 
 const MAX_SLIDES = 8;
@@ -22,7 +22,7 @@ const IDLE_RESUME_MS = 2500;
  * from the same elapsed time that triggers the advance, so it can never finish
  * without the slide changing (or the other way round).
  */
-export default function HeroCarousel({ items = [], onSelect }) {
+export default function HeroCarousel({ items = [], onSelect, onToggleSave, isSaved }) {
   const { t } = useTranslation();
 
   const slides = useMemo(
@@ -37,7 +37,16 @@ export default function HeroCarousel({ items = [], onSelect }) {
   const [pointerActive, setPointerActive] = useState(false);
   const [controlsHover, setControlsHover] = useState(false);
   const [keyboardFocus, setKeyboardFocus] = useState(false);
-  const paused = pointerActive || controlsHover || keyboardFocus;
+  const [stopped, setStopped] = useState(false);
+  const [offscreen, setOffscreen] = useState(false);
+  const heroRef = useRef(null);
+  useEffect(() => {
+    if (!count || !heroRef.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setOffscreen(!entry.isIntersecting));
+    observer.observe(heroRef.current);
+    return () => observer.disconnect();
+  }, [count]);
+  const paused = stopped || offscreen || pointerActive || controlsHover || keyboardFocus;
   const touchStartX = useRef(null);
   const idleTimerRef = useRef(null);
 
@@ -168,6 +177,7 @@ export default function HeroCarousel({ items = [], onSelect }) {
   return (
     <section
       className="hero hero-slider"
+      ref={heroRef}
       aria-roledescription="carousel"
       aria-label={t("home.heroType")}
       tabIndex={0}
@@ -221,7 +231,7 @@ export default function HeroCarousel({ items = [], onSelect }) {
           sits next to the text instead of floating on the window edge. */}
       <div className="hero-inner">
         <div className="hero-content" key={`${mediaType}_${current.id ?? active}`}>
-          <div className="hero-title">{current.title || current.name}</div>
+          <h1 className="hero-title" title={current.title || current.name}>{current.title || current.name}</h1>
           <div className="hero-meta">
             {hasImdb ? (
               <span className="hero-rating">
@@ -247,20 +257,29 @@ export default function HeroCarousel({ items = [], onSelect }) {
             <button className="btn btn-secondary" onClick={() => open(false)}>
               {t("home.moreInfo")}
             </button>
+            {onToggleSave && <button type="button" className="btn hero-save"
+              aria-label={t("movie.save")} aria-pressed={!!isSaved?.(current)}
+              onClick={() => onToggleSave(current)}>
+              {isSaved?.(current) ? <BookmarkFillIcon /> : <BookmarkIcon />}
+            </button>}
           </div>
           {count > 1 && (
             <div
               className="hero-segments"
-              role="tablist"
+              role="group"
               aria-label={t("home.heroType")}
               {...controlHover}
             >
+              {motionAllowed && <button type="button" className="hero-play-clock"
+                aria-label={t(stopped ? "home.resumeSlides" : "home.pauseSlides")}
+                onClick={() => setStopped(value => !value)}>
+                {stopped ? <PlayIcon /> : <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 2h3v12H3zm7 0h3v12h-3z"/></svg>}
+              </button>}
               {slides.map((slide, index) => (
                 <button
                   key={`${slide.media_type || "movie"}_${slide.id ?? index}`}
                   type="button"
-                  role="tab"
-                  aria-selected={index === active}
+                  aria-pressed={index === active}
                   aria-label={slide.title || slide.name}
                   className={`hero-segment${index === active ? " hero-segment--active" : ""}`}
                   onClick={() => go(index)}
@@ -270,6 +289,7 @@ export default function HeroCarousel({ items = [], onSelect }) {
                   )}
                 </button>
               ))}
+              <span className="hero-count">{active + 1} / {count}</span>
             </div>
           )}
         </div>

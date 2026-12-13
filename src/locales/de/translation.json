@@ -23,6 +23,8 @@
     "quit": ""
   },
   "library": {
+    "typeLabel": "Format",
+    "statusLabel": "Fortschritt",
     "title": "",
     "subtitle": "",
     "watchlist": "",
@@ -825,6 +827,8 @@
     "markProgress": ""
   },
   "home": {
+    "pauseSlides": "Diashow pausieren",
+    "resumeSlides": "Diashow fortsetzen",
     "viewAll": "Alle anzeigen",
     "rows": {
       "continue": "",
@@ -860,6 +864,10 @@
     }
   },
   "discover": {
+    "scopeCatalog": "Katalogsortierung über alle Seiten",
+    "scopeLoaded": "Geladene Titel sortieren und filtern",
+    "scopeList": "Geladene Liste vor der Seiteneinteilung sortieren",
+    "sortLabel": "Sortieren nach",
     "title": "Entdecken",
     "eyebrow": "TMDB-KATALOG",
     "back": "Zurück",
@@ -914,10 +922,10 @@
       "revenue.asc": "Niedrigster Umsatz",
       "first_air_date.desc": "Neueste Ausstrahlungen",
       "first_air_date.asc": "Älteste Ausstrahlungen",
-      "rating": "Bestbewertet (TMDB)",
-      "votes": "Meistbewertet (TMDB)",
-      "imdbRating": "Bestbewertet (IMDb)",
-      "imdbVotes": "Meistbewertet (IMDb)"
+      "rating": "TMDB-Bewertung",
+      "votes": "TMDB-Stimmen",
+      "imdbRating": "IMDb-Bewertung",
+      "imdbVotes": "IMDb-Stimmen"
     },
     "country": "Land",
     "allCountries": "Alle Länder",
@@ -1286,6 +1294,7 @@
     "otherRelease": "anderes Release"
   },
   "iptv": {
+    "showAllChannels": "Alle Kanäle einschließlich fehlgeschlagener Versuche anzeigen",
     "title": "Live-TV",
     "intro": "Öffentliche Sender von NgoLiveTV, nach Thema gruppiert. Die Wiedergabe öffnet den Player des Senders.",
     "playlist": "Playlist",

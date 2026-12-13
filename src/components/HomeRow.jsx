@@ -98,6 +98,7 @@ export default function HomeRow({
           onOpenCategory?.({
             kind: "trending",
             mediaType: "movie",
+            preview: items,
             title,
           });
       case "trendingTV":
@@ -105,6 +106,7 @@ export default function HomeRow({
           onOpenCategory?.({
             kind: "trending",
             mediaType: "tv",
+            preview: items,
             title,
           });
       case "topRated":
@@ -113,19 +115,22 @@ export default function HomeRow({
           onOpenCategory?.({
             kind: "topRated",
             mediaType: "all",
+            preview: items,
             title,
           });
       case "recommended":
         return () =>
           onOpenCategory?.({
             kind: "recommended",
-            mediaType: "movie",
+            mediaType: "all",
+            preview: items,
             title,
           });
       default:
         return () =>
           onOpenCategory?.({
-            kind: row.kind === "mdblist" ? "mdblist" : "discover",
+            kind: row.kind || "discover",
+            preview: row.kind?.startsWith("imdb") ? items : undefined,
             id: row.id,
             mediaType: row.mediaType,
             title,
@@ -133,7 +138,7 @@ export default function HomeRow({
             row,
           });
     }
-  }, [isContinue, onOpenCategory, row, title]);
+  }, [isContinue, onOpenCategory, row, title, items]);
 
   const renderCard = (item) => {
     const type = item.media_type === "tv" ? "tv" : "movie";
@@ -151,7 +156,7 @@ export default function HomeRow({
         onMarkUnwatched={onMarkUnwatched}
         ageRating={rating.cert}
         restricted={isRestricted(rating.minAge, ageLimitSetting)}
-        imdbRating={mdblistRatings[key]?.imdb?.value ?? null}
+        imdbRating={item._ratings?.imdb?.value ?? mdblistRatings[key]?.imdb?.value ?? null}
         onRemove={isContinue ? onDismissContinue : undefined}
         menuItems={
           onHideTitle && !isContinue

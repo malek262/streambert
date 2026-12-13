@@ -227,7 +227,7 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
 @media(max-width:360px){.controls{padding:12px 10px 6px}.row{gap:4px}#vol{width:44px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
-</head><body>
+</head><body data-streambert-player>
 <div id="stage">
   <video id="v" playsinline autoplay preload="auto">${track}</video>
 
@@ -740,8 +740,8 @@ button:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     var key = event.key;
     if (key === ' ' || key === 'k' || key === 'K') { event.preventDefault(); togglePlay(); }
-    else if (key === 'ArrowLeft') { event.preventDefault(); video.currentTime = Math.max(0, video.currentTime - 5); }
-    else if (key === 'ArrowRight') { event.preventDefault(); video.currentTime = video.currentTime + 5; }
+    else if (key === 'ArrowLeft') { event.preventDefault(); video.currentTime = Math.max(0, video.currentTime - 10); }
+    else if (key === 'ArrowRight') { event.preventDefault(); video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10); }
     else if (key === 'ArrowUp') { event.preventDefault(); setVolume(video.volume + 0.05); }
     else if (key === 'ArrowDown') { event.preventDefault(); setVolume(video.volume - 0.05); }
     else if (key === 'm' || key === 'M') { toggleMute(); }

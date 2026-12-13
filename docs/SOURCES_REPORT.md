@@ -1,5 +1,11 @@
 # Streambert — streaming sources: how each one is reached and played
 
+**Astra source boundary (2026-12-13).** Home and View all share the same
+ranked feeds. Catalog selection is explicit: an MDBList quota error no longer
+appends unrelated TMDB results. Public IMDb charts, lists and searches retain
+their IMDb origin when expanded. The built-in player marks its document so
+external keyboard controls skip it; the arrow interval is ten seconds.
+
 Date: 2026-12-10 (after the audit in `docs/SOURCES_AUDIT_REPORT.md`), with a
 2026-12-11 follow-up for native EmbedWave playback and IPTV.
 Scope: on-demand sources in the picker and the separate IPTV route. The audit

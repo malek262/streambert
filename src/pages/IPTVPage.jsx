@@ -812,17 +812,23 @@ export default function IPTVPage() {
           ) : !matches.length ? (
             <div className="iptv-guide__message" role="status">
               <strong>
-                {t(favoritesView ? "iptv.noFavorites" : "iptv.noResults")}
+                {t(favoritesView && !favorites.length ? "iptv.noFavorites" : "iptv.noResults")}
               </strong>
               <span>
                 {t(
-                  favoritesView
+                  favoritesView && !favorites.length
                     ? "iptv.noFavoritesHint"
                     : filters.availability === "played"
                       ? "iptv.playedHint"
                       : "iptv.noResultsHint",
                 )}
               </span>
+              {rows.length > 0 && filters.availability !== "all" && (
+                <button type="button" className="btn btn-secondary" onClick={() => {
+                  setFilters({ ...EMPTY_FILTERS, availability: "all" });
+                  setLimit(PAGE_SIZE);
+                }}>{t("iptv.showAllChannels")}</button>
+              )}
             </div>
           ) : (
             <div
