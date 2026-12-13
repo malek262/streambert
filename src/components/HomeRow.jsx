@@ -12,7 +12,7 @@ import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { useMdblistRatings } from "../utils/mdblist";
 import { isRestricted } from "../utils/ageRating";
 import { useHomeRow } from "../utils/useHomeRows";
-import { cardGenres } from "../utils/visualControls.mjs";
+import PosterGenres from "./PosterGenres";
 
 /** One home row: data, ratings and the shelf (or carousel) that shows it. */
 export default function HomeRow({
@@ -64,7 +64,12 @@ export default function HomeRow({
     return () => observer.disconnect();
   }, [isContinue, visible]);
 
-  const { items: fetched, loading, error, reload } = useHomeRow(row, {
+  const {
+    items: fetched,
+    loading,
+    error,
+    reload,
+  } = useHomeRow(row, {
     needed,
     apiKey,
     offline,
@@ -157,7 +162,9 @@ export default function HomeRow({
         onMarkUnwatched={onMarkUnwatched}
         ageRating={rating.cert}
         restricted={isRestricted(rating.minAge, ageLimitSetting)}
-        imdbRating={item._ratings?.imdb?.value ?? mdblistRatings[key]?.imdb?.value ?? null}
+        imdbRating={
+          item._ratings?.imdb?.value ?? mdblistRatings[key]?.imdb?.value ?? null
+        }
         onRemove={isContinue ? onDismissContinue : undefined}
         menuItems={
           onHideTitle && !isContinue
@@ -228,61 +235,8 @@ export default function HomeRow({
     );
   }
 
-  // Top 10 is a ranked strip. It stays one row on every window: the cards grow
-  // until the ten fill the line, and below that the rail's arrows take over.
   if (row.id === "top10") {
-    const ranked = items.slice(0, 10);
-    return (
-      <div className="section">
-        <ShelfHeader title={title} />
-        <Rail label={title} className="rail--ranked">
-          {ranked.map((item, index) => {
-            const type = item.media_type === "tv" ? "tv" : "movie";
-            const key = `${type}_${item.id}`;
-            const rating = getRatingForItem(item, ratingsMap);
-            const imdb = Number(mdblistRatings?.[key]?.imdb?.value);
-            const hasImdb = Number.isFinite(imdb) && imdb > 0;
-            const tmdb = Number(item.vote_average);
-            const value = hasImdb ? imdb : tmdb > 0 ? tmdb : null;
-            const subtitle = [(item.release_date || item.first_air_date || "").slice(0, 4),
-              cardGenres(item)[0] || t(type === "tv" ? "common.series" : "common.movie")].filter(Boolean).join(" · ");
-            return (
-              <button
-                type="button"
-                className="rank-card"
-                key={key}
-                onClick={() => onSelect(item)}
-                aria-label={`${index + 1}. ${item.title || item.name}`}
-              >
-                <span className="rank-card__body">
-                  <span className="rank-card__num" aria-hidden="true">
-                    {index + 1}
-                  </span>
-                  <span className="rank-card__poster">
-                  {item.poster_path ? (
-                    <img src={imgUrl(item.poster_path, "w342")} alt="" loading="lazy" />
-                  ) : (
-                    <span className="rank-card__placeholder">{item.title || item.name}</span>
-                  )}
-                  {value != null && (
-                    <span className="rank-card__rating">
-                      {hasImdb ? <ImdbIcon height={12} /> : <TmdbIcon height={12} />}
-                      {value.toFixed(1)}
-                    </span>
-                  )}
-                  {rating?.cert && (
-                    <span className="rank-card__cert">{rating.cert}</span>
-                  )}
-                  </span>
-                </span>
-                <span className="rank-card__title" title={item.title || item.name}>{item.title || item.name}</span>
-                <span className="rank-card__meta">{subtitle}</span>
-              </button>
-            );
-          })}
-        </Rail>
-      </div>
-    );
+    return <RankedShelf {...{ items, title, ratingsMap, mdblistRatings, onSelect }} />;
   }
 
   if (viewMode === "carousel" && items.length >= 5) {
@@ -292,6 +246,7 @@ export default function HomeRow({
         title={title}
         onSelect={onSelect}
         ratingsMap={enrichedRatings}
+        imdbRatings={mdblistRatings}
         onViewAll={viewAll || undefined}
       />
     );
@@ -308,5 +263,60 @@ export default function HomeRow({
       />
       {errorNote}
     </>
+  );
+}
+
+export function RankedShelf({ items, title, ratingsMap, mdblistRatings, onSelect }) {
+  const { t } = useTranslation();
+  return (
+    <div className="section">
+      <ShelfHeader title={title} />
+      <Rail label={title} className="rail--ranked">
+        {items.slice(0, 10).map((item, index) => {
+          const type = item.media_type === "tv" ? "tv" : "movie";
+          const key = `${type}_${item.id}`;
+          const rating = getRatingForItem(item, ratingsMap);
+          const imdb = Number(mdblistRatings?.[key]?.imdb?.value);
+          const value = imdb > 0 ? imdb : Number(item.vote_average);
+          const name = item.title || item.name;
+          const year = (item.release_date || item.first_air_date || "").slice(0, 4);
+          const subtitle = [year, t(type === "tv" ? "common.series" : "common.movie")]
+            .filter(Boolean)
+            .join(" · ");
+          return (
+            <button
+              type="button"
+              className="rank-card"
+              key={key}
+              onClick={() => onSelect(item)}
+              aria-label={`${index + 1}. ${name}`}
+            >
+              <span className="rank-card__num" aria-hidden="true">
+                {String(index + 1).padStart(2, "0")}
+              </span>
+              <span className="rank-card__poster">
+                {item.poster_path ? (
+                  <img src={imgUrl(item.poster_path, "w342")} alt="" loading="lazy" />
+                ) : (
+                  <span className="rank-card__placeholder">{name}</span>
+                )}
+                {value > 0 && (
+                  <span className="card-rating">
+                    {imdb > 0 ? <ImdbIcon height={13} /> : <TmdbIcon height={13} />}
+                    <span className="card-rating__value">{value.toFixed(1)}</span>
+                  </span>
+                )}
+                <PosterGenres item={item} />
+                {rating?.cert && <span className="rank-card__cert">{rating.cert}</span>}
+              </span>
+              <span className="rank-card__title" title={name}>
+                {name}
+              </span>
+              <span className="rank-card__meta">{subtitle}</span>
+            </button>
+          );
+        })}
+      </Rail>
+    </div>
   );
 }

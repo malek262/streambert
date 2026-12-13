@@ -11,6 +11,11 @@
     "cancel": "Cancel"
   },
   "sidebar": {
+    "pin": "Add to sidebar",
+    "unpin": "Remove from sidebar",
+    "removeSaved": "Remove from watchlist",
+    "hidden": "Shortcut removed. Still in your watchlist.",
+    "restored": "Added to sidebar",
     "back": "Back (Ctrl+Z)",
     "search": "Search  (⌘F)",
     "home": "Home",

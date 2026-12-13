@@ -1,5 +1,8 @@
 # Streambert — streaming sources: how each one is reached and played
 
+Poster overlays reuse the existing rating and genre metadata. IMDb takes
+precedence when available; the TMDB fallback carries its own mark.
+
 **Provider marks.** Series network wordmarks and film availability logos use
 TMDB artwork. Movie availability is cached by title and country. Discovery
 loads network artwork only while the network picker is open, with three

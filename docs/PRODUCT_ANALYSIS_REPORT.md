@@ -977,6 +977,12 @@ the host keyboard shortcuts paused and seeked the guest.
   the actual discovery controls in an isolated Electron fixture and captures
   country, runtime and calendar states without account credentials.
 
+**Poster and navigation follow-up.** Top 10 uses two-digit ranks. Ratings sit
+above the artwork at the left and genres sit inside its bottom edge. Available
+rail arrows occupy the gutters. The shared page scroller resets on route changes.
+The sidebar close button hides a shortcut; Watchlist → Add to sidebar restores it.
+Reordering visible shortcuts preserves hidden watchlist entries.
+
 ### 11.9 Hero composition and autoplay clock
 
 Reported from the running app: the hero read as too wide, the poster sat in the

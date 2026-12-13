@@ -5,10 +5,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from "./Icons";
 /**
  * Horizontally scrollable strip with edge chevrons.
  *
- * The chevrons sit on full-height gradient panels at the very edges, so they
- * never cover an item's artwork, and they only exist while there is something
- * to scroll to. The scrollbar is hidden: the row is driven by the arrows,
- * the wheel, touch, or the keyboard.
+ * Direction buttons live in the page gutters, outside the scrolling track.
  */
 export default function Rail({ children, className = "", label }) {
   const { t } = useTranslation();
@@ -16,41 +13,58 @@ export default function Rail({ children, className = "", label }) {
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
 
-  const measure = useCallback(() => {
+  const updateEdges = useCallback(() => {
     const track = trackRef.current;
     if (!track) return;
-    setCanLeft(track.scrollLeft > 8);
-    setCanRight(track.scrollLeft + track.clientWidth < track.scrollWidth - 8);
+    setCanLeft(track.scrollLeft > 1);
+    setCanRight(track.scrollLeft + track.clientWidth < track.scrollWidth - 1);
   }, []);
+
+  const measure = useCallback(() => {
+    updateEdges();
+    const track = trackRef.current;
+    if (!track) return;
+    const artwork = track.querySelector(
+      ".card-poster, .rank-card__poster, .cw-card__art, .cast-avatar img",
+    );
+    if (artwork) {
+      const bounds = artwork.getBoundingClientRect();
+      const center = bounds.top - track.getBoundingClientRect().top + bounds.height / 2;
+      track.parentElement.style.setProperty("--rail-center", `${center}px`);
+    }
+  }, [updateEdges]);
 
   useEffect(() => {
     const track = trackRef.current;
     if (!track) return undefined;
     measure();
-    track.addEventListener("scroll", measure, { passive: true });
+    track.addEventListener("scroll", updateEdges, { passive: true });
     const size =
       typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     size?.observe(track);
+    if (track.firstElementChild) size?.observe(track.firstElementChild);
     // Items arriving or leaving change the scroll width without changing the
     // track's own box, so the children are watched as well.
     const items =
-      typeof MutationObserver === "undefined"
-        ? null
-        : new MutationObserver(measure);
+      typeof MutationObserver === "undefined" ? null : new MutationObserver(measure);
     items?.observe(track, { childList: true, subtree: true });
     return () => {
-      track.removeEventListener("scroll", measure);
+      track.removeEventListener("scroll", updateEdges);
       size?.disconnect();
       items?.disconnect();
     };
-  }, [measure]);
+  }, [measure, updateEdges]);
 
   const scrollBy = useCallback((direction) => {
     const track = trackRef.current;
     if (!track) return;
     track.scrollBy({
       left: direction * Math.max(track.clientWidth * 0.85, 240),
-      behavior: "smooth",
+      behavior:
+        document.body.classList.contains("no-anim") ||
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "instant"
+          : "smooth",
     });
   }, []);
 

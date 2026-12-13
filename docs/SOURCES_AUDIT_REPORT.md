@@ -1,5 +1,8 @@
 # Streambert — Independent Audit of the Source Layer (Global + Arabic)
 
+Poster genres use existing title data, including saved genre IDs. Sidebar
+visibility is a local watchlist attribute and does not affect source selection.
+
 **Regional availability audit.** A missing local result previously fell back
 to the US and could persist across region changes. Film provider records now
 include the region in the cache key and only display that region's response.

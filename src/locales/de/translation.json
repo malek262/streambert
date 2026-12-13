@@ -11,6 +11,11 @@
     "cancel": "Abbrechen"
   },
   "sidebar": {
+    "pin": "Zur Seitenleiste hinzufügen",
+    "unpin": "Aus der Seitenleiste entfernen",
+    "removeSaved": "Aus der Merkliste entfernen",
+    "hidden": "Verknüpfung entfernt. Der Titel bleibt in der Merkliste.",
+    "restored": "Zur Seitenleiste hinzugefügt",
     "back": "",
     "search": "",
     "home": "",

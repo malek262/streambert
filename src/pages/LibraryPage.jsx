@@ -27,6 +27,7 @@ export default function LibraryPage({
   history,
   inProgress,
   saved,
+  onChangeShortcut,
   onToggleSave,
   progress,
   onSelect,
@@ -350,6 +351,10 @@ export default function LibraryPage({
         imdbRating={gridRatings[key]?.imdb?.value ?? null}
         onToggleSave={onToggleSave}
         isSaved
+        menuItems={[{
+          label: t(item.sidebarHidden ? "sidebar.pin" : "sidebar.unpin"),
+          onClick: () => onChangeShortcut(item, !!item.sidebarHidden),
+        }]}
         onClick={() => onSelect(item)}
       />
     );

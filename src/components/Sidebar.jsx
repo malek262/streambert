@@ -25,6 +25,7 @@ export default function Sidebar({
   activeDownloads,
   onReorderSaved,
   onRemoveSaved,
+  onChangeShortcut,
   canGoBack,
   onBack,
   onShowShortcuts,
@@ -169,21 +170,44 @@ export default function Sidebar({
               onDragEnter={(e) => handleDragEnter(e, index)}
               onDragOver={handleDragOver}
               onDrop={(e) => handleDrop(e, index)}
-              onClick={() =>
-                onNavigate(item.media_type === "tv" ? "tv" : "movie", item)
-              }
               onContextMenu={(e) => handleContextMenu(e, item)}
               onMouseEnter={(e) => handleMouseEnter(e, title)}
               onMouseLeave={handleMouseLeave}
               style={{ cursor: "grab", position: "relative" }}
             >
-              {item.poster_path ? (
-                <img src={imgUrl(item.poster_path, "w200")} alt={title} />
-              ) : (
-                <div className="no-img">
-                  <FilmIcon />
-                </div>
-              )}
+              <button
+                type="button"
+                className="saved-thumb__open"
+                aria-label={title}
+                onClick={() =>
+                  onNavigate(item.media_type === "tv" ? "tv" : "movie", item)
+                }
+              >
+                {item.poster_path ? (
+                  <img
+                    src={imgUrl(item.poster_path, "w200")}
+                    alt=""
+                    draggable={false}
+                  />
+                ) : (
+                  <span className="no-img">
+                    {item.media_type === "tv" ? <TVIcon /> : <FilmIcon />}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                className="saved-thumb__remove"
+                title={t("sidebar.unpin")}
+                aria-label={`${t("sidebar.unpin")}: ${title}`}
+                onMouseEnter={handleMouseLeave}
+                onClick={() => {
+                  setTooltip(null);
+                  onChangeShortcut(item, false);
+                }}
+              >
+                ×
+              </button>
               {dragOver === index && (
                 <div
                   style={{
@@ -227,7 +251,7 @@ export default function Sidebar({
               setContextMenu(null);
             }}
           >
-            Remove
+            {t("sidebar.removeSaved")}
           </div>
         </div>
       )}

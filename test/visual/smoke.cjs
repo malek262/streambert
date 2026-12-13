@@ -56,6 +56,42 @@ async function verifyControls() {
       if (day && !document.querySelector('.db-chip--active')) throw new Error('Date not applied');
     })()`);
   }
+  await win.loadFile(path.resolve("dist/visual/index.html"), { search: "view=shelf" });
+  await run(`(async () => {
+    const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await document.fonts.ready;
+    await frame();
+    const rails = document.querySelectorAll('.rail');
+    if (rails.length !== 2) throw new Error('Missing poster rails');
+    for (const rail of rails) {
+      const bounds = selector => rail.querySelector(selector).getBoundingClientRect();
+      const arrow = bounds('.rail-arrow--right');
+      const poster = bounds('.card-poster, .rank-card__poster');
+      if (arrow.left < bounds('.rail-track').right || arrow.right > innerWidth ||
+          Math.abs(arrow.top + arrow.height / 2 - poster.top - poster.height / 2) > 3 ||
+          getComputedStyle(rail.querySelector('.rail-arrow')).opacity !== '1') throw new Error('Rail navigation overlaps or is hidden');
+      if (bounds('.card-rating').top > poster.top + 15 || bounds('.poster-genres').bottom > poster.bottom + 1) throw new Error('Poster overlay outside artwork');
+    }
+    document.querySelector('.saved-thumb__remove').click();
+    await frame();
+    const main = document.querySelector('.main');
+    if (main.dataset.page !== 'home' || document.querySelectorAll('.saved-thumb').length !== 1) throw new Error('Shortcut removal failed');
+    for (const [label, page] of [['Settings', 'settings'], ['Home', 'home'], ['Discover', 'discover']]) {
+      main.scrollTop = 350;
+      if (!main.scrollTop) throw new Error('Fixture did not scroll');
+      document.querySelector('.sidebar-btn[aria-label="' + label + '"]').click();
+      await frame();
+      if (main.scrollTop || main.dataset.page !== page) throw new Error('Scroll persisted: ' + page);
+    }
+    document.querySelector('.saved-thumb__remove').focus();
+    document.querySelector('.rail-arrow--right').click();
+    await frame();
+    if (!document.querySelector('.rail-track').scrollLeft) throw new Error('Arrow did not scroll');
+  })()`);
+  fs.writeFileSync(
+    "screenshots/discovery/Shelves.png",
+    (await win.webContents.capturePage()).toPNG(),
+  );
 }
 
 app

@@ -2,7 +2,8 @@ import { useState, useEffect, useRef, useCallback, useMemo, memo } from "react";
 import { imgUrl, isAnimeContent } from "../utils/api";
 import { isUnreleasedItem } from "../utils/dates.mjs";
 import { ChevronLeftIcon, ChevronRightIcon } from "./Icons";
-import { TmdbIcon } from "./BrandIcons";
+import { ImdbIcon, TmdbIcon } from "./BrandIcons";
+import PosterGenres from "./PosterGenres";
 import ShelfHeader from "./ShelfHeader";
 
 const VISIBLE = 5;
@@ -44,6 +45,7 @@ const CarouselSlot = memo(function CarouselSlot({
   onFocus,
   animating,
   ageRating,
+  imdbRating,
   restricted,
   isAnime,
 }) {
@@ -113,10 +115,11 @@ const CarouselSlot = memo(function CarouselSlot({
           </div>
         )}
 
-        {isCenter && item.vote_average > 0 && (
-          <div className="carousel-score">
-            <TmdbIcon height={12} />
-            {item.vote_average.toFixed(1)}
+        {isCenter && !isUnreleased && <PosterGenres item={item} />}
+        {isCenter && (imdbRating > 0 || item.vote_average > 0) && (
+          <div className="card-rating">
+            {imdbRating > 0 ? <ImdbIcon height={13} /> : <TmdbIcon height={13} />}
+            <span className="card-rating__value">{Number(imdbRating > 0 ? imdbRating : item.vote_average).toFixed(1)}</span>
           </div>
         )}
         {isCenter && (
@@ -154,6 +157,7 @@ export default function TrendingCarousel({
   title,
   titleHighlight,
   ratingsMap = {},
+  imdbRatings = {},
   onViewAll,
 }) {
   const count = items.length;
@@ -412,6 +416,7 @@ export default function TrendingCarousel({
                 onFocus={h.onFocus}
                 animating={animating}
                 ageRating={isCenter ? ratingData.cert : null}
+                imdbRating={isCenter ? imdbRatings[activeRatingKey]?.imdb?.value : null}
                 restricted={isCenter ? ratingData.restricted : false}
                 isAnime={isCenter ? isAnimeContent(items[idx]) : false}
               />

@@ -34,6 +34,8 @@ import {
 } from "./utils/discordPresence";
 
 import Sidebar from "./components/Sidebar";
+import usePageScroll from "./utils/usePageScroll";
+import { orderWithShortcuts, setShortcut } from "./utils/sidebar.mjs";
 import SearchModal from "./components/SearchModal";
 import SetupScreen from "./components/SetupScreen";
 import CloseConfirmModal from "./components/CloseConfirmModal";
@@ -809,6 +811,7 @@ export default function App() {
   // ── Navigation ────────────────────────────────────────────────────────────
   // Refs so navigate/navigateBack never need page/selected as deps
   const pageRef = useRef(page);
+  const mainRef = usePageScroll(page, selected);
   const selectedRef = useRef(selected);
   useEffect(() => {
     pageRef.current = page;
@@ -831,6 +834,11 @@ export default function App() {
   }, []);
 
   const navigate = useCallback((pg, data = null) => {
+    if (pg === pageRef.current && data === selectedRef.current) {
+      mainRef.current?.scrollTo({ top: 0, behavior: "instant" });
+      setShowSearch(false);
+      return;
+    }
     setNavStack((prev) => [
       ...prev,
       { page: pageRef.current, selected: selectedRef.current },
@@ -991,6 +999,8 @@ export default function App() {
           backdrop_path: item.backdrop_path || null,
           media_type: mt,
           vote_average: item.vote_average,
+          genre_ids: item.genre_ids,
+          genres: item.genres,
           year: (item.release_date || item.first_air_date || "").slice(0, 4),
           addedAt: Date.now(),
         };
@@ -1002,11 +1012,21 @@ export default function App() {
           return newOrder;
         });
       }
+      savedRef.current = next;
       setSaved(next);
       storage.set("saved", next);
     },
     [showToast, getMediaType],
   );
+
+  const changeShortcut = useCallback((item, visible) => {
+    const next = setShortcut(savedRef.current, item, visible);
+    if (next === savedRef.current) return;
+    savedRef.current = next;
+    setSaved(next);
+    storage.set("saved", next);
+    showToast(i18n.t(visible ? "sidebar.restored" : "sidebar.hidden"));
+  }, [showToast]);
 
   const isSaved = useCallback(
     (item) => {
@@ -1271,9 +1291,7 @@ export default function App() {
 
   // Memoized, avoids re-mapping on every download-progress event
   const savedList = useMemo(() => {
-    const orderedKeys = savedOrder
-      ? savedOrder.filter((k) => saved[k])
-      : Object.keys(saved);
+    const orderedKeys = orderWithShortcuts(saved, savedOrder);
     const list = orderedKeys.map((k) => saved[k]).filter(Boolean);
     if (librarySort === "title")
       return [...list].sort((a, b) =>
@@ -1299,10 +1317,12 @@ export default function App() {
     return list;
   }, [saved, savedOrder, librarySort]);
 
-  const handleReorderSaved = useCallback((newOrder) => {
+  const shortcuts = useMemo(() => savedList.filter(item => !item.sidebarHidden), [savedList]);
+  const handleReorderSaved = useCallback((visibleOrder) => {
+    const newOrder = orderWithShortcuts(saved, savedOrder, visibleOrder);
     setSavedOrder(newOrder);
     storage.set("savedOrder", newOrder);
-  }, []);
+  }, [saved, savedOrder]);
 
   // Stable handler
   const handleGoToDownloads = useCallback(
@@ -1335,7 +1355,8 @@ export default function App() {
             })
           }
           onSearch={() => setShowSearch(true)}
-          savedList={savedList}
+          savedList={shortcuts}
+          onChangeShortcut={changeShortcut}
           activeDownloads={activeDownloadCount}
           onReorderSaved={handleReorderSaved}
           onRemoveSaved={toggleSave}
@@ -1344,7 +1365,7 @@ export default function App() {
           onShowShortcuts={() => setShowShortcuts(true)}
         />
 
-        <div className="main">
+        <div className="main" ref={mainRef}>
           {/* ── API key status banner ── */}
           {/* Suspense boundary: lazy page chunks are fetched on first visit */}
           {apiKeyStatus === "invalid_token" && (
@@ -1509,6 +1530,7 @@ export default function App() {
                 history={history}
                 inProgress={inProgress}
                 saved={savedList}
+                onChangeShortcut={changeShortcut}
                 onToggleSave={toggleSave}
                 progress={progress}
                 onSelect={handleSelectResult}

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback, memo } from "react";
 import { useTranslation } from "react-i18next";
 import { imgUrl, isAnimeContent } from "../utils/api";
 import { isUnreleasedItem } from "../utils/dates.mjs";
-import { cardGenres } from "../utils/visualControls.mjs";
+import PosterGenres from "./PosterGenres";
 import {
   FilmIcon,
   TVIcon,
@@ -48,7 +48,6 @@ const MediaCard = memo(function MediaCard({
   const title = item.title || item.name;
   const year = (item.release_date || item.first_air_date || "").slice(0, 4);
   const isTV = item.media_type === "tv";
-  const genres = cardGenres(item).join(" · ");
   const isAnime = isAnimeContent(item);
   const isUnreleased = isUnreleasedItem(item);
 
@@ -168,7 +167,7 @@ const MediaCard = memo(function MediaCard({
         }}
         onContextMenu={isUnreleased ? undefined : openMenu}
       >
-        <div className={`card-poster${ratingSource ? " card-poster--rated" : ""}`}>
+        <div className="card-poster">
           {item.poster_path ? (
             <img src={imgUrl(item.poster_path, "w342")} alt="" loading="lazy" />
           ) : (
@@ -224,6 +223,7 @@ const MediaCard = memo(function MediaCard({
             </div>
           )}
 
+          {!isUnreleased && <PosterGenres item={item} />}
           {onToggleSave && !isUnreleased && (
             <button
               type="button"
@@ -265,7 +265,6 @@ const MediaCard = memo(function MediaCard({
             {metaLine}
             {isStarted ? ` · ${t("mediaCard.started")}` : null}
           </div>
-          {genres && <div className="card-genres" title={genres}>{genres}</div>}
           {reason && (
             <div className="card-reason" title={reason}>
               {t("mediaCard.becauseYouWatched", { title: reason })}

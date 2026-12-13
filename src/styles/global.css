@@ -301,13 +301,38 @@ body,
     object-fit: cover;
 }
 
-.saved-thumb > .no-img {
+.saved-thumb__open {
+    display: block;
+    border: 0;
+    background: none;
+    cursor: grab;
     border-radius: 5px;
     overflow: hidden;
     width: 100%;
     height: 100%;
 }
 
+.saved-thumb__remove {
+    position: absolute;
+    top: -4px;
+    right: -6px;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border: 1px solid #ffffff55;
+    border-radius: 50%;
+    color: white;
+    background: #141414;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity var(--dur-micro), background var(--dur-micro);
+}
+.saved-thumb:is(:hover, :focus-within) .saved-thumb__remove { opacity: 1; }
+.saved-thumb__remove:is(:hover, :focus-visible) { background: var(--red); }
+@media (hover: none) { .saved-thumb__remove { opacity: 1; } }
 .saved-thumb:hover {
     border-color: var(--red);
     transform: scale(1.05);
@@ -410,8 +435,7 @@ body,
     align-items: center;
     justify-content: space-between;
     gap: clamp(24px, 4vw, 72px);
-    /* The extra right padding keeps the poster clear of the hover arrow. */
-    padding: 0 calc(var(--gutter) + 48px) 0 var(--gutter);
+    padding: 0 max(48px, var(--gutter));
     pointer-events: none;
 }
 
@@ -589,39 +613,33 @@ body,
 
 .hero-arrow {
     position: absolute;
-    top: 0;
-    bottom: 0;
+    top: 50%;
+    transform: translateY(-50%);
     z-index: 4;
-    width: 48px;
-    border: none;
-    color: var(--text2);
+    width: 34px;
+    height: 52px;
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
+    border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
+    border-radius: var(--radius-xl);
+    color: var(--text);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    opacity: 0;
-    transition:
-        opacity var(--dur-micro),
-        color var(--dur-micro);
-}
-
-.hero-slider:hover .hero-arrow,
-.hero-slider:focus-within .hero-arrow {
-    opacity: 1;
+    transition: background var(--dur-base);
 }
 
 .hero-arrow:hover {
+    background: var(--red);
     color: #fff;
 }
 
 .hero-arrow--left {
-    left: 0;
-    background: linear-gradient(to right, var(--bg) 35%, transparent);
+    left: 6px;
 }
 
 .hero-arrow--right {
-    right: 0;
-    background: linear-gradient(to left, var(--bg) 35%, transparent);
+    right: 6px;
 }
 
 @media (max-width: 1100px) {
@@ -631,10 +649,6 @@ body,
 }
 
 @media (max-width: 900px) {
-    .hero-inner {
-        padding: 0 var(--gutter);
-    }
-
     .hero-title {
         font-size: var(--fs-display-l);
     }
@@ -955,7 +969,7 @@ body.no-anim *::after {
     text-overflow: ellipsis;
 }
 
-.card-genres, .card-year {
+.card-year {
     font-size: var(--fs-micro);
     color: var(--text3);
     margin-top: 2px;
@@ -963,8 +977,34 @@ body.no-anim *::after {
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.card-genres { color: var(--text2); margin-top: 4px; }
-body.compact-mode .card-genres { display: none; }
+.poster-genres {
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px 7px;
+    padding: 38px 10px 11px;
+    color: #fff;
+    background: linear-gradient(transparent, #0006 38%, #000d);
+    font-size: .75rem;
+    font-weight: 500;
+    line-height: 1.3;
+    text-shadow: 0 1px 3px #000;
+    pointer-events: none;
+}
+.poster-genres span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.poster-genres span + span::before {
+    content: "";
+    display: inline-block;
+    background: var(--red2);
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    vertical-align: middle;
+    margin-inline-end: 7px;
+}
 
 .no-poster__label {
     font-size: var(--fs-micro);
@@ -2779,8 +2819,8 @@ kbd {
 /* ── Watched badge on poster cards ─────────────────────────────────────── */
 .card-watched-badge {
     position: absolute;
-    top: 8px;
-    left: 8px;
+    top: 38px;
+    right: 6px;
     z-index: 4;
     line-height: 0;
     border-radius: 50%;
@@ -3416,8 +3456,8 @@ kbd {
 
 .card-age-badge {
     position: absolute;
-    top: 8px;
-    right: 8px;
+    top: 39px;
+    left: 7px;
     background: color-mix(in srgb, var(--bg) 80%, transparent);
     color: var(--text);
     font-size: var(--fs-micro);
@@ -4350,11 +4390,13 @@ kbd {
     align-items: center;
     justify-content: center;
     height: 312px;
+    padding-inline: 42px;
     overflow: hidden;
     user-select: none;
 }
 
 .carousel-track {
+    overflow: clip;
     position: relative;
     width: 100%;
     height: 100%;
@@ -4484,35 +4526,17 @@ kbd {
     white-space: nowrap;
 }
 
-.carousel-score {
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    background: color-mix(in srgb, var(--bg) 72%, transparent);
-    color: var(--text);
-    font-size: 11px;
-    font-weight: 700;
-    padding: 3px 6px;
-    border-radius: 4px;
-    backdrop-filter: blur(4px);
-    line-height: 1;
-    pointer-events: none;
-}
-
 .carousel-badge-wrap {
     position: absolute;
-    bottom: 6px;
-    left: 6px;
+    top: 8px;
+    right: 8px;
     pointer-events: none;
 }
 
 .carousel-anime-badge {
     position: absolute;
-    top: 6px;
-    left: 6px;
+    top: 38px;
+    right: 8px;
     pointer-events: none;
     font-size: 10px;
     font-weight: 700;
@@ -4586,7 +4610,7 @@ kbd {
 
 .carousel-btn {
     position: absolute;
-    top: 40%;
+    top: 50%;
     transform: translateY(-50%);
     z-index: 20;
     background: color-mix(in srgb, var(--bg) 80%, transparent);
@@ -4608,7 +4632,7 @@ kbd {
 }
 
 .carousel-btn:hover {
-    background: rgba(220, 38, 38, 0.85);
+    background: var(--red);
     border-color: var(--red);
     color: #fff;
 }
@@ -5021,10 +5045,11 @@ html[data-win-titlebar][data-maximized] .main {
 
 /* ── Rail ───────────────────────────────────────────────────────────────────
    One horizontal strip for cast, recommendations, collections and shelves.
-   The chevrons sit on full-height gradient panels at the edges, so they never
-   cover an item, and they only exist while there is something to scroll to. */
+   Navigation buttons use the outer gutters, clear of the artwork. */
 .rail {
     position: relative;
+    --rail-lane: clamp(36px, var(--gutter), 48px);
+    margin-inline: max(0px, calc(var(--rail-lane) - var(--gutter)));
 }
 
 .rail-track {
@@ -5052,61 +5077,37 @@ html[data-win-titlebar][data-maximized] .main {
 
 .rail-arrow {
     position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 56px;
+    top: var(--rail-center, 50%);
+    transform: translateY(-50%);
+    width: calc(var(--rail-lane) - 8px);
+    height: 52px;
+    background: var(--surface2);
+    border-radius: var(--radius-xl);
     z-index: 5;
-    border: none;
-    color: var(--text2);
+    border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
+    color: var(--text);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    opacity: 0;
-    transition:
-        opacity var(--dur-micro),
-        color var(--dur-micro);
+    transition: background var(--dur-base), border-color var(--dur-base);
 }
 
 .rail-arrow--left {
-    left: 0;
-    background: linear-gradient(to right, var(--bg) 40%, transparent);
+    right: calc(100% + 4px);
 }
 
 .rail-arrow--right {
-    right: 0;
-    background: linear-gradient(to left, var(--bg) 40%, transparent);
+    left: calc(100% + 4px);
 }
 
-.rail:hover .rail-arrow,
-.rail:focus-within .rail-arrow {
-    opacity: 1;
-}
-
-.rail-arrow:hover {
+.rail-arrow:is(:hover, :focus-visible) {
+    background: var(--red);
+    border-color: var(--red2);
     color: #fff;
 }
 
 /* ── Card rating ────────────────────────────────────────────────────────── */
-/* No box: a star, the value and a small source label sit on a soft scrim at
-   the bottom of the poster, the way streaming apps keep artwork clean. */
-.card-poster--rated::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 42%;
-    background: linear-gradient(
-        to top,
-        color-mix(in srgb, #000 82%, transparent) 0%,
-        color-mix(in srgb, #000 38%, transparent) 55%,
-        transparent 100%
-    );
-    pointer-events: none;
-    z-index: 1;
-}
-
 .card-progress,
 .card-age-badge,
 .card-watched-badge,
@@ -5153,8 +5154,11 @@ html[data-win-titlebar][data-maximized] .main {
 
 .card-rating {
     position: absolute;
-    left: 8px;
-    bottom: 8px;
+    left: 7px;
+    top: 7px;
+    border-radius: 6px;
+    padding: 5px 7px;
+    background: rgb(6 6 7 / 80%);
     z-index: 3;
     display: inline-flex;
     align-items: center;
@@ -5843,17 +5847,13 @@ html[data-win-titlebar][data-maximized] .main {
 }
 
 /* ── Top 10 ranked row ───────────────────────────────────────────────────── */
-/* One row, big outlined numerals beside the poster. The numeral's right edge
-   runs under the poster, so the two read as one object; below the width that
-   fits ten cards the rail scrolls with its arrows. */
-/* A two-column grid: the numeral owns the first column, the poster and the
-   title the second, so the title always lines up under the poster instead of
-   starting at the numeral's edge. */
+/* Top ten: a two-digit rank bridges the left margin and the poster. */
 .rail-track > .rank-card {
-    --art: clamp(138px, 11.8vw, 200px);
+    --art: clamp(155px, 12vw, 208px);
+    isolation: isolate;
     flex: 0 0 auto;
     display: grid;
-    grid-template-columns: auto var(--art);
+    grid-template-columns: calc(var(--art) * .28) var(--art);
     grid-template-rows: auto auto auto;
     align-content: start;
     justify-content: start;
@@ -5867,14 +5867,12 @@ html[data-win-titlebar][data-maximized] .main {
     scroll-snap-align: start;
 }
 
-.rank-card__body {
-    display: contents;
-}
-
 .rank-card__num {
-    grid-column: 1;
+    grid-column: 1 / -1;
     grid-row: 1;
-    align-self: end;
+    align-self: center;
+    justify-self: start;
+    z-index: 2;
 }
 
 .rank-card__poster {
@@ -5896,39 +5894,39 @@ html[data-win-titlebar][data-maximized] .main {
     text-overflow: ellipsis;
 }
 
-/* The glyph is taller than its line box; the rail clips vertically, so the
-   ranked track needs headroom. */
 .rail--ranked .rail-track {
     gap: clamp(14px, 1.6vw, 30px);
     padding: 10px 4px;
 }
 
-/* The numeral owns its own box and is right-aligned inside it, so the poster
-   starts after it and can never cover it. An earlier negative margin pulled
-   the poster over most of the digit: Bebas Neue digits are only ~0.42em wide,
-   so -0.3em hid two thirds of the numeral. `min-width` (not `width`) lets a
-   two-digit number grow instead of overflowing into the previous card. */
 .rank-card__num {
-    flex: 0 0 auto;
-    min-width: 0.5em;
-    margin-right: 0.04em;
-    text-align: right;
     font-family: var(--font-display);
-    font-size: calc(var(--art) * .72);
-    line-height: .9;
-    background: linear-gradient(160deg, var(--text) 12%, var(--text3) 85%);
-    background-clip: text;
-    color: transparent;
+    font-size: calc(var(--art) * .52);
+    line-height: 1;
+    letter-spacing: -.045em;
+    color: #fff;
+    -webkit-text-stroke: 4px #111;
+    paint-order: stroke fill;
+    filter: drop-shadow(0 4px 7px #0008);
+    transform: skew(-7deg);
     user-select: none;
     pointer-events: none;
-    transition:
-        color var(--dur-base) var(--ease),
-        -webkit-text-stroke-color var(--dur-base) var(--ease);
+    transition: transform var(--dur-base) var(--ease), color var(--dur-base);
+}
+.rank-card:first-child .rank-card__num { color: var(--red2); }
+.rank-card__num::after {
+    content: "";
+    display: block;
+    height: 4px;
+    margin-top: -.1em;
+    background: var(--red);
+    transform: skew(-24deg);
 }
 
 .rank-card:hover .rank-card__num,
 .rank-card:focus-visible .rank-card__num {
     color: var(--red2);
+    transform: skew(-7deg) translateY(-6px);
 }
 
 .rank-card__poster {
@@ -5956,33 +5954,10 @@ html[data-win-titlebar][data-maximized] .main {
     display: block;
 }
 
-.rank-card__poster::after {
-    content: "";
-    position: absolute;
-    inset: auto 0 0 0;
-    height: 45%;
-    background: linear-gradient(to top, rgba(0, 0, 0, 0.78), transparent);
-    pointer-events: none;
-}
-
-.rank-card__rating {
-    position: absolute;
-    left: 6px;
-    bottom: 6px;
-    z-index: 2;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    color: #fff;
-    font-size: var(--fs-micro);
-    font-weight: 700;
-    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
-}
-
 .rank-card__cert {
     position: absolute;
     right: 6px;
-    bottom: 6px;
+    top: 9px;
     z-index: 2;
     padding: 1px 5px;
     border-radius: 4px;
