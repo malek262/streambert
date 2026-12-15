@@ -14,6 +14,21 @@ async function verifyControls() {
     `document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => resolve(true))))`,
   );
   fs.mkdirSync("screenshots/discovery", { recursive: true });
+  await run(`(async () => {
+    const check = (ok, message) => { if (!ok) throw new Error(message); };
+    const chips = [...document.querySelectorAll('.db-chip')];
+    check(chips.length > 0, 'No filter chips');
+    const icons = chips.map(chip => chip.querySelector('svg.db-chip__icon'));
+    check(icons.every(Boolean), 'A filter has no icon');
+    const box = icon => { const rect = icon.getBoundingClientRect(); return Math.round(rect.width) + 'x' + Math.round(rect.height); };
+    check(new Set(icons.map(box)).size === 1, 'Filter icons differ in size');
+    const style = icon => { const css = getComputedStyle(icon); return [css.strokeWidth, css.strokeLinecap, css.strokeLinejoin, css.fill].join(' '); };
+    check(new Set(icons.map(style)).size === 1, 'Filter icons differ in style');
+    for (const chip of chips) {
+      check(chip.firstElementChild === chip.querySelector('svg.db-chip__icon'), 'Icon does not come first');
+      check(!/[\u2300-\u23ff]/.test(chip.textContent), 'A filter still uses a text glyph');
+    }
+  })()`);
   for (const name of ["Country", "Runtime", "Release date"]) {
     await run(`(async () => {
       const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -63,6 +78,17 @@ async function verifyControls() {
     await frame();
     const rails = document.querySelectorAll('.rail');
     if (rails.length !== 2) throw new Error('Missing poster rails');
+    const ranks = [...document.querySelectorAll('.rank-card')];
+    if (ranks.length !== 10) throw new Error('Ranked shelf lost a card');
+    ranks.forEach((card, index) => {
+      const num = card.querySelector('.rank-card__num');
+      if (num.textContent.trim() !== String(index + 1)) throw new Error('Rank is not a plain number');
+      if (getComputedStyle(num, '::after').content !== 'none') throw new Error('Rank underline is still drawn');
+      if (card.classList.contains('rank-card--top') !== (index === 0)) throw new Error('Top rank is not marked');
+      if (getComputedStyle(num).webkitTextStrokeWidth !== '2px') throw new Error('Rank outline was not softened');
+    });
+    if (getComputedStyle(ranks[0].querySelector('.rank-card__num')).color !== 'rgb(255, 26, 36)') throw new Error('Rank one is not highlighted');
+    if (getComputedStyle(ranks[1].querySelector('.rank-card__num')).color !== 'rgb(255, 255, 255)') throw new Error('Rank one highlight leaked');
     for (const rail of rails) {
       const bounds = selector => rail.querySelector(selector).getBoundingClientRect();
       const arrow = bounds('.rail-arrow--right');
@@ -126,6 +152,47 @@ async function verifyControls() {
     "screenshots/discovery/Shelves.png",
     (await win.webContents.capturePage()).toPNG(),
   );
+
+  // A search survives a visit to a title: results, query, applied filters and
+  // the scroll offset come back with the page.
+  await win.loadFile(path.resolve("dist/visual/index.html"), {
+    search: "view=session",
+  });
+  await run(`(async () => {
+    const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const check = (ok, message) => { if (!ok) throw new Error(message); };
+    const main = document.querySelector('.main');
+    const session = () => document.querySelector('[data-session]');
+    document.querySelector('[data-open="movies"]').click();
+    await frame();
+    check(main.dataset.page === 'discover', 'Discover did not open');
+    const input = document.querySelector('.db-input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '1');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('.db-btn--primary').click();
+    await frame();
+    check(document.querySelectorAll('.session-result').length === 2, 'Search did not narrow the results');
+    main.scrollTop = 300;
+    await frame();
+    check(main.scrollTop === 300, 'Discover did not scroll');
+    document.querySelector('.session-result').click();
+    await frame();
+    check(main.dataset.page === 'movie' && main.scrollTop === 0, 'The title page did not reset');
+    check(getComputedStyle(session()).display === 'none', 'The session is still visible');
+    document.querySelector('[data-back]').click();
+    await frame();
+    check(main.dataset.page === 'discover', 'Back did not return to Discover');
+    check(getComputedStyle(session()).display !== 'none', 'The session was not restored');
+    check(document.querySelectorAll('.session-result').length === 2, 'The results were lost');
+    check(document.querySelector('.db-input').value === '1', 'The query was lost');
+    check(document.querySelector('[data-applied]').textContent === '1', 'The applied filter was lost');
+    check(main.scrollTop === 300, 'The scroll offset was lost');
+    document.querySelector('[data-open="series"]').click();
+    await frame();
+    check(document.querySelectorAll('.session-result').length === 0, 'A new category kept the old results');
+    check(document.querySelector('.db-input').value === '', 'A new category kept the old query');
+    check(main.scrollTop === 0, 'A new category kept the old offset');
+  })()`);
 }
 
 app

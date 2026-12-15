@@ -1422,8 +1422,7 @@
       "keywords": "IMDb keywords",
       "status": "Status"
     },
-    "network": "Network",
-    "whereToWatch": "Where to watch"
+    "production": "Production"
   },
   "continue": {
     "watchedPercent": "{{percent}}% watched",

@@ -7,6 +7,7 @@ import {
   sortOptionsFor,
   supportsFilter,
 } from "../../utils/discoveryModel.mjs";
+import FilterIcon, { CaretIcon } from "./FilterIcons";
 import {
   ChoicePopover,
   COUNTRY_CHOICES,
@@ -568,9 +569,10 @@ export default function DiscoverBuilder({
                     }}
                     aria-expanded={isOpen}
                   >
+                    <FilterIcon filter={key} />
                     <span className="db-chip__label">{label}</span>
                     <span className="db-chip__value">
-                      {summary || "⌄"}
+                      {summary || <CaretIcon />}
                     </span>
                   </button>
                   {filter && <button

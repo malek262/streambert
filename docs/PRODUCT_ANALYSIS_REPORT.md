@@ -968,24 +968,39 @@ the host keyboard shortcuts paused and seeked the guest.
   discovery ranges use themed controls. The inline Gregorian calendar uses
   local dates and locale week starts. Apply validates ranges; Clear removes
   the filter. The old clipboard actions are gone.
-- Top 10 uses filled rank numerals, aligned poster metadata and year/genre
+- Top 10 uses plain rank numerals, aligned poster metadata and year/genre
   context. Shared cards resolve up to two genres from existing metadata.
 - Detail pages use a common backdrop treatment and a compact vote breakdown.
-  Provider marks preserve their aspect ratios; missing artwork falls back to
+  Company marks preserve their aspect ratios; missing artwork falls back to
   a name. Watched episodes use a green check and a low-contrast green tint.
 - Settings menus accept keyboard navigation. The Linux quality job renders
   the actual discovery controls in an isolated Electron fixture and captures
   country, runtime and calendar states without account credentials.
 
-**Poster and navigation follow-up.** Top 10 uses two-digit ranks. Ratings sit
-above genres at the bottom left, with watched marks at the top left. Available
-rail arrows occupy the gutters. The shared page scroller resets on route changes.
-The sidebar close button hides a shortcut; Watchlist → Add to sidebar restores it.
-Reordering visible shortcuts preserves hidden watchlist entries.
+**Poster and navigation follow-up.** Top 10 ranks are plain numbers: the first
+rank is marked by a class, so it stays highlighted after the rail scrolls, and
+the hard outline and underline are gone. Ratings sit above genres at the bottom
+left, with watched marks at the top left. Available rail arrows occupy the
+gutters. The shared page scroller resets on route changes. The sidebar close
+button hides a shortcut; Watchlist → Add to sidebar restores it. Reordering
+visible shortcuts preserves hidden watchlist entries.
 
 Card actions render outside paint-contained grids, anchored to the trigger.
 A whole-series mark suppresses resumes until undone and preserves episode
 progress. It does not insert a placeholder episode into History.
+
+**Discover keeps its search (2026-12-15).** The page stays mounted, hidden,
+while a title is open, and returns with its query, applied filters, quick pick
+and results; its scroll offset comes back with it. A different category mounts
+a fresh page. A card menu portalled to the body is closed when the page hides.
+Filter chips carry one outline icon set, drawn before the label, and the caret
+is drawn rather than typed. The service picker keeps square icons beside the
+full service name; the network picker keeps wide wordmarks.
+
+**Production companies on detail pages (2026-12-15).** The row under the genres
+shows the companies that produced the title, for films and series, from the
+TMDB title endpoint. It no longer shows a series' broadcast network or a film's
+watch providers.
 
 ### 11.9 Hero composition and autoplay clock
 

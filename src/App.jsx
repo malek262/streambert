@@ -14,7 +14,7 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import KeyboardShortcutsModal from "./components/KeyboardShortcutsModal";
 import WindowTitlebar from "./components/WindowTitlebar";
 import { storage, secureStorage, STORAGE_KEYS } from "./utils/storage";
-import { configureProviders } from "./utils/providers";
+import { configureProduction } from "./utils/production";
 import {
   applyAccentColor,
   applyTheme,
@@ -91,9 +91,9 @@ export default function App() {
   // apiKey loaded async from secure storage (OS keychain)
   const [apiKey, setApiKey] = useState(null);
 
-  // Cards resolve providers and networks from TMDB; the store needs the key.
+  // The detail row resolves production companies from TMDB; the store needs the key.
   useEffect(() => {
-    configureProviders(apiKey);
+    configureProduction(apiKey);
   }, [apiKey]);
   const [apiKeyLoaded, setApiKeyLoaded] = useState(false);
   const [skipped, setSkipped] = useState(false);
@@ -811,7 +811,20 @@ export default function App() {
   // ── Navigation ────────────────────────────────────────────────────────────
   // Refs so navigate/navigateBack never need page/selected as deps
   const pageRef = useRef(page);
-  const mainRef = usePageScroll(page, selected);
+  // Discover keeps its search, filters and results while a title is open: the
+  // page stays mounted (hidden) for as long as a Discover entry is on the
+  // navigation stack, and only a different category replaces it.
+  const discoverCategory = useMemo(() => {
+    if (page === "discover") return selected;
+    for (let index = navStack.length - 1; index >= 0; index -= 1) {
+      if (navStack[index].page === "discover") return navStack[index].selected;
+    }
+    return null;
+  }, [page, selected, navStack]);
+  const discoverKey = discoverCategory
+    ? `${discoverCategory.kind || "discover"}:${discoverCategory.id || "default"}:${discoverCategory.mediaType || "movie"}`
+    : null;
+  const mainRef = usePageScroll(page, selected, discoverKey);
   const selectedRef = useRef(selected);
   useEffect(() => {
     pageRef.current = page;
@@ -1458,10 +1471,11 @@ export default function App() {
                 isSaved={isSaved}
               />
             )}
-            {page === "discover" && selected && (
+            {discoverCategory && (
               <DiscoverPage
-                key={`${selected.kind || "discover"}:${selected.id || "default"}:${selected.mediaType || "movie"}`}
-                category={selected}
+                key={discoverKey}
+                hidden={page !== "discover"}
+                category={discoverCategory}
                 progress={progress}
                 apiKey={apiKey}
                 onSelect={handleSelectResult}

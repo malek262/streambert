@@ -102,6 +102,7 @@ const shelfKinds = new Set(["recommended", "trending", "topRated", "imdbchart", 
 
 export default function DiscoverPage({
   category,
+  hidden = false,
   apiKey,
   onSelect,
   onBack,
@@ -122,6 +123,13 @@ export default function DiscoverPage({
   const shelf = shelfKinds.has(category?.kind);
   const mixed = shelf && !["movie", "tv"].includes(category.mediaType);
   const canSwitchType = category?.kind === "discover" && !category?.id;
+
+  // The page stays mounted while a title is open. A card menu is portalled to
+  // the body, so hiding the page has to close it or it would float over the
+  // title that was opened from the grid.
+  useEffect(() => {
+    if (hidden) window.dispatchEvent(new Event("streambert:card-menu"));
+  }, [hidden]);
 
   const [mediaType, setMediaType] = useState(() =>
     isList || shelf
@@ -781,7 +789,10 @@ export default function DiscoverPage({
       : null;
 
   return (
-    <div className="discover-page fade-in">
+    <div
+      className="discover-page fade-in"
+      style={hidden ? { display: "none" } : undefined}
+    >
       <div className="discover-header">
         <button className="btn btn-ghost" onClick={onBack}>
           <BackIcon /> {t("discover.back")}

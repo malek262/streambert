@@ -1,17 +1,16 @@
 import { useEffect, useState } from "react";
 import { normalizeProviderName, providerBrand } from "./providerNames.mjs";
 import { tmdbFetch } from "./api";
-import { getRatingCountry } from "./ageRating";
 import { storage } from "./storage";
 
-// ── Streaming providers and TV networks ─────────────────────────────────────
-// A series belongs to a network (Netflix, Apple TV+, HBO…); a film is watched
-// on a provider. Both come from TMDB, one request per title, and both are
-// cached for a week and shared across the session: a row of cards asks once
-// per title, never again, and a card can read the answer without any container
-// having to pass it down.
+// ── Production companies ───────────────────────────────────────────────────
+// A title is produced by companies (Netflix, Apple TV+, a studio…). TMDB lists
+// them on the title endpoint, one request per title. The answer is cached for
+// a week and shared across the session: a page asks once per title, never
+// again.
 
-const CACHE_KEY = "providersCache";
+const CACHE_KEY = "productionCache";
+const LEGACY_CACHE_KEY = "providersCache";
 const TTL = 7 * 24 * 60 * 60 * 1000;
 const CONCURRENCY = 4;
 const MAX_LOGOS = 3;
@@ -24,12 +23,19 @@ const _pending = new Set();
 const _subscribers = new Set();
 
 /** The store needs the TMDB key; the app configures it once. */
-export function configureProviders(apiKey) {
+export function configureProduction(apiKey) {
   _apiKey = apiKey || null;
 }
 
 function readCache() {
   if (_cache) return _cache;
+  try {
+    // The row used to hold TV networks and watch providers. Those entries can
+    // never be read again, so they are dropped instead of kept until expiry.
+    storage.remove(LEGACY_CACHE_KEY);
+  } catch {
+    /* best effort */
+  }
   try {
     const raw = storage.get(CACHE_KEY);
     _cache = raw && typeof raw === "object" ? raw : {};
@@ -49,13 +55,13 @@ function writeCache() {
 
 const keyOf = (item) => {
   if (item?.id == null) return null;
-  return item.media_type === "tv" ? `tv_${item.id}` : `movie_${item.id}_${getRatingCountry(storage)}`;
+  return `production:${item.media_type === "tv" ? "tv" : "movie"}:${item.id}`;
 };
 
 const toLogo = (entry) => {
-  const name = normalizeProviderName(entry?.provider_name ?? entry?.name ?? "");
+  const name = normalizeProviderName(entry?.name ?? entry?.provider_name ?? "");
   return {
-    id: entry?.provider_id ?? entry?.id ?? null,
+    id: entry?.id ?? entry?.provider_id ?? null,
     name,
     logo: entry?.logo_path ?? null,
   };
@@ -76,23 +82,11 @@ function uniqueBrands(entries) {
   return out;
 }
 
-async function fetchOne(item, region) {
-  if (item.media_type === "tv") {
-    const data = await tmdbFetch(`/tv/${item.id}`, _apiKey);
-    const logos = uniqueBrands(data?.networks || []);
-    return logos.length ? { kind: "network", logos } : null;
-  }
-
-  const data = await tmdbFetch(`/movie/${item.id}/watch/providers`, _apiKey);
-  const entry = data?.results?.[region];
-  if (!entry) return null;
-  // Subscription first: renting or buying a film is not where it streams.
-  const logos = uniqueBrands([
-    ...(entry.flatrate || []),
-    ...(entry.free || []),
-    ...(entry.ads || []),
-  ]);
-  return logos.length ? { kind: "provider", logos } : null;
+async function fetchOne(item) {
+  const type = item.media_type === "tv" ? "tv" : "movie";
+  const data = await tmdbFetch(`/${type}/${item.id}`, _apiKey);
+  const logos = uniqueBrands(data?.production_companies || []);
+  return logos.length ? { kind: "production", logos } : null;
 }
 
 function notify(key) {
@@ -110,8 +104,8 @@ function pump() {
   }
 }
 
-/** Ask for a title's providers unless they are known or already in flight. */
-export function requestProviders(item) {
+/** Ask for a title's production companies unless they are known or in flight. */
+export function requestProduction(item) {
   const key = keyOf(item);
   if (!key || !_apiKey || _pending.has(key)) return;
   const cached = readCache()[key];
@@ -120,12 +114,12 @@ export function requestProviders(item) {
   _pending.add(key);
   _queue.push(async () => {
     try {
-      const value = await fetchOne(item, getRatingCountry(storage));
+      const value = await fetchOne(item);
       readCache()[key] = { ts: Date.now(), data: value };
       writeCache();
       notify(key);
     } catch {
-      // A transient network error says nothing about regional availability.
+      // A transient network error says nothing about the title itself.
       notify(key);
     } finally {
       _pending.delete(key);
@@ -135,16 +129,16 @@ export function requestProviders(item) {
 }
 
 /**
- * Providers (or the network) of one title.
- * @returns {{kind: "network"|"provider", logos: Array<{id, name, logo}>}|null}
+ * Production companies of one title.
+ * @returns {{kind: "production", logos: Array<{id, name, logo}>}|null}
  */
-export function useItemProviders(item) {
+export function useProductionCompanies(item) {
   const key = keyOf(item);
   const [, setTick] = useState(0);
 
   useEffect(() => {
     if (!key) return undefined;
-    requestProviders(item);
+    requestProduction(item);
     const listener = (changed) => {
       if (changed === key) setTick((tick) => tick + 1);
     };

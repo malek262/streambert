@@ -3,6 +3,11 @@
 Artwork normalization uses brand names rather than equating network IDs with
 provider IDs. Availability queries retain the selected region and service IDs.
 
+**Detail row (2026-12-15).** The row under a title's genres is the production
+company list, from the title endpoint, for films and series alike. The earlier
+network and watch-provider records were dropped from the cache instead of being
+reused under the new key, so a page cannot show a broadcaster as the studio.
+
 Poster genres use existing title data, including saved genre IDs. Sidebar
 visibility is a local watchlist attribute and does not affect source selection.
 

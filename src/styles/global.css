@@ -5420,6 +5420,18 @@ html[data-win-titlebar][data-maximized] .main {
     background: var(--red-dim);
 }
 
+.db-chip__icon {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    color: var(--text3);
+    transition: color var(--dur-fast, 0.15s);
+}
+
+.db-chip--active .db-chip__icon,
+.db-chip--open .db-chip__icon,
+.db-chip:hover .db-chip__icon { color: var(--red2); }
+
 .db-chip__label {
     color: var(--text2);
     font-weight: 600;
@@ -5430,6 +5442,15 @@ html[data-win-titlebar][data-maximized] .main {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.db-chip__caret {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    flex: none;
+    vertical-align: -1px;
+    color: var(--text3);
 }
 
 .db-chip__remove {
@@ -5555,6 +5576,15 @@ html[data-win-titlebar][data-maximized] .main {
 .db-range-error { font-size: 12px; color: var(--focus); }
 .db-provider-logo { width: 26px; height: 26px; object-fit: contain; border-radius: 5px; }
 .db-network-logo { width: 52px; height: 20px; object-fit: contain; }
+/* A fixed slot keeps the names aligned when a service has no artwork. */
+.db-option__mark {
+    display: inline-grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    flex: none;
+}
+.db-option__mark--network { width: 52px; height: 20px; }
 .date-end {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -5873,7 +5903,7 @@ html[data-win-titlebar][data-maximized] .main {
 }
 
 /* ── Top 10 ranked row ───────────────────────────────────────────────────── */
-/* Top ten: a two-digit rank bridges the left margin and the poster. */
+/* Top ten: the rank sits in the left margin, clear of the poster. */
 .rail-track > .rank-card {
     --art: calc(var(--rail-width, 224px) / 1.28);
     isolation: isolate;
@@ -5933,23 +5963,18 @@ html[data-win-titlebar][data-maximized] .main {
     line-height: 1;
     letter-spacing: -.045em;
     color: #fff;
-    -webkit-text-stroke: 4px #111;
+    /* A hard black rim read as a sticker. A translucent edge and two soft
+       shadows keep the numeral legible where it overlaps the poster. */
+    -webkit-text-stroke: 2px color-mix(in srgb, var(--bg) 58%, transparent);
     paint-order: stroke fill;
-    filter: drop-shadow(0 4px 7px #0008);
+    filter: drop-shadow(0 2px 2px color-mix(in srgb, var(--bg) 50%, transparent))
+        drop-shadow(0 10px 20px color-mix(in srgb, var(--bg) 70%, transparent));
     transform: skew(-7deg);
     user-select: none;
     pointer-events: none;
     transition: transform var(--dur-base) var(--ease), color var(--dur-base);
 }
-.rank-card:first-child .rank-card__num { color: var(--red2); }
-.rank-card__num::after {
-    content: "";
-    display: block;
-    height: 4px;
-    margin-top: -.1em;
-    background: var(--red);
-    transform: skew(-24deg);
-}
+.rank-card--top .rank-card__num { color: var(--red2); }
 
 .rank-card:hover .rank-card__num,
 .rank-card:focus-visible .rank-card__num {
@@ -6182,8 +6207,7 @@ html[data-win-titlebar][data-maximized] .main {
 }
 
 .provider-row img { height: 30px; max-width: 110px; object-fit: contain; }
-.provider-row--provider img { border-radius: 6px; }
-.provider-row--network img { height: 24px; }
+.provider-row--production img { height: 26px; max-width: 128px; }
 
 .provider-chip__name {
     color: var(--text);

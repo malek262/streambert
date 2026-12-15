@@ -341,7 +341,15 @@ export function ChoicePopover({
             <span className="db-option__check">
               {current === option.value ? "✓" : ""}
             </span>
-            {valueKey === "network" && <ProviderMark withLabel name={option.label} logo={logos[option.value]} />}
+            {valueKey === "network" && (
+              <span className="db-option__mark db-option__mark--network">
+                <ProviderMark
+                  kind="network"
+                  name={option.label}
+                  logo={logos[option.value]}
+                />
+              </span>
+            )}
             {option.label}
           </button>
         ))}
@@ -527,7 +535,13 @@ export function ProvidersPopover({
               onClick={() => toggle(id)}
             >
               <span className="db-option__check">{checked ? "✓" : ""}</span>
-              <ProviderMark withLabel name={provider.provider_name} logo={provider.logo_path} />
+              <span className="db-option__mark">
+                <ProviderMark
+                  kind="provider"
+                  name={provider.provider_name}
+                  logo={provider.logo_path}
+                />
+              </span>
               {provider.provider_name}
             </button>
           );

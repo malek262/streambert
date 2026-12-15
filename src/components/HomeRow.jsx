@@ -286,13 +286,13 @@ export function RankedShelf({ items, title, ratingsMap, mdblistRatings, onSelect
           return (
             <button
               type="button"
-              className="rank-card"
+              className={`rank-card${index === 0 ? " rank-card--top" : ""}`}
               key={key}
               onClick={() => onSelect(item)}
               aria-label={`${index + 1}. ${name}`}
             >
               <span className="rank-card__num" aria-hidden="true">
-                {String(index + 1).padStart(2, "0")}
+                {index + 1}
               </span>
               <span className="rank-card__poster">
                 {item.poster_path ? (

@@ -1271,8 +1271,7 @@
       "keywords": "IMDb-Stichwörter",
       "status": "Status"
     },
-    "network": "Sender",
-    "whereToWatch": "Wo zu sehen"
+    "production": "Produktion"
   },
   "continue": {
     "watchedPercent": "",

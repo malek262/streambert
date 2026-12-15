@@ -6,10 +6,13 @@ wordmark. Other brands reuse the first working image in the session.
 Poster overlays reuse the existing rating and genre metadata. IMDb takes
 precedence when available; the TMDB fallback carries its own mark.
 
-**Provider marks.** Series network wordmarks and film availability logos use
-TMDB artwork. Movie availability is cached by title and country. Discovery
-loads network artwork only while the network picker is open, with three
-concurrent requests at most. Rating marks are bundled locally.
+**Company marks (2026-12-15).** A detail page shows the companies that produced
+a title, taken from `production_companies` on the TMDB title endpoint for both
+films and series. The row no longer shows a series' broadcast network or a
+film's watch providers, and its cache key is separate from the old one, so no
+stale network entry is reused. The filter lists keep their own shapes: the
+network picker shows wide wordmarks, the service picker shows square app icons
+beside the full service name. Rating marks are bundled locally.
 
 **Astra source boundary (2026-12-13).** Home and View all share the same
 ranked feeds. Catalog selection is explicit: an MDBList quota error no longer
