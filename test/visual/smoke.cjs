@@ -88,7 +88,11 @@ async function verifyControls() {
       if (getComputedStyle(num).webkitTextStrokeWidth !== '2px') throw new Error('Rank outline was not softened');
     });
     if (getComputedStyle(ranks[0].querySelector('.rank-card__num')).color !== 'rgb(255, 26, 36)') throw new Error('Rank one is not highlighted');
-    if (getComputedStyle(ranks[1].querySelector('.rank-card__num')).color !== 'rgb(255, 255, 255)') throw new Error('Rank one highlight leaked');
+    // The fixture window has a pointer somewhere over the rail; a hovered card
+    // turns red as well, so only an untouched card proves nothing leaked.
+    const hovered = new Set([...document.querySelectorAll('.rank-card:hover')]);
+    const plain = ranks.find((card, index) => index > 0 && !hovered.has(card));
+    if (plain && getComputedStyle(plain.querySelector('.rank-card__num')).color !== 'rgb(255, 255, 255)') throw new Error('Rank one highlight leaked');
     for (const rail of rails) {
       const bounds = selector => rail.querySelector(selector).getBoundingClientRect();
       const arrow = bounds('.rail-arrow--right');
@@ -161,6 +165,8 @@ async function verifyControls() {
   await run(`(async () => {
     const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const check = (ok, message) => { if (!ok) throw new Error(message); };
+    // The container scrolls by layout pixels, so offsets land on fractions.
+    const at = (value, target) => Math.abs(value - target) < 2;
     const main = document.querySelector('.main');
     const session = () => document.querySelector('[data-session]');
     document.querySelector('[data-open="movies"]').click();
@@ -174,10 +180,10 @@ async function verifyControls() {
     check(document.querySelectorAll('.session-result').length === 2, 'Search did not narrow the results');
     main.scrollTop = 300;
     await frame();
-    check(main.scrollTop === 300, 'Discover did not scroll');
+    check(at(main.scrollTop, 300), 'Discover did not scroll');
     document.querySelector('.session-result').click();
     await frame();
-    check(main.dataset.page === 'movie' && main.scrollTop === 0, 'The title page did not reset');
+    check(main.dataset.page === 'movie' && main.scrollTop < 2, 'The title page did not reset');
     check(getComputedStyle(session()).display === 'none', 'The session is still visible');
     document.querySelector('[data-back]').click();
     await frame();
@@ -186,12 +192,12 @@ async function verifyControls() {
     check(document.querySelectorAll('.session-result').length === 2, 'The results were lost');
     check(document.querySelector('.db-input').value === '1', 'The query was lost');
     check(document.querySelector('[data-applied]').textContent === '1', 'The applied filter was lost');
-    check(main.scrollTop === 300, 'The scroll offset was lost');
+    check(at(main.scrollTop, 300), 'The scroll offset was lost');
     document.querySelector('[data-open="series"]').click();
     await frame();
     check(document.querySelectorAll('.session-result').length === 0, 'A new category kept the old results');
     check(document.querySelector('.db-input').value === '', 'A new category kept the old query');
-    check(main.scrollTop === 0, 'A new category kept the old offset');
+    check(main.scrollTop < 2, 'A new category kept the old offset');
   })()`);
 }
 
