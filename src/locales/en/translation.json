@@ -742,6 +742,13 @@
       "started": "✓ Download started!",
       "closeTrack": "Close — track progress in Downloads",
       "saveTo": "Save to: <code>{{path}}</code>"
+    },
+    "engine": {
+      "builtin": "✓ Built-in downloader ready",
+      "externalHint": "Prefer the external Download Helper?",
+      "useExternal": "Use external",
+      "builtinHint": "The built-in downloader needs no setup.",
+      "useBuiltin": "Use built-in"
     }
   },
   "downloads": {

@@ -405,6 +405,15 @@ export default function DownloadModal({
   const [checking, setChecking] = useState(false);
   const [downloadStatus, setDownloadStatus] = useState(null);
   const [externalStatus, setExternalStatus] = useState(null); // null | {ok, text}
+  // The built-in engine needs no setup; the external helper stays optional.
+  const [useExternal, setUseExternal] = useState(
+    () => storage.get("downloadEngine") === "external",
+  );
+  const chooseEngine = (external) => {
+    setUseExternal(external);
+    storage.set("downloadEngine", external ? "external" : "builtin");
+    setDownloadStatus(null);
+  };
 
   const [subEnabled, setSubEnabled] = useState(
     () =>
@@ -556,7 +565,8 @@ export default function DownloadModal({
   };
 
   const handleDownload = async () => {
-    if (!downloader?.token || !downloadPath || !m3u8Url) return;
+    if (!downloadPath || !m3u8Url) return;
+    if (useExternal && !downloader?.token) return;
     setDownloadStatus("starting");
 
     let resolvedSubs = [...subtitles];
@@ -586,8 +596,7 @@ export default function DownloadModal({
       }
     }
 
-    const result = await window.electron.runDownload({
-      token: downloader.token,
+    const payload = {
       m3u8Url,
       subtitles: resolvedSubs,
       name: mediaName,
@@ -598,7 +607,11 @@ export default function DownloadModal({
       episode,
       posterPath: posterPath || null,
       tmdbId: tmdbId || mediaId || null,
-    });
+    };
+    const result =
+      useExternal && downloader?.token
+        ? await window.electron.runDownload({ token: downloader.token, ...payload })
+        : await window.electron.startDownload(payload);
 
     if (result.ok) {
       onDownloadStarted?.({
@@ -629,6 +642,65 @@ export default function DownloadModal({
       setDownloadStatus(result.error || t("downloadModal.failedToStart"));
     }
   };
+
+  // Shared by both engines: the start button, its outcome and the folder row.
+  const startControls = (
+    <>
+      {downloadStatus !== "ok" && (
+        <button
+          className="btn btn-primary"
+          onClick={handleDownload}
+          disabled={downloadStatus === "starting"}
+          style={{ width: "100%", justifyContent: "center" }}
+        >
+          <DownloadIcon />
+          {downloadStatus === "starting"
+            ? t("downloadModal.ready.startingEllipsis")
+            : t("downloadModal.ready.startDownload")}
+        </button>
+      )}
+
+      {downloadStatus === "ok" && (
+        <div style={{ textAlign: "center", padding: "12px 0" }}>
+          <div className="download-success" style={{ fontSize: 15, marginBottom: 8 }}>
+            {t("downloadModal.ready.started")}
+          </div>
+          <button className="btn btn-ghost" style={{ fontSize: 13 }} onClick={onClose}>
+            {t("downloadModal.ready.closeTrack")}
+          </button>
+        </div>
+      )}
+      {downloadStatus &&
+        downloadStatus !== "ok" &&
+        downloadStatus !== "starting" && (
+          <div className="download-error">{downloadStatus}</div>
+        )}
+
+      <div
+        style={{
+          display: "flex",
+          gap: 10,
+          alignItems: "center",
+          marginTop: 14,
+        }}
+      >
+        <span style={{ fontSize: 12, color: "var(--text3)" }}>
+          <Trans
+            i18nKey="downloadModal.ready.saveTo"
+            values={{ path: downloadPath }}
+            components={{ code: <code /> }}
+          />
+        </span>
+        <button
+          className="btn btn-ghost"
+          style={{ padding: "4px 10px", fontSize: 12 }}
+          onClick={() => setSettingPath(true)}
+        >
+          {t("downloadModal.ready.change")}
+        </button>
+      </div>
+    </>
+  );
 
   // ── No download path ───────────────────────────────────────────────────────
   if (!downloadPath || settingPath) {
@@ -1132,8 +1204,37 @@ export default function DownloadModal({
                 )}
               </div>
 
-              {/* ── Downloader setup ──────────────────────────────────────── */}
-              {!downloader?.exists && (
+              {/* ── Built-in downloader (default, no setup) ───────────────── */}
+              {!useExternal && (
+                <div className="download-ready">
+                  <div className="download-found-badge">
+                    {t("downloadModal.engine.builtin")}
+                  </div>
+                  {startControls}
+                  <div
+                    style={{
+                      display: "flex",
+                      gap: 10,
+                      alignItems: "center",
+                      marginTop: 12,
+                    }}
+                  >
+                    <span style={{ fontSize: 12, color: "var(--text3)" }}>
+                      {t("downloadModal.engine.externalHint")}
+                    </span>
+                    <button
+                      className="btn btn-ghost"
+                      style={{ padding: "4px 10px", fontSize: 12 }}
+                      onClick={() => chooseEngine(true)}
+                    >
+                      {t("downloadModal.engine.useExternal")}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ── Downloader setup (external helper) ────────────────────── */}
+              {useExternal && !downloader?.exists && (
                 <div className="download-instructions">
                   <div className="download-instructions-title">
                     {t("downloadModal.setup.title")}
@@ -1221,7 +1322,7 @@ export default function DownloadModal({
                 </div>
               )}
 
-              {downloader?.exists && (
+              {useExternal && downloader?.exists && (
                 <div className="download-ready">
                   <div className="download-found-badge">
                     {t("downloadModal.ready.found")}
@@ -1247,64 +1348,25 @@ export default function DownloadModal({
                     </button>
                   </div>
 
-                  {downloadStatus !== "ok" && (
-                    <button
-                      className="btn btn-primary"
-                      onClick={handleDownload}
-                      disabled={downloadStatus === "starting"}
-                      style={{ width: "100%", justifyContent: "center" }}
-                    >
-                      <DownloadIcon />
-                      {downloadStatus === "starting"
-                        ? t("downloadModal.ready.startingEllipsis")
-                        : t("downloadModal.ready.startDownload")}
-                    </button>
-                  )}
-
-                  {downloadStatus === "ok" && (
-                    <div style={{ textAlign: "center", padding: "12px 0" }}>
-                      <div
-                        className="download-success"
-                        style={{ fontSize: 15, marginBottom: 8 }}
-                      >
-                        {t("downloadModal.ready.started")}
-                      </div>
-                      <button
-                        className="btn btn-ghost"
-                        style={{ fontSize: 13 }}
-                        onClick={onClose}
-                      >
-                        {t("downloadModal.ready.closeTrack")}
-                      </button>
-                    </div>
-                  )}
-                  {downloadStatus &&
-                    downloadStatus !== "ok" &&
-                    downloadStatus !== "starting" && (
-                      <div className="download-error">{downloadStatus}</div>
-                    )}
+                  {startControls}
 
                   <div
                     style={{
                       display: "flex",
                       gap: 10,
                       alignItems: "center",
-                      marginTop: 14,
+                      marginTop: 12,
                     }}
                   >
                     <span style={{ fontSize: 12, color: "var(--text3)" }}>
-                      <Trans
-                        i18nKey="downloadModal.ready.saveTo"
-                        values={{ path: downloadPath }}
-                        components={{ code: <code /> }}
-                      />
+                      {t("downloadModal.engine.builtinHint")}
                     </span>
                     <button
                       className="btn btn-ghost"
                       style={{ padding: "4px 10px", fontSize: 12 }}
-                      onClick={() => setSettingPath(true)}
+                      onClick={() => chooseEngine(false)}
                     >
-                      {t("downloadModal.ready.change")}
+                      {t("downloadModal.engine.useBuiltin")}
                     </button>
                   </div>
                 </div>

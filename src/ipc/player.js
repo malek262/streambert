@@ -99,6 +99,11 @@ function hasStreamMeta(url) {
   return streamMeta.has(url);
 }
 
+/** The headers the embedded player used for a captured stream URL. */
+function getStreamMeta(url) {
+  return streamMeta.get(url) || null;
+}
+
 function rememberStreamMeta(url, meta = {}) {
   if (typeof url !== "string" || !url) return;
   if (!streamMeta.has(url) && streamMeta.size >= STREAM_META_MAX) {
@@ -1757,4 +1762,5 @@ module.exports = {
   registerAudioDeviceRecovery,
   rememberStreamMeta,
   hasStreamMeta,
+  getStreamMeta,
 };

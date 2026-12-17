@@ -1,6 +1,6 @@
 // ── IPC: Downloads ────────────────────────────────────────────────────────────
-// Manages the download queue, spawns the downloader binary, tracks progress,
-// and handles all download-related IPC handlers.
+// Manages the download queue, runs the built-in downloader (or the optional
+// external binary), tracks progress, and handles all download-related IPC.
 
 const { app, ipcMain, shell, dialog, session } = require("electron");
 const { spawn } = require("child_process");
@@ -9,6 +9,8 @@ const fs = require("fs");
 const https = require("https");
 const http = require("http");
 const os = require("os");
+const { downloadStream } = require("./downloader");
+const { getStreamMeta } = require("./player");
 
 // ── Download store ────────────────────────────────────────────────────────────
 
@@ -20,6 +22,25 @@ const downloadsFile = () =>
 
 // Track running child processes by download id
 const activeProcs = new Map();
+// Track running built-in downloads by id
+const activeControllers = new Map();
+
+const formatBytes = (bytes) => {
+  const value = Number(bytes) || 0;
+  if (value >= 1e9) return `${(value / 1e9).toFixed(2)} GB`;
+  if (value >= 1e6) return `${(value / 1e6).toFixed(1)} MB`;
+  if (value >= 1e3) return `${(value / 1e3).toFixed(1)} KB`;
+  return `${Math.round(value)} B`;
+};
+
+// eslint-disable-next-line no-control-regex -- stripping control characters is the point
+const UNSAFE_FILENAME_CHARS = /[<>:"/\\|?*\x00-\x1f]/g;
+const sanitizeName = (value) =>
+  String(value ?? "")
+    .replace(UNSAFE_FILENAME_CHARS, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
 
 // ── Trusted binary registry ───────────────────────────────────────────────────
 // Maps session tokens (returned to the Renderer)
@@ -69,8 +90,9 @@ function saveDownloads() {
 
 function cleanupTempFiles(downloadPath) {
   if (!downloadPath) return;
+  // `.part` files are resumable state for the built-in downloader and are kept
+  // on purpose; only leftovers of the external binary are removed here.
   const TEMP_PATTERNS = [
-    /\.part$/,
     /\.part\.\d+$/,
     /\.part\.tmp$/,
     /\.tmp$/,
@@ -90,6 +112,17 @@ function cleanupTempFiles(downloadPath) {
 }
 
 function killAllDownloads() {
+  for (const [id, controller] of activeControllers.entries()) {
+    try {
+      controller.abort();
+    } catch {}
+    const idx = downloads.findIndex((d) => d.id === id);
+    if (idx !== -1) {
+      downloads[idx].status = "error";
+      downloads[idx].lastMessage = "Cancelled on exit";
+    }
+    activeControllers.delete(id);
+  }
   for (const [id, proc] of activeProcs.entries()) {
     try {
       proc.kill("SIGKILL");
@@ -173,6 +206,55 @@ function downloadSubtitleFile(url, destPath) {
       resolve(false);
     }
   });
+}
+
+/**
+ * Saves every subtitle next to the video as `<base>.<lang>[.n].<ext>`.
+ * @returns {Promise<Array<{lang: string, path: string, file_id: any}>>}
+ */
+async function saveSubtitlesFor(entry) {
+  if (!entry?.filePath || !entry.subtitles?.length) return [];
+  const videoBase = entry.filePath.replace(/\.[^.]+$/, "");
+  const langCounter = {};
+  const KNOWN_SUB_EXTS = [".vtt", ".srt", ".ass", ".ssa", ".sub", ".idx"];
+  const results = await Promise.all(
+    entry.subtitles.map(({ url, lang, name: subName, file_id }) => {
+      const urlClean = url.split("?")[0].split("#")[0];
+      const urlExt = path.extname(urlClean).toLowerCase().replace(/[^a-z0-9.]/g, "");
+      const nameExt = subName
+        ? path.extname(subName).toLowerCase().replace(/[^a-z0-9.]/g, "")
+        : "";
+      const subExt = KNOWN_SUB_EXTS.includes(urlExt)
+        ? urlExt
+        : KNOWN_SUB_EXTS.includes(nameExt)
+          ? nameExt
+          : ".srt";
+      const safeLang = (lang || "unknown").replace(/[^a-z0-9_-]/gi, "");
+      const lIdx = langCounter[safeLang] ?? 0;
+      langCounter[safeLang] = lIdx + 1;
+      const suffix = lIdx > 0 ? `.${lIdx}` : "";
+      const subDestPath = `${videoBase}.${safeLang}${suffix}${subExt}`;
+      return downloadSubtitleFile(url, subDestPath).then((ok) =>
+        ok ? { lang: lang || "unknown", path: subDestPath, file_id: file_id || null } : null,
+      );
+    }),
+  );
+  return results.filter(Boolean);
+}
+
+/** The resumable files one download leaves behind. */
+function tempPathsFor(entry) {
+  if (!entry?.downloadPath || !entry.baseName) return [];
+  const base = path.join(entry.downloadPath, entry.baseName);
+  return [`${base}.part`, `${base}.part.json`, `${base}.parts`];
+}
+
+function removeTempPaths(entry) {
+  for (const candidate of tempPathsFor(entry)) {
+    try {
+      fs.rmSync(candidate, { recursive: true, force: true });
+    } catch {}
+  }
 }
 
 // ── IPC registration ──────────────────────────────────────────────────────────
@@ -694,62 +776,12 @@ function register(getMainWindow) {
             downloads[idx].subtitles?.length > 0 &&
             downloads[idx].filePath
           ) {
-            const videoBase = downloads[idx].filePath.replace(/\.[^.]+$/, "");
-            const langCounter = {};
-            const KNOWN_SUB_EXTS = [
-              ".vtt",
-              ".srt",
-              ".ass",
-              ".ssa",
-              ".sub",
-              ".idx",
-            ];
-            const subPromises = downloads[idx].subtitles.map(
-              ({ url, lang, name: subName, file_id }) => {
-                const urlClean = url.split("?")[0].split("#")[0];
-                const urlExt = path
-                  .extname(urlClean)
-                  .toLowerCase()
-                  .replace(/[^a-z0-9.]/g, "");
-                const nameExt = subName
-                  ? path
-                      .extname(subName)
-                      .toLowerCase()
-                      .replace(/[^a-z0-9.]/g, "")
-                  : "";
-                const subExt = KNOWN_SUB_EXTS.includes(urlExt)
-                  ? urlExt
-                  : KNOWN_SUB_EXTS.includes(nameExt)
-                    ? nameExt
-                    : ".srt";
-                const safeLang = (lang || "unknown").replace(
-                  /[^a-z0-9_-]/gi,
-                  "",
-                );
-                const lIdx = langCounter[safeLang] ?? 0;
-                langCounter[safeLang] = lIdx + 1;
-                const suffix = lIdx > 0 ? `.${lIdx}` : "";
-                const subDestPath = `${videoBase}.${safeLang}${suffix}${subExt}`;
-                return downloadSubtitleFile(url, subDestPath).then((ok) =>
-                  ok
-                    ? {
-                        lang: lang || "unknown",
-                        path: subDestPath,
-                        file_id: file_id || null,
-                      }
-                    : null,
-                );
-              },
-            );
-            Promise.all(subPromises).then((results) => {
+            saveSubtitlesFor(downloads[idx]).then((subtitlePaths) => {
               const i2 = downloads.findIndex((d) => d.id === id);
               if (i2 !== -1) {
-                downloads[i2].subtitlePaths = results.filter(Boolean);
+                downloads[i2].subtitlePaths = subtitlePaths;
                 saveDownloads();
-                sendProgress({
-                  id,
-                  subtitlePaths: downloads[i2].subtitlePaths,
-                });
+                sendProgress({ id, subtitlePaths: downloads[i2].subtitlePaths });
               }
             });
           }
@@ -777,11 +809,215 @@ function register(getMainWindow) {
     },
   );
 
+  // ── start download (built-in engine) ──────────────────────────────────────
+  // No external binary: the engine downloads what the player resolved, with
+  // the headers that request used, and validates every response.
+  ipcMain.handle(
+    "start-download",
+    (
+      _,
+      {
+        m3u8Url,
+        name,
+        downloadPath,
+        mediaId,
+        mediaType,
+        season,
+        episode,
+        posterPath,
+        tmdbId,
+        subtitles,
+      },
+    ) => {
+      try {
+        if (!/^https?:\/\//i.test(String(m3u8Url || ""))) {
+          return { ok: false, error: "Invalid stream URL" };
+        }
+        if (typeof downloadPath !== "string" || !downloadPath) {
+          return { ok: false, error: "Missing download folder" };
+        }
+        try {
+          if (!fs.statSync(downloadPath).isDirectory()) throw new Error("not a folder");
+        } catch {
+          return { ok: false, error: "The download folder is not available" };
+        }
+        const baseName = sanitizeName(name);
+        if (!baseName) return { ok: false, error: "Missing file name" };
+
+        const id = crypto.randomUUID();
+        const logPath = path.join(os.tmpdir(), `streambert_dl_${id}.log`);
+        const entry = {
+          id,
+          name,
+          baseName,
+          m3u8Url,
+          downloadPath,
+          filePath: null,
+          status: "downloading",
+          progress: 0,
+          speed: "",
+          size: "",
+          totalFragments: 0,
+          completedFragments: 0,
+          lastMessage: "Starting…",
+          startedAt: Date.now(),
+          completedAt: null,
+          mediaId: mediaId || null,
+          mediaType: mediaType || null,
+          season: season || null,
+          episode: episode || null,
+          posterPath: posterPath || null,
+          tmdbId: tmdbId || mediaId || null,
+          subtitles: Array.isArray(subtitles) ? subtitles : [],
+          subtitlePaths: [],
+          logPath,
+        };
+        downloads.unshift(entry);
+        saveDownloads();
+        sendProgress({
+          id,
+          name,
+          status: entry.status,
+          progress: 0,
+          lastMessage: entry.lastMessage,
+        });
+
+        const controller = new AbortController();
+        activeControllers.set(id, controller);
+        const meta = getStreamMeta(m3u8Url) || {};
+        const headers = {};
+        if (meta.referer) headers.Referer = meta.referer;
+        if (meta.origin) headers.Origin = meta.origin;
+        if (meta.userAgent) headers["User-Agent"] = meta.userAgent;
+
+        const lines = [`url: ${m3u8Url}`, `folder: ${downloadPath}`, `name: ${baseName}`];
+        let lastSent = 0;
+        const push = (force) => {
+          const now = Date.now();
+          if (!force && now - lastSent < 400) return;
+          lastSent = now;
+          sendProgress({
+            id,
+            status: entry.status,
+            progress: entry.progress,
+            speed: entry.speed,
+            size: entry.size,
+            totalFragments: entry.totalFragments,
+            completedFragments: entry.completedFragments,
+            lastMessage: entry.lastMessage,
+          });
+        };
+
+        downloadStream({
+          url: m3u8Url,
+          dir: downloadPath,
+          baseName,
+          headers,
+          signal: controller.signal,
+          concurrency: 8,
+          log: (message) => {
+            lines.push(message);
+            entry.lastMessage = message;
+            push(false);
+          },
+          onProgress: (state) => {
+            entry.completedFragments = state.segmentsDone;
+            entry.totalFragments = state.segmentsTotal;
+            entry.progress = state.segmentsTotal
+              ? Math.min(100, Math.round((state.segmentsDone / state.segmentsTotal) * 1000) / 10)
+              : 0;
+            entry.speed = `${formatBytes(state.speed)}/s`;
+            entry.size =
+              state.total > 0
+                ? `${formatBytes(state.downloaded)} / ${formatBytes(state.total)}`
+                : formatBytes(state.downloaded);
+            entry.lastMessage =
+              state.segmentsTotal > 1
+                ? `Segment ${state.segmentsDone} of ${state.segmentsTotal}`
+                : "Downloading…";
+            push(Boolean(state.done));
+          },
+        })
+          .then(async (result) => {
+            entry.filePath = result.filePath;
+            entry.status = "completed";
+            entry.completedAt = Date.now();
+            entry.progress = 100;
+            entry.speed = "";
+            entry.size = formatBytes(result.bytes);
+            entry.completedFragments = result.segments;
+            entry.totalFragments = result.segments;
+            entry.lastMessage = result.remuxed ? "Completed (remuxed to MP4)" : "Completed";
+            entry.logPath = null;
+            saveDownloads();
+            sendProgress({
+              id,
+              status: entry.status,
+              progress: entry.progress,
+              speed: "",
+              size: entry.size,
+              totalFragments: entry.totalFragments,
+              completedFragments: entry.completedFragments,
+              lastMessage: entry.lastMessage,
+              filePath: entry.filePath,
+              completedAt: entry.completedAt,
+              logPath: null,
+            });
+            const subtitlePaths = await saveSubtitlesFor(entry);
+            if (subtitlePaths.length) {
+              entry.subtitlePaths = subtitlePaths;
+              saveDownloads();
+              sendProgress({ id, subtitlePaths });
+            }
+          })
+          .catch((error) => {
+            entry.status = "error";
+            entry.speed = "";
+            entry.lastMessage =
+              error?.code === "cancelled"
+                ? "Cancelled"
+                : error?.message || "Download failed";
+            lines.push(`error: ${error?.message || error}`);
+            try {
+              fs.writeFileSync(logPath, lines.join("\n"));
+            } catch {}
+            sendProgress({
+              id,
+              status: entry.status,
+              progress: entry.progress,
+              speed: "",
+              lastMessage: entry.lastMessage,
+              logPath,
+            });
+            saveDownloads();
+          })
+          .finally(() => activeControllers.delete(id));
+
+        return { ok: true, id };
+      } catch (e) {
+        return { ok: false, error: e.message };
+      }
+    },
+  );
+
+  ipcMain.handle("cancel-download", (_, { id }) => {
+    const controller = activeControllers.get(id);
+    if (!controller) return { ok: false, error: "not running" };
+    controller.abort();
+    return { ok: true };
+  });
+
   ipcMain.handle("get-downloads", () => downloads);
 
   ipcMain.handle("delete-download", (_, { id, filePath }) => {
     try {
       const dlEntry = downloads.find((d) => d.id === id);
+      if (activeControllers.has(id)) {
+        try {
+          activeControllers.get(id).abort();
+        } catch {}
+        activeControllers.delete(id);
+      }
       if (activeProcs.has(id)) {
         try {
           activeProcs.get(id).kill("SIGKILL");
@@ -798,6 +1034,7 @@ function register(getMainWindow) {
           if (sp?.path && fs.existsSync(sp.path)) fs.unlinkSync(sp.path);
         } catch {}
       }
+      if (dlEntry) removeTempPaths(dlEntry);
       const dlPath = dlEntry?.downloadPath;
       if (dlPath) cleanupTempFiles(dlPath);
       downloads = downloads.filter((d) => d.id !== id);
@@ -812,6 +1049,12 @@ function register(getMainWindow) {
     try {
       let deleted = 0,
         errors = 0;
+      for (const [id, controller] of activeControllers.entries()) {
+        try {
+          controller.abort();
+        } catch {}
+        activeControllers.delete(id);
+      }
       for (const dl of downloads) {
         if (dl.filePath) {
           try {
@@ -828,6 +1071,7 @@ function register(getMainWindow) {
             if (sp?.path && fs.existsSync(sp.path)) fs.unlinkSync(sp.path);
           } catch {}
         }
+        removeTempPaths(dl);
       }
       downloads = [];
       saveDownloads();

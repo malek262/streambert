@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld("electron", {
   // Download actions
   checkDownloader: (folder) => ipcRenderer.invoke("check-downloader", folder),
   runDownload: (args) => ipcRenderer.invoke("run-download", args),
+  startDownload: (args) => ipcRenderer.invoke("start-download", args),
+  cancelDownload: (args) => ipcRenderer.invoke("cancel-download", args),
   getDownloads: () => ipcRenderer.invoke("get-downloads"),
   deleteDownload: (args) => ipcRenderer.invoke("delete-download", args),
   showInFolder: (path) => ipcRenderer.invoke("show-in-folder", path),

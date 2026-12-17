@@ -700,6 +700,13 @@
       "started": "",
       "closeTrack": "",
       "saveTo": ""
+    },
+    "engine": {
+      "builtin": "",
+      "externalHint": "",
+      "useExternal": "",
+      "builtinHint": "",
+      "useBuiltin": ""
     }
   },
   "downloads": {
