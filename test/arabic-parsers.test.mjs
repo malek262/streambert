@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  parseAjaxtConfig,
   parseAkwamContentUrl,
   parseAkwamEpisodes,
   parseAkwamSearch,
@@ -17,8 +18,14 @@ import {
   parseFaselPlayerUrls,
   parseFaselSearch,
   parseFaselSeasons,
+  parseGovidHex,
+  parseGovidIframe,
+  parsePackedLinks,
   parseSitemapIndex,
   parseAkwamSitemap,
+  parseWatchServers,
+  uqloadEmbedUrl,
+  unwrapMycimafsd,
   parseLodynetSearch,
   parseLodynetSearchPage,
   parseLodynetServers,
@@ -251,14 +258,70 @@ test("parses Wecima search, servers, seasons and episodes", () => {
   assert.equal(servers[1].url, null);
 
   const seasons = parseWecimaSeasons(
-    `<a href="https://wecima.sbs/serie/OTk2NA/x" class="SeasonsEpisodes selected ">الموسم 1</a>`,
+    `<ul><li class="active hoverable activable"><a class="no-ajax" data-season="121150" href="/season/121150" aria-label="Season الاول مترجم">الموسم الاول مترجم</a></li>
+     <li class="hoverable"><a class="no-ajax" data-season="121151" href="/season/121151">الموسم الثاني مترجم</a></li></ul>`,
   );
+  assert.equal(seasons.length, 2);
+  assert.equal(seasons[0].id, "121150");
   assert.equal(seasons[0].number, 1);
+  assert.equal(seasons[0].active, true);
+  assert.equal(seasons[1].number, 2);
+  assert.equal(seasons[1].active, false);
 
   const episodes = parseWecimaEpisodes(
-    `<a class="hoverable activable " href="https://wecima.sbs/watch/OTk2NA/episode/145989/x"><episodetitle>الحلقة 8</episodetitle></a>`,
+    `<a class="hoverable activable" href="https://wecima.energy/watch/OTk2NA/episode/145989/x"><episodetitle>الحلقة 8</episodetitle></a>
+     <a class="hoverable" href="https://wecima.energy/watch/OTk2NA/episode/145990/x"><episodetitle>الحلقة 9</episodetitle></a>`,
   );
   assert.equal(episodes[0].number, 8);
+  assert.equal(episodes[1].url, "https://wecima.energy/watch/OTk2NA/episode/145990/x");
+});
+
+test("parses the watch servers, govid chain, uqload rewrite and packed links", () => {
+  const servers = parseWatchServers(
+    `<li data-watch="https://govid.live/play/=abc">Vidsharing</li>
+     <li data-watch="https://mycima-my.com/?edn_player=1GCDU">Mycima</li>
+     <li data-honeytoken="x">ad</li>`,
+  );
+  assert.deepEqual(servers, [
+    "https://govid.live/play/=abc",
+    "https://mycima-my.com/?edn_player=1GCDU",
+  ]);
+
+  const iframe = parseGovidIframe(
+    `<iframe src="https://mycima.help/hidden"></iframe>
+     <iframe referrerpolicy="no-referrer" src="https://govid.live/e/200654/?pic=aHR0cHM6Ly9teWNpbWEucGFnZS8="></iframe>`,
+  );
+  assert.equal(iframe, "https://govid.live/e/200654/?pic=aHR0cHM6Ly9teWNpbWEucGFnZS8=");
+
+  const hex = Buffer.from("https://govid.live/video-233973.m3u8?tokenbaseip=abc").toString("hex");
+  assert.equal(
+    parseGovidHex(`<script>const Mohix = "${hex}";</script>`),
+    "https://govid.live/video-233973.m3u8?tokenbaseip=abc",
+  );
+
+  assert.equal(
+    uqloadEmbedUrl("https://uqload.vc/e/n113kd8jqotv_n"),
+    "https://uqload.vc/embed-n113kd8jqotv_n.html",
+  );
+  assert.equal(
+    unwrapMycimafsd(
+      `https://akhbarworld.online?mycimafsd=${Buffer.from("https://fastvip.space/e/dr6x4t1eazop").toString("base64")}`,
+    ),
+    "https://fastvip.space/e/dr6x4t1eazop",
+  );
+
+  const packed = String.raw`eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\b'+e(c)+'\\b','g'),k[c]);return p}('0:"1"',10,2,'hls2|https://strm8.uqload.vc/hls2/01/x/master.m3u8'.split('|'),0,{}))`;
+  assert.deepEqual(parsePackedLinks(`<script>${packed}</script>`), [
+    "https://strm8.uqload.vc/hls2/01/x/master.m3u8",
+  ]);
+
+  const config = parseAjaxtConfig(
+    `<script>var AjaxtURL = "https://mycima.coupons/wp-content/themes/mycima/Ajaxt/"; var x = {post_id: '1187246'};</script>`,
+  );
+  assert.deepEqual(config, {
+    ajaxBase: "https://mycima.coupons/wp-content/themes/mycima/Ajaxt/",
+    postId: "1187246",
+  });
 });
 
 test("unpacks Dean-Edwards packed JW configs without executing them", () => {

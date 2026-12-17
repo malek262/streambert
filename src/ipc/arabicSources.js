@@ -840,7 +840,188 @@ function createLayer(options = {}) {
     });
   }
 
-  // ── Wecima ─────────────────────────────────────────────────────────────────
+  // ── Wecima / Mycima (the arabseed + mycima themes) ─────────────────────────
+  //
+  // Both brands render the same blocks and need the same handling:
+  //   * every page must be fetched with a same-origin Referer — Cloudflare
+  //     answers a managed challenge (403 "Just a moment…") for a bare GET or a
+  //     foreign Referer and 200 for any same-origin one;
+  //   * a series page lists its seasons as `data-season` ids and loads the
+  //     episode list of one season over AJAX (`Single/Episodes.php`);
+  //   * the watch page lists its servers as `data-watch` URLs, which are either
+  //     Wecima's own `?edn_player=` player or a govid.live wrapper that frames a
+  //     third-party embed.
+
+  /** Headers every request to these two sites needs. */
+  const siteHeaders = (ctx, extra = {}) => ({ Referer: `${ctx.base}/`, ...extra });
+
+  /** Streams a provider hands out as placeholders; they verify fine and play junk. */
+  const DECOY_STREAM =
+    /test-videos\.co\.uk|bigbuckbunny|sample-videos\.com|gtv-videos-bucket/i;
+
+  const streamKind = (url) => (/\.m3u8(\?|$)/i.test(url) ? "m3u8" : "mp4");
+
+  /**
+   * The episode list of one season: the block the page renders itself when that
+   * season is the active one, otherwise the theme's AJAX endpoint.
+   */
+  async function seasonEpisodes(ctx, html, base, seasonBlock) {
+    if (seasonBlock?.active) {
+      const own = mods.parseWecimaEpisodes(html, base);
+      if (own.length) return own;
+    }
+    const config = mods.parseAjaxtConfig(html);
+    if (config && seasonBlock?.id) {
+      const res = await ctx.http.postForm(
+        `${config.ajaxBase}Single/Episodes.php`,
+        { season: seasonBlock.id, post_id: config.postId },
+        {
+          jar: ctx.jar,
+          headers: siteHeaders(ctx, {
+            Origin: ctx.base,
+            "X-Requested-With": "XMLHttpRequest",
+            Accept: "text/html, */*; q=0.01",
+          }),
+        },
+      );
+      if (res.status >= 200 && res.status < 300) {
+        const episodes = mods.parseWecimaEpisodes(res.body, base);
+        if (episodes.length) return episodes;
+      }
+    }
+    return mods.parseWecimaEpisodes(html, base);
+  }
+
+  /** The URL of one episode, reached through the series' own season list. */
+  async function seriesEpisodeUrl(ctx, entry, season, episode) {
+    const html = await ctx.http.getText(entry.url, {
+      jar: ctx.jar,
+      headers: siteHeaders(ctx),
+    });
+    const seasons = mods.parseWecimaSeasons(html, ctx.base);
+    const wanted = pickSeason(seasons, season);
+    if (!wanted) {
+      log(
+        `${ctx.sourceId}: season ${season} not offered (${seasons.map((s) => s.number).join(", ") || "none"})`,
+      );
+      return null;
+    }
+    const episodes = await seasonEpisodes(ctx, html, ctx.base, wanted);
+    const hit = (episodes || []).find((item) => Number(item.number) === Number(episode));
+    if (!hit) {
+      log(
+        `${ctx.sourceId}: episode ${episode} not in season ${season} (${episodes.map((e) => e.number).join(",")})`,
+      );
+      return null;
+    }
+    return hit.url;
+  }
+
+  /**
+   * Every stream one `data-watch` server can offer, best first.
+   * A dead provider host is skipped, never fatal: several of them rotate
+   * domains or disappear between runs.
+   */
+  async function serverStreams(ctx, serverUrl, pageUrl) {
+    const out = [];
+    const url = mods.unwrapMycimafsd(serverUrl);
+
+    // Wecima's official server: the player page carries `const videoUrl`.
+    if (/edn_player=/.test(url)) {
+      try {
+        const html = await ctx.http.getText(url, {
+          jar: ctx.jar,
+          headers: siteHeaders(ctx),
+        });
+        const video = mods.parseMycimaPlayer(html);
+        if (video && !DECOY_STREAM.test(video)) {
+          out.push({ kind: streamKind(video), url: video, headers: {} });
+        }
+      } catch (error) {
+        log(`player page failed → ${error?.message || error}`);
+      }
+      return out;
+    }
+
+    const embeds = [];
+    if (/govid\.live\/play\//i.test(url)) {
+      try {
+        const html = await ctx.http.getText(url, {
+          jar: ctx.jar,
+          headers: siteHeaders(ctx),
+        });
+        const iframe = mods.parseGovidIframe(html);
+        if (iframe) embeds.push(iframe);
+      } catch (error) {
+        log(`govid wrapper failed → ${error?.message || error}`);
+      }
+    } else {
+      embeds.push(url);
+    }
+
+    for (const embed of embeds) {
+      // uqload serves the playable page on /embed-<id>.html; govid links to the
+      // recaptcha form on /e/<id>.
+      const targets = [mods.uqloadEmbedUrl(embed), embed].filter(Boolean);
+      for (const target of targets) {
+        let html;
+        try {
+          html = await ctx.http.getText(target, {
+            jar: ctx.jar,
+            headers: siteHeaders(ctx),
+          });
+        } catch (error) {
+          log(`embed ${target} failed → ${error?.message || error}`);
+          continue;
+        }
+        const hex = mods.parseGovidHex(html);
+        if (hex && !DECOY_STREAM.test(hex)) {
+          // govid only serves this playlist to the embed page itself
+          out.push({ kind: "m3u8", url: hex, headers: { Referer: target } });
+        }
+        const packed = mods.parseOkstreamEmbed(html);
+        if (packed?.url && !DECOY_STREAM.test(packed.url)) {
+          out.push({ kind: "m3u8", url: packed.url, headers: {} });
+        }
+        for (const link of mods.parsePackedLinks(html)) {
+          if (!DECOY_STREAM.test(link)) out.push({ kind: "m3u8", url: link, headers: {} });
+        }
+        const video = mods.parseMycimaPlayer(html);
+        if (video && !DECOY_STREAM.test(video)) {
+          out.push({ kind: streamKind(video), url: video, headers: {} });
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Watch page → the first server that actually serves a playable stream. */
+  async function resolveWatchPage(ctx, pageUrl, entry) {
+    const html = await ctx.http.getText(pageUrl, {
+      jar: ctx.jar,
+      headers: siteHeaders(ctx),
+    });
+    const servers = mods.parseWatchServers(html);
+    if (!servers.length) {
+      log(`${ctx.sourceId}: no data-watch servers on ${pageUrl}`);
+      return null;
+    }
+    for (const server of servers) {
+      const candidates = await serverStreams(ctx, server, pageUrl);
+      for (const candidate of candidates) {
+        const result = {
+          kind: candidate.kind,
+          url: candidate.url,
+          headers: candidate.headers || {},
+          followRedirects: true,
+          matched: { title: entry.title, url: pageUrl },
+        };
+        if (await verifyStream(result, ctx)) return result;
+        log(`${ctx.sourceId}: dead candidate ${candidate.url.slice(0, 90)}`);
+      }
+    }
+    return null;
+  }
 
   async function resolveWecima(args, ctx) {
     const { type, queries } = args;
@@ -849,7 +1030,10 @@ function createLayer(options = {}) {
 
     return withBase("wecima", ctx, async () => {
       ctx.report("search");
-      const home = await ctx.http.getText(`${ctx.base}/`, { jar: ctx.jar });
+      const home = await ctx.http.getText(`${ctx.base}/`, {
+        jar: ctx.jar,
+        headers: siteHeaders(ctx),
+      });
       const config = mods.parseWecimaNonce(home);
       if (!config) throw new Error("wecima search endpoint not found");
 
@@ -857,16 +1041,30 @@ function createLayer(options = {}) {
       // and caps at 8 items, so it only ever receives the bare titles.
       const bare = args.bareQueries?.length ? args.bareQueries : queries;
       const search = async (query) => {
+        const hits = [];
         const res = await ctx.http.postForm(
           config.ajax,
           { action: "wecima_live_search", nonce: config.nonce, q: query },
           {
             jar: ctx.jar,
-            headers: { Referer: `${ctx.base}/`, "X-Requested-With": "XMLHttpRequest" },
+            headers: siteHeaders(ctx, { "X-Requested-With": "XMLHttpRequest" }),
           },
         );
         if (res.status < 200 || res.status >= 300) throw httpError(config.ajax, res.status);
-        return mods.parseWecimaSearch(res.body);
+        hits.push(...mods.parseWecimaSearch(res.body));
+
+        // The WP REST search needs no nonce and is not capped at 8 items, so a
+        // title the live index misses is still found.
+        try {
+          const rest = await ctx.http.getText(
+            `${ctx.base}/wp-json/wp/v2/search?search=${encodeURIComponent(query)}&per_page=20`,
+            { jar: ctx.jar, headers: siteHeaders(ctx) },
+          );
+          hits.push(...mods.parseWecimaRestSearch(rest));
+        } catch (error) {
+          log(`wecima rest search failed → ${error?.message || error}`);
+        }
+        return hits;
       };
 
       const candidates = args.candidate?.url
@@ -889,39 +1087,20 @@ function createLayer(options = {}) {
       const entry = selection.picked;
 
       let pageUrl = entry.url;
-      if (type === "tv" || /\/serie\//i.test(entry.url)) {
-        ctx.report("episodes");
-        const serieHtml = await ctx.http.getText(entry.url, { jar: ctx.jar });
-        const seasons = mods.parseWecimaSeasons(serieHtml, ctx.base);
-        const seasonLink = pickSeason(seasons, season);
-        if (!seasonLink) return null;
-        const seasonHtml = await ctx.http.getText(seasonLink.url, { jar: ctx.jar });
-        const episodes = mods.parseWecimaEpisodes(seasonHtml, ctx.base);
-        const wanted = episodes.find((e) => e.number === episode);
-        if (!wanted) return null;
-        pageUrl = wanted.url;
+      if (type === "tv") {
+        // Only a post that names the season *and* the episode is played as-is:
+        // Wecima truncates its slugs and sometimes titles them inconsistently,
+        // so the site's own season list is the authority.
+        const parts = mods.parseTitleParts(entry.title, entry.url);
+        if (!(parts.season === season && parts.episode === episode)) {
+          ctx.report("episodes");
+          pageUrl = await seriesEpisodeUrl(ctx, entry, season, episode);
+          if (!pageUrl) return null;
+        }
       }
 
       ctx.report("stream");
-      const pageHtml = await ctx.http.getText(pageUrl, { jar: ctx.jar });
-      const servers = mods.parseWecimaServers(pageHtml);
-      // Labels are shuffled on purpose; only okstream is extractable without JS.
-      const okstream = servers.find((s) => s.url && /okstream\.online/i.test(s.url));
-      if (!okstream) return null;
-
-      // okstream refuses any Referer ("Video embed restricted for this domain").
-      const embedHtml = await ctx.http.getText(okstream.url, { jar: ctx.jar });
-      const stream = mods.parseOkstreamEmbed(embedHtml);
-      if (!stream) return null;
-
-      return {
-        kind: "m3u8",
-        url: stream.url,
-        headers: {},
-        followRedirects: true,
-        subtitles: stream.tracks?.length ? stream.tracks : undefined,
-        matched: { title: entry.title, url: pageUrl },
-      };
+      return resolveWatchPage(ctx, pageUrl, entry);
     });
   }
 
@@ -940,12 +1119,11 @@ function createLayer(options = {}) {
           { keywords: query },
           {
             jar: ctx.jar,
-            headers: {
-              Referer: `${ctx.base}/`,
+            headers: siteHeaders(ctx, {
               Origin: ctx.base,
               "X-Requested-With": "XMLHttpRequest",
               Accept: "text/html, */*; q=0.01",
-            },
+            }),
             maxBytes: 4 * 1024 * 1024,
           },
         );
@@ -963,26 +1141,28 @@ function createLayer(options = {}) {
       const all = mods.dedupeCandidates(candidates);
 
       ctx.report("match");
-      const selection = select(
-        all,
-        queries,
-        {
-          type,
-          year: args.year,
-          season: type === "tv" ? season : null,
-          episode: type === "tv" ? episode : null,
-          groupByBase: type === "tv",
-        },
-        ctx,
-      );
+      const strict = {
+        type,
+        year: args.year,
+        season: type === "tv" ? season : null,
+        episode: type === "tv" ? episode : null,
+        groupByBase: type === "tv",
+      };
+      let selection = select(all, queries, strict, ctx);
+      if (!selection.picked && !selection.ambiguous && type === "tv") {
+        // Mycima publishes one post per episode and the search is newest-first:
+        // when it did not return the requested episode, any page of the same
+        // series still carries the season list that leads to it.
+        selection = select(all, queries, { type, year: args.year, groupByBase: true }, ctx);
+      }
       if (selection.ambiguous) {
         return { needsPicker: true, candidates: toPickerList(selection.ranked) };
       }
       if (!selection.picked) return null;
       let entry = selection.picked;
 
+      let pageUrl = entry.url;
       if (type === "tv") {
-        // Mycima only exposes per-episode pages, so the episode must be exact.
         const entryBase = mods.parseTitleParts(entry.title, entry.url).base;
         const exact = all.find((candidate) => {
           const parts = mods.parseTitleParts(candidate.title, candidate.url);
@@ -993,30 +1173,23 @@ function createLayer(options = {}) {
           );
         });
         if (exact) entry = exact;
-        if (!matchesEpisode(entry, season, episode)) {
-          log(`mycima: "${entry.title}" is not S${season}E${episode}`);
-          return null;
+        // Only a post that names the season *and* the episode is played as-is;
+        // an unlabelled episode page may belong to another season.
+        const parts = mods.parseTitleParts(entry.title, entry.url);
+        if (parts.season === season && parts.episode === episode) {
+          pageUrl = entry.url;
+        } else {
+          ctx.report("episodes");
+          pageUrl = await seriesEpisodeUrl(ctx, entry, season, episode);
+          if (!pageUrl) {
+            log(`mycima: "${entry.title}" has no S${season}E${episode} page`);
+            return null;
+          }
         }
       }
 
       ctx.report("stream");
-      const watchHtml = await ctx.http.getText(entry.url, { jar: ctx.jar });
-      const playerUrl = mods.parseMycimaWatch(watchHtml);
-      if (!playerUrl) return null;
-      const playerHtml = await ctx.http.getText(playerUrl, {
-        jar: ctx.jar,
-        headers: { Referer: entry.url },
-      });
-      const videoUrl = mods.parseMycimaPlayer(playerHtml);
-      if (!videoUrl) return null;
-
-      return {
-        kind: /\.m3u8(\?|$)/i.test(videoUrl) ? "m3u8" : "mp4",
-        url: videoUrl,
-        headers: {},
-        followRedirects: true,
-        matched: { title: entry.title, url: entry.url },
-      };
+      return resolveWatchPage(ctx, pageUrl, entry);
     });
   }
 
@@ -1697,17 +1870,36 @@ function createLayer(options = {}) {
       }
 
       if (sourceId === "wecima") {
-        const html = await get(url);
+        const origin = new URL(url).origin;
+        const html = await get(url, { headers: { Referer: `${origin}/` } });
         const seasons = mods.parseWecimaSeasons(html, url).slice(0, 12);
+        const config = mods.parseAjaxtConfig(html);
         const out = [];
         for (const season of seasons) {
-          const seasonHtml = await get(season.url);
+          let episodes = season.active ? mods.parseWecimaEpisodes(html, url) : [];
+          // `/season/<id>` answers 404 on a plain GET; the list is an AJAX call.
+          if (!episodes.length && config && season.id) {
+            const res = await ctx.http.postForm(
+              `${config.ajaxBase}Single/Episodes.php`,
+              { season: season.id, post_id: config.postId },
+              {
+                jar: ctx.jar,
+                headers: {
+                  Referer: `${origin}/`,
+                  Origin: origin,
+                  "X-Requested-With": "XMLHttpRequest",
+                  Accept: "text/html, */*; q=0.01",
+                },
+              },
+            );
+            if (res.status >= 200 && res.status < 300) {
+              episodes = mods.parseWecimaEpisodes(res.body, url);
+            }
+          }
           out.push({
             number: season.number,
             label: season.label,
-            episodes: mods
-              .parseWecimaEpisodes(seasonHtml, season.url)
-              .map((e) => ({ number: e.number, url: e.url })),
+            episodes: episodes.map((e) => ({ number: e.number, url: e.url })),
           });
         }
         return { ok: true, seasons: out };

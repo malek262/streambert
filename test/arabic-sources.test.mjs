@@ -589,14 +589,17 @@ test("a dead stream retries the next ranked title of the same provider", async (
 
 // ── Wecima ──────────────────────────────────────────────────────────────────
 
-test("Wecima uses the nonce live search and only the bare titles", async () => {
+test("Wecima uses the nonce live search, the REST fallback and the official server", async () => {
   const base = "https://wecima.energy";
-  const embedUrl = "https://okstream.online/embed/123";
+  const playerUrl = "https://mycima-my.com/?edn_player=1abc";
   const http = stubHttp((url, opts) => {
     if (url === `${base}/`) {
       return {
         body: `var WecimaPro = {"ajax":"${base}/wp-admin/admin-ajax.php","nonce":"64793ae399"};`,
       };
+    }
+    if (url.startsWith(`${base}/wp-json/wp/v2/search`)) {
+      return { body: JSON.stringify([{ id: 1, title: "مشاهدة فيلم Oppenheimer 2023 مترجم", url: `${base}/oppenheimer/` }]) };
     }
     if (url === `${base}/wp-admin/admin-ajax.php`) {
       const form = new URLSearchParams(opts.body || "");
@@ -621,12 +624,12 @@ test("Wecima uses the nonce live search and only the bare titles", async () => {
       };
     }
     if (url === `${base}/oppenheimer/`) {
-      return {
-        body: `<btn data-url="${Buffer.from(embedUrl).toString("base64")}">سيرفر 1</btn>`,
-      };
+      assert.equal(opts.headers?.Referer, `${base}/`);
+      return { body: `<div class="watch-servers"><li data-watch="${playerUrl}">سيرفر 1</li></div>` };
     }
-    if (url === embedUrl) {
-      return { body: `file: "https://cdn.test/master.m3u8"` };
+    if (url === playerUrl) {
+      assert.equal(opts.headers?.Referer, `${base}/`);
+      return { body: `const videoUrl = "https://cdn.test/master.m3u8";` };
     }
     if (url === "https://cdn.test/master.m3u8") {
       return { body: "#EXTM3U\n#EXTINF:6,\nhttps://cdn.test/s1.ts\n" };
@@ -658,8 +661,12 @@ test("Wecima uses the nonce live search and only the bare titles", async () => {
 
 // ── Mycima ──────────────────────────────────────────────────────────────────
 
-test("Mycima searches through POST /filtering/ and needs the exact episode", async () => {
+test("Mycima searches through POST /filtering/, lists the season over AJAX and resolves govid", async () => {
   const base = "https://mycima.directory";
+  const episode31 = `${base}/مسلسل-باب-الحارة-13-الحلقة-31/`;
+  const episode30 = `${base}/مسلسل-باب-الحارة-13-الحلقة-30/`;
+  const ajaxBase = `${base}/wp-content/themes/mycima/Ajaxt/`;
+  const embedUrl = "https://govid.live/e/200654/?pic=aHR0cHM6Ly9teWNpbWEucGFnZS8=";
   const http = stubHttp((url, opts) => {
     if (url === `${base}/filtering/`) {
       const form = new URLSearchParams(opts.body || "");
@@ -667,21 +674,39 @@ test("Mycima searches through POST /filtering/ and needs the exact episode", asy
       return {
         body: `<div class="BlocksHolder" id="MainFiltar">
           <div class="GridItem"><div class="Thumb--GridItem">
-            <a href="${base}/مسلسل-باب-الحارة-13-الحلقة-31/" title="مسلسل باب الحارة 13 الحلقة 31"><strong>مسلسل باب الحارة 13 الحلقة 31</strong></a>
+            <a href="${episode31}" title="مسلسل باب الحارة 13 الحلقة 31"><strong>مسلسل باب الحارة 13 الحلقة 31</strong></a>
           </div></div>
           <div class="GridItem"><div class="Thumb--GridItem">
-            <a href="${base}/مسلسل-باب-الحارة-13-الحلقة-30/" title="مسلسل باب الحارة 13 الحلقة 30"><strong>مسلسل باب الحارة 13 الحلقة 30</strong></a>
+            <a href="${episode30}" title="مسلسل باب الحارة 13 الحلقة 30"><strong>مسلسل باب الحارة 13 الحلقة 30</strong></a>
           </div></div>
           <a href="/production/netflix/">Netflix</a>
         </div>`,
       };
     }
-    if (url.includes("الحلقة-31")) {
+    if (url === `${ajaxBase}Single/Episodes.php`) {
+      const form = new URLSearchParams(opts.body || "");
+      assert.equal(form.get("season"), "121");
+      assert.equal(form.get("post_id"), "1187246");
       return {
-        body: `<div data-watch="https://govid.live/play/=abc"></div>`,
+        body: `<a href="${episode30}"><episodetitle>الحلقة 30</episodetitle></a>
+          <a href="${episode31}"><episodetitle>الحلقة 31</episodetitle></a>`,
       };
     }
-    if (url.startsWith("https://govid.live/")) {
+    if (url === episode31 || url === episode30) {
+      // Mycima answers 403 to a page request without its own Referer.
+      assert.equal(opts.headers?.Referer, `${base}/`);
+      return {
+        body: `<li class="active hoverable"><a class="no-ajax" data-season="121" href="/season/121">الموسم 13</a></li>
+          <script>var AjaxtURL = "${ajaxBase}"; var cfg = {post_id: '1187246'};</script>
+          <div data-watch="https://govid.live/play/=abc"></div>`,
+      };
+    }
+    if (url === "https://govid.live/play/=abc") {
+      return {
+        body: `<iframe referrerpolicy="no-referrer" src="https://mycima.help/hidden"></iframe><iframe referrerpolicy="no-referrer" src="${embedUrl}"></iframe>`,
+      };
+    }
+    if (url === embedUrl) {
       return { body: `const videoUrl = "https://cdn.test/ep31.mp4";` };
     }
     if (url === "https://cdn.test/ep31.mp4") return { status: 206 };
@@ -700,9 +725,9 @@ test("Mycima searches through POST /filtering/ and needs the exact episode", asy
 
   assert.equal(res.ok, true);
   assert.equal(res.url, "https://cdn.test/ep31.mp4");
-  const posts = http.calls.filter((call) => call.method === "POST");
-  assert.ok(posts.length > 0);
-  assert.ok(posts.every((call) => call.url === `${base}/filtering/`));
+  const searches = http.calls.filter((call) => call.url === `${base}/filtering/`);
+  assert.ok(searches.length > 0);
+  assert.ok(http.calls.some((call) => call.url === `${ajaxBase}Single/Episodes.php`));
 });
 
 // ── FaselHD ─────────────────────────────────────────────────────────────────
