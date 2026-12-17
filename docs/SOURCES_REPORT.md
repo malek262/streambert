@@ -166,13 +166,16 @@ A source that cannot be resolved at all today (Lodynet) is listed with
   sent to the renderer (`m3u8-found`, `subtitle-found`), together with the real
   request headers, which are remembered so an external player can replay them.
   Ad and tracker hosts are cancelled and counted (`src/ipc/blockStats.js`).
-- **Downloads.** A captured `.m3u8` is handed to the app's download manager,
-  which runs the external downloader the user installed (README: `vid-dl-cli`
-  plus ffmpeg). The main process validates the downloader folder, keeps the
-  binary path to itself and hands the renderer a token; the download runs as
-  `<binary> --cli <url> -f "mp4 (with Audio)" -r best -b 320 -n <name> -d <folder>`,
-  and progress is parsed from its output. Sources marked `noDownload` (the
-  Arabic tier) never reach this path.
+- **Downloads.** A captured `.m3u8`, or the stream a title-resolved source
+  resolved, is downloaded by the app's own engine (`src/ipc/downloader.js`): the
+  playlist is parsed (master → best variant, AES-128 keys, byte ranges, init
+  maps, a separate audio rendition), segments or byte ranges are fetched in
+  parallel with the headers the player used, an interrupted download resumes,
+  a body that is not media is refused instead of being written, and the
+  container is sniffed before the file gets its extension. A transport stream is
+  remuxed to MP4 when ffmpeg exists, otherwise it stays `.ts`. Subtitle files are
+  saved next to the video as `<name>.<lang>.<ext>`. The external `vid-dl-cli`
+  binary remains an optional engine, no longer a requirement.
 - **External player.** `open-stream-external` launches mpv, then VLC, with the
   remembered `Referer`, `User-Agent` and `Origin` and any captured subtitle URLs.
 - **No silent failover.** A failing source is reported, not replaced. The old

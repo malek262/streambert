@@ -60,7 +60,7 @@ AniList ─► anime metadata + season chain        Wikidata ─► Kinopoisk ID
                                   │
         localStorage  ◄───────────┴──────────►  safeStorage (keys)  /  userData JSON (downloads, backups)
                                   │
-        <webview> player session ──► m3u8/vtt interception ──► download manager (vid-dl-cli + ffmpeg)
+        <webview> player session ──► m3u8/vtt interception ──► built-in download engine (+ ffmpeg)
 ```
 
 ### 3.3 Process model and hardening
@@ -82,7 +82,7 @@ AniList ─► anime metadata + season chain        Wikidata ─► Kinopoisk ID
 | **Discover** | Filter builder (genres any/all, origin country, language, watch providers + region + monetization, networks, vote average/count ranges, release-date range, runtime range, released-only, adult), 7+ presets, server-side TMDB paging with backfill, list mode with client-side filtering and 20+ sort keys, "View all" from any home row |
 | **Search** | Global modal (Ctrl+F), `/search/multi`, 380 ms debounce, 12 recent searches, people filtered out |
 | **Player** | 21 sources at the original review, per-source capability flags (progress via postMessage / frame query / direct JS, sandbox, accent colour, subtitle language, download/subtitle support), quality guard against provider resets, autoplay-next with countdown, AniSkip intro/outro for anime, pop-out window, gamepad navigation, provider subtitle language mapping. Silent failover was removed after the audit (§11.11); see §11.12 for native EmbedWave and the separate IPTV route. |
-| **Downloads** | m3u8/mp4 capture, external `vid-dl-cli` + ffmpeg, fragment/percentage progress parsing, subtitle sidecars, open in mpv/VLC at a saved position, prune missing files at startup |
+| **Downloads** | Built-in engine (parallel HLS segments or byte ranges, AES-128, init maps, separate audio, resume, container sniffing, MP4 remux when ffmpeg exists), headers replayed from the player, subtitle sidecars, optional external `vid-dl-cli`, open in mpv/VLC at a saved position, prune missing files at startup |
 | **Subtitles** | In-player `.vtt` capture, SubDL/Wyzie search and download, per-file management on the Downloads page |
 | **Platform** | 6 themes + custom, 6 accent colours, font-size zoom, compact mode, reduce-animations, gamepad navigation, Discord Rich Presence, keyboard shortcuts modal, scheduled backups, in-app updater (GitHub/Codeberg), new-episode check for watchlist series, OS notifications, offline detection |
 
@@ -97,7 +97,8 @@ AniList ─► anime metadata + season chain        Wikidata ─► Kinopoisk ID
 | Channel | Purpose | Validation |
 |---|---|---|
 | `secure-store-get/set` | API keys via `safeStorage` | key/value unchecked; base64 fallback when OS encryption is unavailable (`src/ipc/storage.js:49-61`) |
-| `run-download`, `check-downloader` | spawn `vid-dl-cli` | array args, no shell (`src/ipc/downloads.js:294-311`) — good |
+| `start-download`, `cancel-download` | built-in download engine | URL restricted to http(s), folder must exist, file name sanitized, every response validated as media (`src/ipc/downloads.js`, `src/ipc/downloader.js`) — good |
+| `run-download`, `check-downloader` | spawn `vid-dl-cli` (optional engine) | array args, no shell — good |
 | `open-path-at-time` | launch mpv/VLC with `--start` and `--sub-file` | path validated against extension allowlist; header values stripped of control characters (`src/ipc/player.js:136-209`, `63-64`) — good |
 | `open-external` | `shell.openExternal` | protocol restricted to http/https (`src/ipc/downloads.js:817-824`) — good |
 | `open-path`, `file-exists`, `scan-directory` | filesystem helpers | **no path validation**; `open-path` reaches `shell.openPath`/`showItemInFolder` |
@@ -1012,3 +1013,24 @@ wrong place, and the progress strip sometimes stopped advancing.
 | The strip stopped moving, especially after scrolling | Autoplay paused for as long as the pointer rested anywhere on the hero, or for as long as a clicked button kept focus | Autoplay pauses only on real interaction: pointer movement inside the hero (resumes 2.5 s after the last movement), hovering a control, or keyboard focus |
 | The bar could finish without the slide changing | The bar was a CSS animation and the advance was a separate `setInterval`, so pausing, tab switches and re-renders desynchronised them | One `requestAnimationFrame` clock writes the bar and triggers the advance; frame deltas are clamped so a background tab cannot fast-forward |
 | The hero felt too wide, with the copy in one corner and the poster on the window edge | Copy and poster were positioned independently against the window, not against the page gutter | Copy and poster share one `.hero-inner` row inside the page gutter, vertically centred; the poster clears the arrow zone, and the hero is shorter (`clamp(360px, 52vh, 560px)`) |
+
+### 11.17 Built-in download engine (2026-12-18)
+
+Reported from the running app: the download button needed an external binary,
+a stream that played could not be downloaded, and the file the external binary
+produced was not playable.
+
+- A resolved stream (Arabic tier or EmbedWave) never reached the download
+  modal; the URL and the headers the request needs now travel with it.
+- The engine parses master and media playlists (AES-128 with explicit or
+  sequence IV, byte ranges, init maps, a separate audio rendition), downloads
+  segments or ranges in parallel, writes in order, resumes after an
+  interruption and cancels with the entry.
+- Every response is validated: a placeholder image, a challenge page or an
+  empty body fails the download instead of being written into the file.
+- The container is sniffed; a transport stream is remuxed to MP4 when ffmpeg
+  exists and otherwise stays `.ts`. Subtitles are saved next to the video.
+- The external `vid-dl-cli` binary stays available as an optional engine.
+- Verified with 20 unit tests against a local server, an Electron smoke test
+  that downloads a stream with its subtitle through the real IPC path, and a
+  live run on a public fMP4 stream with a separate audio track.

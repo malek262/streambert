@@ -675,3 +675,19 @@ shahid4u | movie Oppenheimer 2023   FAIL too many redirects
 ```
 
 Repo state after the audit: `git status --porcelain` → empty.
+
+## 6. Download path (2026-12-18)
+
+The external downloader was replaced by an engine in the main process
+(`src/ipc/downloader.js`). The earlier evidence behind this: a portable
+`vid-dl-cli` build downloaded an HLS playlist whose proxy answered 238 of 408
+fragments with a 1×1 WebP image; the binary wrote those bodies into the output
+as if they were video, never remuxed the transport stream, and left a file
+named `.mp4` that started with image bytes. VLC therefore discarded its TS
+demuxer and fell back to the MPEG-PS demuxer.
+
+The engine refuses a body whose content type is an image, HTML, JSON or plain
+text, refuses an empty segment, checks the length of a byte-range answer,
+sniffs the container before naming the file, and fails when the result is not
+a video container. A live run on Apple's fMP4 example (separate audio
+rendition) produced a 1920×1080 H.264 + AC-3 MP4 that decodes cleanly.
