@@ -27,6 +27,9 @@ jobs:
         run: |
           npx vite build --config test/visual/vite.config.mjs
           xvfb-run -a node_modules/.bin/electron test/visual/smoke.cjs --no-sandbox --disable-gpu
+      - name: Download a stream end to end in Electron
+        timeout-minutes: 3
+        run: xvfb-run -a node_modules/.bin/electron test/download-smoke.cjs --no-sandbox --disable-gpu
       - uses: actions/upload-artifact@v4
         if: always()
         with:

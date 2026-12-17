@@ -176,6 +176,8 @@ async function startLocalPlayer({
     kind,
     playerUrl: player.playerUrl,
     streamUrl: url,
+    // The downloader has to replay these: hosts reject a bare request.
+    headers: headers || {},
     matched,
     qualities,
   };

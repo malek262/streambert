@@ -827,6 +827,7 @@ function register(getMainWindow) {
         posterPath,
         tmdbId,
         subtitles,
+        headers: requestedHeaders,
       },
     ) => {
       try {
@@ -884,11 +885,18 @@ function register(getMainWindow) {
 
         const controller = new AbortController();
         activeControllers.set(id, controller);
+        // The renderer knows the headers a resolved stream needs; the session
+        // hook knows the ones an intercepted request used. Both are replayed.
         const meta = getStreamMeta(m3u8Url) || {};
         const headers = {};
         if (meta.referer) headers.Referer = meta.referer;
         if (meta.origin) headers.Origin = meta.origin;
         if (meta.userAgent) headers["User-Agent"] = meta.userAgent;
+        if (requestedHeaders && typeof requestedHeaders === "object") {
+          for (const [key, value] of Object.entries(requestedHeaders)) {
+            if (typeof value === "string" && value) headers[key] = value;
+          }
+        }
 
         const lines = [`url: ${m3u8Url}`, `folder: ${downloadPath}`, `name: ${baseName}`];
         let lastSent = 0;

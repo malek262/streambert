@@ -383,6 +383,7 @@ export function SubtitleBrowser({
 export default function DownloadModal({
   onClose,
   m3u8Url,
+  streamHeaders = {},
   subtitles = [],
   mediaName,
   downloaderFolder,
@@ -598,6 +599,7 @@ export default function DownloadModal({
 
     const payload = {
       m3u8Url,
+      headers: streamHeaders || {},
       subtitles: resolvedSubs,
       name: mediaName,
       downloadPath,

@@ -158,6 +158,8 @@ export default function MoviePage({
   const credits = useCredits("movie", item.id, apiKey);
 
   const [m3u8Url, setM3u8Url] = useState(null);
+  // The headers the resolved stream needs; a download without them is refused.
+  const streamHeadersRef = useRef({ url: null, headers: {} });
   const [interceptedSubs, setInterceptedSubs] = useState([]);
   const [playerSource, setPlayerSource] = useState(
     () => storage.get("playerSource") || NON_ANIME_DEFAULT_SOURCE,
@@ -726,6 +728,10 @@ export default function MoviePage({
           }
           resolvedPlayerUrlRef.current = res.playerUrl;
           setResolvedPlayerUrl(res.playerUrl);
+          if (res.streamUrl) {
+            streamHeadersRef.current = { url: res.streamUrl, headers: res.headers || {} };
+            setM3u8Url(res.streamUrl);
+          }
           return;
         }
 
@@ -754,6 +760,10 @@ export default function MoviePage({
             }
             resolvedPlayerUrlRef.current = player.playerUrl;
             setResolvedPlayerUrl(player.playerUrl);
+            streamHeadersRef.current = {
+              url: res.url,
+              headers: res.referer ? { Referer: res.referer } : {},
+            };
             setM3u8Url(res.url);
           } else {
             resolvedPlayerUrlRef.current = res.url;
@@ -846,6 +856,10 @@ export default function MoviePage({
       if (res.ok) {
         resolvedPlayerUrlRef.current = res.playerUrl;
         setResolvedPlayerUrl(res.playerUrl);
+        if (res.streamUrl) {
+          streamHeadersRef.current = { url: res.streamUrl, headers: res.headers || {} };
+          setM3u8Url(res.streamUrl);
+        }
       }
     }, 1500);
     return () => {
@@ -2349,6 +2363,9 @@ export default function MoviePage({
         <DownloadModal
           onClose={() => setShowDownload(false)}
           m3u8Url={m3u8Url}
+          streamHeaders={
+            streamHeadersRef.current.url === m3u8Url ? streamHeadersRef.current.headers : {}
+          }
           subtitles={interceptedSubs}
           mediaName={mediaName}
           downloaderFolder={downloaderFolder}

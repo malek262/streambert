@@ -373,6 +373,8 @@ export default function TVPage({
   const [showTrailer, setShowTrailer] = useState(false);
   const credits = useCredits("tv", item.id, apiKey);
   const [m3u8Url, setM3u8Url] = useState(null);
+  // The headers the resolved stream needs; a download without them is refused.
+  const streamHeadersRef = useRef({ url: null, headers: {} });
   const [interceptedSubs, setInterceptedSubs] = useState([]);
   const [playerSource, setPlayerSource] = useState(
     () => storage.get("playerSource") || NON_ANIME_DEFAULT_SOURCE,
@@ -926,6 +928,10 @@ export default function TVPage({
           }
           resolvedPlayerUrlRef.current = res.playerUrl;
           setResolvedPlayerUrl(res.playerUrl);
+          if (res.streamUrl) {
+            streamHeadersRef.current = { url: res.streamUrl, headers: res.headers || {} };
+            setM3u8Url(res.streamUrl);
+          }
           return;
         }
 
@@ -954,6 +960,10 @@ export default function TVPage({
             resolvedPlayerUrlRef.current = player.playerUrl;
             setResolvedPlayerUrl(player.playerUrl);
             // Also expose raw url so download button can use it
+            streamHeadersRef.current = {
+              url: res.url,
+              headers: res.referer ? { Referer: res.referer } : {},
+            };
             setM3u8Url(res.url);
           } else {
             resolvedPlayerUrlRef.current = res.url;
@@ -1053,6 +1063,10 @@ export default function TVPage({
       if (res.ok) {
         resolvedPlayerUrlRef.current = res.playerUrl;
         setResolvedPlayerUrl(res.playerUrl);
+        if (res.streamUrl) {
+          streamHeadersRef.current = { url: res.streamUrl, headers: res.headers || {} };
+          setM3u8Url(res.streamUrl);
+        }
       }
     }, 1500);
     return () => {
@@ -3593,6 +3607,9 @@ export default function TVPage({
         <DownloadModal
           onClose={() => setShowDownload(false)}
           m3u8Url={m3u8Url}
+          streamHeaders={
+            streamHeadersRef.current.url === m3u8Url ? streamHeadersRef.current.headers : {}
+          }
           subtitles={interceptedSubs}
           mediaName={mediaName}
           downloaderFolder={downloaderFolder}
