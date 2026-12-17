@@ -133,10 +133,51 @@ test("keeps seeds that only redirect, never a versioned host as the fixed base",
   assert.equal(SEEDS.faselhd[0], "https://faselhd.pro");
   assert.equal(SEEDS.wecima[0], "https://wecima.digital");
   assert.equal(SEEDS.mycima[0], "https://mycima.directory");
-  assert.ok(SEEDS.shahid4u.includes("https://shahid4u.top"));
-  // Akwam's other TLD is an ad tracker today
-  assert.deepEqual(SEEDS.akwam, ["https://akwam.ss"]);
+  // shahid4u.top answers 200 but is a stale mirror without the catalogue.
+  assert.ok(!SEEDS.shahid4u.includes("https://shahid4u.top"));
+  assert.equal(SEEDS.shahid4u[0], "https://shiid4u.here");
+  // Akwam's other TLD redirects to the live host.
+  assert.deepEqual(SEEDS.akwam, ["https://akwam.ss", "https://akwam.net"]);
+  // The old alooy seed lands on a landing page, never the catalogue.
+  assert.ok(!SEEDS.alooytv.includes("https://bt.alooy-tv.xyz"));
   for (const seeds of Object.values(SEEDS)) {
     for (const seed of seeds) assert.match(seed, /^https:\/\/[^/]+$/);
   }
+});
+
+test("discovers the current host from a landing page when no seed answers", async () => {
+  const seen = [];
+  const domains = createDomainResolver({
+    seeds: { alooytv: ["https://n.alooytv18.xyz"] },
+    landings: {
+      alooytv: {
+        url: "https://ilooytv.com/",
+        pattern: /https?:\/\/(?:[a-z0-9-]+\.)?alooytv\d+\.xyz/gi,
+        prefer: /^https?:\/\/n\./i,
+      },
+    },
+    request: async (url) => {
+      seen.push(url);
+      if (url === "https://n.alooytv18.xyz/") {
+        throw Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" });
+      }
+      if (url === "https://ilooytv.com/") {
+        return {
+          status: 200,
+          url,
+          headers: {},
+          body: '<a href="https://alooytv19.xyz/">old</a><a href="https://n.alooytv19.xyz/">new</a>',
+        };
+      }
+      if (url === "https://n.alooytv19.xyz/") return ok(url);
+      throw Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" });
+    },
+  });
+
+  assert.equal(await domains.resolveBase("alooytv"), "https://n.alooytv19.xyz");
+  assert.deepEqual(seen, [
+    "https://n.alooytv18.xyz/",
+    "https://ilooytv.com/",
+    "https://n.alooytv19.xyz/",
+  ]);
 });

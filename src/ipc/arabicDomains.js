@@ -23,13 +23,26 @@
 
 const SEEDS = {
   cinemana: ["https://cinamana.online", "https://cinamana.cc", "https://cinemana.cc"],
-  akwam: ["https://akwam.ss"],
-  alooytv: ["https://bt.alooy-tv.xyz"],
+  akwam: ["https://akwam.ss", "https://akwam.net"],
+  alooytv: ["https://n.alooytv19.xyz", "https://alooytv19.xyz"],
   wecima: ["https://wecima.digital", "https://wecima.energy"],
-  mycima: ["https://mycima.directory", "https://mycima.house"],
+  mycima: ["https://mycima.directory", "https://mycima.coupons", "https://mycima.house"],
   faselhd: ["https://faselhd.pro", "https://web121012x.faselhdx.life"],
   lodynet: ["https://lodynet.watch"],
-  shahid4u: ["https://shahid4u.top", "https://shhed4u.net", "https://shahied-4u.net"],
+  shahid4u: ["https://shiid4u.here", "https://shhed4u.net", "https://shahied-4u.net"],
+};
+
+/**
+ * Providers whose host carries a version (`n.alooytv19.xyz`) announce the
+ * current one on a landing page. When no seed answers, that page is the only
+ * place that knows the new host.
+ */
+const LANDINGS = {
+  alooytv: {
+    url: "https://ilooytv.com/",
+    pattern: /https?:\/\/(?:[a-z0-9-]+\.)?alooytv\d+\.xyz/gi,
+    prefer: /^https?:\/\/n\./i,
+  },
 };
 
 /** How long a probed origin is trusted without another health check. */
@@ -63,6 +76,7 @@ function createDomainResolver({
   now = () => Date.now(),
   store = null,
   seeds = SEEDS,
+  landings = LANDINGS,
   log = () => {},
 } = {}) {
   const live = new Map(); // sourceId -> { origin, at }
@@ -122,6 +136,53 @@ function createDomainResolver({
     });
   }
 
+  /** Asks a provider's landing page which host it currently serves from. */
+  async function discover(sourceId, jar, skip) {
+    const landing = landings[sourceId];
+    if (!landing) return null;
+    let body = "";
+    try {
+      const res = await request(landing.url, { jar, timeoutMs: 15000, maxRedirects: 6 });
+      if (res.status < 200 || res.status >= 400) return null;
+      body =
+        typeof res.body === "string" ? res.body : Buffer.from(res.body || "").toString("utf8");
+    } catch (error) {
+      log(`${sourceId}: landing page failed → ${error?.message || error}`);
+      return null;
+    }
+    const found = [];
+    for (const match of body.match(landing.pattern) || []) {
+      let origin;
+      try {
+        origin = new URL(match).origin;
+      } catch {
+        continue;
+      }
+      if (origin !== skip && !found.includes(origin)) found.push(origin);
+    }
+    found.sort((a, b) => Number(landing.prefer?.test(b)) - Number(landing.prefer?.test(a)));
+    for (const origin of found) {
+      if (isDead(sourceId, origin)) continue;
+      try {
+        const res = await probe(origin, jar);
+        if (res.status >= 200 && res.status < 400) {
+          let final = origin;
+          try {
+            final = new URL(res.url).origin;
+          } catch {
+            // keep the discovered host
+          }
+          remember(sourceId, final);
+          log(`${sourceId}: discovered ${final}`);
+          return final;
+        }
+      } catch (error) {
+        if (isHostFailure(error)) markDead(sourceId, origin, error?.message || error);
+      }
+    }
+    return null;
+  }
+
   /**
    * The origin to use for `sourceId`, or null when no seed answers.
    * @param {string} sourceId
@@ -168,7 +229,7 @@ function createDomainResolver({
         }
       }
     }
-    return null;
+    return discover(sourceId, jar, skip);
   }
 
   return {
@@ -184,6 +245,7 @@ function createDomainResolver({
 
 module.exports = {
   SEEDS,
+  LANDINGS,
   LIVE_TTL,
   DEAD_TTL,
   isHostFailure,
