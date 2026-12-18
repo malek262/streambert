@@ -691,3 +691,19 @@ text, refuses an empty segment, checks the length of a byte-range answer,
 sniffs the container before naming the file, and fails when the result is not
 a video container. A live run on Apple's fMP4 example (separate audio
 rendition) produced a 1920×1080 H.264 + AC-3 MP4 that decodes cleanly.
+
+## 7. Arabic tier re-audit (2026-12-18)
+
+Every provider was probed from this machine with the app's own HTTP client.
+
+| Provider | What was wrong | What the app does now |
+|---|---|---|
+| Mycima | The watch page answered `403 cf-mitigated` to a request without a `Referer`, and to a foreign one; the stream was behind a JavaScript shell | Every page request carries `Referer: <base>/`; the `data-watch` servers resolve through the `edn_player` page, the govid iframe (`const Mohix`, hex playlist that only answers to the embed's `Referer`), the uqload embed rewrite or a packed `links` block |
+| Wecima | The nonce live search is AND-style and capped at 8; `<btn data-url>` servers no longer exist | The WP REST search runs beside the live search; seasons come from `data-season` and the theme's `Single/Episodes.php`; servers come from `data-watch` |
+| AlooyTV | The seed `bt.alooy-tv.xyz` only redirects to a landing page, so every search returned nothing | Seeds are the live `alooytvNN.xyz` hosts, and the landing page is asked for the current one when no seed answers |
+| Akwam | Every resolve downloaded a ~6 MB sitemap index (19–28 s, sometimes a timeout) | Its own `/search?q=` runs first; the sitemap is the fallback and stays cached for a day |
+| Shahid4u | `/?s=` answered with the homepage, so no search ever returned a hit; `shahid4u.top` answers 200 but is a stale mirror | `/search?s=` with `show-card` results, the `epss` episode list, `POST /watch/resolve` with the CSRF token and session cookies, then the fastvid or uqload embed; the result carries the watch page as `Referer` |
+
+Not reachable from a plain HTTP client at all: `wecima.tips` (the `/watch/<slug>`
+host) answers a Cloudflare managed challenge on every path, including
+`/wp-json/`. The app keeps the host that answers, `wecima.energy`.

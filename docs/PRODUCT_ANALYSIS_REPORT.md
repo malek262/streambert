@@ -1034,3 +1034,28 @@ produced was not playable.
 - Verified with 20 unit tests against a local server, an Electron smoke test
   that downloads a stream with its subtitle through the real IPC path, and a
   live run on a public fMP4 stream with a separate audio track.
+
+### 11.18 Arabic sources after the site changes (2026-12-18)
+
+Reported from the running app: several Arabic servers said "episode not found"
+or answered HTTP 403 for titles that exist on the site.
+
+- Mycima answered 403 to every page request without its own `Referer`; the
+  stream now comes from its `data-watch` servers (official player, govid
+  iframe, uqload, packed JW links).
+- Wecima's search now uses its REST index beside the nonce live search, its
+  seasons come from the theme's AJAX endpoint, and its servers from `data-watch`.
+- AlooyTV's seed was a landing page; the seeds are the live hosts and a
+  versioned host is discovered from the landing page.
+- Akwam tries its own search first (seconds instead of twenty) and keeps the
+  sitemap index as the fallback.
+- Shahid4u searches `/search?s=`, lists a season from the episode page, resolves
+  a server token with the CSRF token and session cookies, and reads the fastvid
+  or uqload embed; the result carries the watch page as `Referer`.
+- A title that covers the whole query beats one that is only a fragment of it,
+  so an unrelated shorter show no longer forces the "choose a title" picker.
+
+Known gaps, all content or provider side: AlooyTV and wecima.energy do not
+carry Gyeongseong Creature, Akwam carries its first season only, Mycima has
+published episode 2 of season 2 so far, and `wecima.tips` cannot be fetched by
+anything but a browser.

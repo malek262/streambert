@@ -17,6 +17,17 @@
 > names in a second pass, because these sites index a show under its local
 > name.
 
+> **Superseded in part again (2026-12-18).** Six shapes below have changed and
+> are described in `docs/SOURCES_REPORT.md` §3.2/§3.3: Mycima answers 403 to a
+> page request without its own `Referer` and serves its streams through a govid
+> iframe chain; Wecima searches through its WP REST index beside the nonce live
+> search and lists seasons with `data-season` + `Single/Episodes.php`; AlooyTV
+> moved to `n.alooytv19.xyz` (the old host is a landing page); Akwam's own
+> `/search?q=` is tried before its sitemap index; Shahid4u is a Laravel site that
+> searches at `/search?s=` and resolves servers through `POST /watch/resolve`
+> into a fastvid or uqload embed. A host that carries a version is discovered
+> from the provider's landing page instead of being guessed.
+
 Date: 2026-12-03. Everything marked **VERIFIED** was checked live from this machine
 (curl / real Chromium) in this session — either by me or by the research passes, both noted.
 No application code was changed for this report. YouTube is deliberately excluded.
