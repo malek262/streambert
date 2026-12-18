@@ -1429,6 +1429,7 @@
       "keywords": "IMDb keywords",
       "status": "Status"
     },
+    "network": "Network",
     "production": "Production"
   },
   "continue": {

@@ -1278,6 +1278,7 @@
       "keywords": "IMDb-Stichwörter",
       "status": "Status"
     },
+    "network": "Sender",
     "production": "Produktion"
   },
   "continue": {

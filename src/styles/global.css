@@ -5903,13 +5903,19 @@ html[data-win-titlebar][data-maximized] .main {
 }
 
 /* ── Top 10 ranked row ───────────────────────────────────────────────────── */
-/* Top ten: the rank sits in the left margin, clear of the poster. */
+/* The rank lives in the left margin of its poster, never on top of it: a quiet
+   translucent numeral at rest, a lit one while the card is hovered or focused. */
 .rail-track > .rank-card {
-    --art: calc(var(--rail-width, 224px) / 1.28);
+    /* The rank column and the poster add up to one rail slot, so the rail
+       never ends on half a card. */
+    --slot: var(--rail-width, 224px);
+    --art: calc(var(--slot) / 1.44);
+    --rank-col: calc(var(--slot) - var(--art));
+    --rank-gap: calc(var(--art) * .04);
     isolation: isolate;
     flex: 0 0 auto;
     display: grid;
-    grid-template-columns: calc(var(--art) * .28) var(--art);
+    grid-template-columns: var(--rank-col) var(--art);
     grid-template-rows: auto auto auto;
     align-content: start;
     justify-content: start;
@@ -5924,11 +5930,30 @@ html[data-win-titlebar][data-maximized] .main {
 }
 
 .rank-card__num {
-    grid-column: 1 / -1;
+    grid-column: 1;
     grid-row: 1;
     align-self: center;
-    justify-self: start;
-    z-index: 2;
+    justify-self: end;
+    margin-right: var(--rank-gap);
+    font-family: var(--font-display);
+    font-size: calc(var(--art) * .64);
+    line-height: 1;
+    letter-spacing: -.03em;
+    /* At rest: a hollow numeral, filled just enough to read on a dark page and
+       edged so it never looks like a flat sticker. */
+    color: color-mix(in srgb, #fff 8%, transparent);
+    -webkit-text-stroke: 1.5px color-mix(in srgb, #fff 22%, transparent);
+    paint-order: stroke fill;
+    /* Declared transparent at rest so the hover glow interpolates from the
+       same geometry instead of popping in after the fill has turned. */
+    text-shadow: 0 4px 18px transparent;
+    user-select: none;
+    pointer-events: none;
+    transition:
+        color var(--dur-base) var(--ease),
+        -webkit-text-stroke-width var(--dur-base) var(--ease),
+        transform var(--dur-base) var(--ease),
+        text-shadow var(--dur-base) var(--ease);
 }
 
 .rank-card__poster {
@@ -5939,7 +5964,7 @@ html[data-win-titlebar][data-maximized] .main {
 .rank-card__title {
     grid-column: 2;
     grid-row: 2;
-    margin-top: 6px;
+    margin-top: 8px;
 }
 .rank-card__meta {
     grid-area: 3 / 2;
@@ -5951,35 +5976,11 @@ html[data-win-titlebar][data-maximized] .main {
 }
 
 .rail--ranked .rail-track {
-    --rail-target: 224px;
+    --rail-target: 256px;
     scroll-padding-inline: 4px;
-    gap: clamp(14px, 1.6vw, 30px);
-    padding: 10px 4px;
-}
-
-.rank-card__num {
-    font-family: var(--font-display);
-    font-size: calc(var(--art) * .52);
-    line-height: 1;
-    letter-spacing: -.045em;
-    color: #fff;
-    /* A hard black rim read as a sticker. A translucent edge and two soft
-       shadows keep the numeral legible where it overlaps the poster. */
-    -webkit-text-stroke: 2px color-mix(in srgb, var(--bg) 58%, transparent);
-    paint-order: stroke fill;
-    filter: drop-shadow(0 2px 2px color-mix(in srgb, var(--bg) 50%, transparent))
-        drop-shadow(0 10px 20px color-mix(in srgb, var(--bg) 70%, transparent));
-    transform: skew(-7deg);
-    user-select: none;
-    pointer-events: none;
-    transition: transform var(--dur-base) var(--ease), color var(--dur-base);
-}
-.rank-card--top .rank-card__num { color: var(--red2); }
-
-.rank-card:hover .rank-card__num,
-.rank-card:focus-visible .rank-card__num {
-    color: var(--red2);
-    transform: skew(-7deg) translateY(-6px);
+    gap: clamp(8px, .9vw, 16px);
+    /* Room for the lifted poster and the grown numeral of a hovered card. */
+    padding: 22px 4px;
 }
 
 .rank-card__poster {
@@ -5988,16 +5989,36 @@ html[data-win-titlebar][data-maximized] .main {
     display: block;
     width: var(--art);
     aspect-ratio: 2 / 3;
-    border-radius: var(--radius-md);
+    border-radius: 10px;
     overflow: hidden;
     background: var(--surface3);
-    box-shadow: var(--shadow-md, 0 8px 20px rgba(0, 0, 0, 0.45));
-    transition: transform var(--dur-base) var(--ease);
+    box-shadow:
+        0 0 0 1px color-mix(in srgb, #fff 6%, transparent),
+        0 12px 28px rgba(0, 0, 0, .5);
+    transition:
+        transform var(--dur-base) var(--ease),
+        box-shadow var(--dur-base) var(--ease);
+}
+
+/* A hairline inside the frame keeps the artwork's own edge from bleeding into
+   the page background. */
+.rank-card__poster::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, #fff 9%, transparent);
+    pointer-events: none;
 }
 
 .rank-card:hover .rank-card__poster,
 .rank-card:focus-visible .rank-card__poster {
-    transform: translateY(-4px);
+    transform: translateY(-6px);
+    box-shadow:
+        0 0 0 1.5px color-mix(in srgb, var(--red2) 78%, transparent),
+        0 20px 40px rgba(0, 0, 0, .62),
+        0 0 34px color-mix(in srgb, var(--red) 26%, transparent);
 }
 
 .rank-card__poster > img {
@@ -6027,7 +6048,26 @@ html[data-win-titlebar][data-maximized] .main {
     font-size: var(--fs-label);
     font-weight: 600;
     line-height: 1.35;
+    color: var(--text2);
+    transition: color var(--dur-micro) var(--ease);
+}
+
+.rank-card:hover .rank-card__title,
+.rank-card:focus-visible .rank-card__title {
     color: var(--text);
+}
+
+/* Active state: the numeral fills solid with the accent and carries a soft
+   glow. Nothing is lit while the card is at rest. */
+.rank-card:hover .rank-card__num,
+.rank-card:focus-visible .rank-card__num {
+    color: var(--red2);
+    -webkit-text-stroke-width: 0;
+    transform: translateX(2px);
+    /* A text-shadow, not a drop-shadow filter: the filter is drawn from the
+       glyph's own opacity, so it could only appear once the fill had already
+       turned red. */
+    text-shadow: 0 4px 18px color-mix(in srgb, var(--red) 60%, transparent);
 }
 
 .rank-card__placeholder {
@@ -6208,6 +6248,34 @@ html[data-win-titlebar][data-maximized] .main {
 
 .provider-row img { height: 30px; max-width: 110px; object-fit: contain; }
 .provider-row--production img { height: 26px; max-width: 128px; }
+.provider-row--network img { height: 22px; max-width: 120px; }
+
+/* Every mark opens the titles of that network or company. */
+.brand-mark {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background: transparent;
+    cursor: pointer;
+    transition:
+        background var(--dur-micro) var(--ease),
+        border-color var(--dur-micro) var(--ease),
+        transform var(--dur-micro) var(--ease);
+}
+
+.brand-mark--static {
+    cursor: default;
+    padding-inline: 0;
+}
+
+.brand-mark:not(.brand-mark--static):hover,
+.brand-mark:not(.brand-mark--static):focus-visible {
+    background: var(--surface2);
+    border-color: var(--border);
+    transform: translateY(-1px);
+}
 
 .provider-chip__name {
     color: var(--text);

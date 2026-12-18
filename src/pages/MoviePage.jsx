@@ -82,7 +82,7 @@ import CastSection from "../components/CastSection";
 import Rail from "../components/Rail";
 import SimilarSection from "../components/SimilarSection";
 import ImdbFacts from "../components/ImdbFacts";
-import ProductionRow from "../components/ProductionRow";
+import BrandRow from "../components/BrandRow";
 import DetailBackdrop from "../components/DetailBackdrop";
 import { useCredits } from "../utils/useCredits";
 import {
@@ -1775,7 +1775,7 @@ export default function MoviePage({
                 </button>
               ))}
             </div>
-            <ProductionRow item={{ ...item, media_type: "movie" }} />
+            <BrandRow item={{ ...item, media_type: "movie" }} onOpenCategory={onOpenCategory} />
             <ImdbFacts certificate={rating.cert} type="movie" id={item.id} apiKey={apiKey} ratings={mdblistRatings} />
           </div>
         </div>

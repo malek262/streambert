@@ -14,7 +14,7 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import KeyboardShortcutsModal from "./components/KeyboardShortcutsModal";
 import WindowTitlebar from "./components/WindowTitlebar";
 import { storage, secureStorage, STORAGE_KEYS } from "./utils/storage";
-import { configureProduction } from "./utils/production";
+import { configureBrands } from "./utils/brands";
 import {
   applyAccentColor,
   applyTheme,
@@ -93,7 +93,7 @@ export default function App() {
 
   // The detail row resolves production companies from TMDB; the store needs the key.
   useEffect(() => {
-    configureProduction(apiKey);
+    configureBrands(apiKey);
   }, [apiKey]);
   const [apiKeyLoaded, setApiKeyLoaded] = useState(false);
   const [skipped, setSkipped] = useState(false);

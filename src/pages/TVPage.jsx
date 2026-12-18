@@ -92,7 +92,7 @@ import {
 import CastSection from "../components/CastSection";
 import SimilarSection from "../components/SimilarSection";
 import ImdbFacts from "../components/ImdbFacts";
-import ProductionRow from "../components/ProductionRow";
+import BrandRow from "../components/BrandRow";
 import DetailBackdrop from "../components/DetailBackdrop";
 import { useCredits } from "../utils/useCredits";
 import {
@@ -2555,7 +2555,7 @@ export default function TVPage({
                     </button>
                   ))}
                 </div>
-                <ProductionRow item={{ ...item, media_type: "tv" }} />
+                <BrandRow item={{ ...item, media_type: "tv" }} onOpenCategory={onOpenCategory} />
                 <ImdbFacts certificate={rating.cert} type="tv" id={item.id} apiKey={apiKey} ratings={mdblistRatings} />
               </div>
             </div>

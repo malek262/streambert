@@ -286,7 +286,7 @@ export function RankedShelf({ items, title, ratingsMap, mdblistRatings, onSelect
           return (
             <button
               type="button"
-              className={`rank-card${index === 0 ? " rank-card--top" : ""}`}
+              className="rank-card"
               key={key}
               onClick={() => onSelect(item)}
               aria-label={`${index + 1}. ${name}`}

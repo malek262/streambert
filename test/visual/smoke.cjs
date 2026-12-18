@@ -80,19 +80,31 @@ async function verifyControls() {
     if (rails.length !== 2) throw new Error('Missing poster rails');
     const ranks = [...document.querySelectorAll('.rank-card')];
     if (ranks.length !== 10) throw new Error('Ranked shelf lost a card');
+    // A rank is lit only while its card is hovered: at rest it is a translucent
+    // numeral, never the accent colour.
+    const hovered = new Set([...document.querySelectorAll('.rank-card:hover')]);
+    // "color(srgb 1 1 1 / 0.08)" carries its alpha after the slash; an opaque
+    // colour has none. No regex here: the block runs inside a template literal,
+    // which would eat the backslashes.
+    const alpha = (value) => {
+      const text = String(value);
+      const slash = text.lastIndexOf('/');
+      if (slash === -1) return 1;
+      const parsed = parseFloat(text.slice(slash + 1));
+      return Number.isFinite(parsed) ? parsed : 1;
+    };
     ranks.forEach((card, index) => {
       const num = card.querySelector('.rank-card__num');
       if (num.textContent.trim() !== String(index + 1)) throw new Error('Rank is not a plain number');
       if (getComputedStyle(num, '::after').content !== 'none') throw new Error('Rank underline is still drawn');
-      if (card.classList.contains('rank-card--top') !== (index === 0)) throw new Error('Top rank is not marked');
-      if (getComputedStyle(num).webkitTextStrokeWidth !== '2px') throw new Error('Rank outline was not softened');
+      if (card.classList.contains('rank-card--top')) throw new Error('A rank is marked as permanently top');
+      const style = getComputedStyle(num);
+      if (style.webkitTextStrokeWidth !== '1.5px') throw new Error('Rank outline was not softened');
+      // A hovered card is mid-transition, so only the resting ones are read.
+      if (hovered.has(card)) return;
+      if (style.color === 'rgb(255, 26, 36)') throw new Error('A rank is lit at rest');
+      if (alpha(style.color) >= 0.5) throw new Error('A resting rank is not translucent');
     });
-    if (getComputedStyle(ranks[0].querySelector('.rank-card__num')).color !== 'rgb(255, 26, 36)') throw new Error('Rank one is not highlighted');
-    // The fixture window has a pointer somewhere over the rail; a hovered card
-    // turns red as well, so only an untouched card proves nothing leaked.
-    const hovered = new Set([...document.querySelectorAll('.rank-card:hover')]);
-    const plain = ranks.find((card, index) => index > 0 && !hovered.has(card));
-    if (plain && getComputedStyle(plain.querySelector('.rank-card__num')).color !== 'rgb(255, 255, 255)') throw new Error('Rank one highlight leaked');
     for (const rail of rails) {
       const bounds = selector => rail.querySelector(selector).getBoundingClientRect();
       const arrow = bounds('.rail-arrow--right');
