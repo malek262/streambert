@@ -363,12 +363,127 @@ function parseMycimaWatch(html) {
   return fallback;
 }
 
-/** Player page → direct MP4/HLS from `const videoUrl`. */
+/**
+ * Player page → direct MP4/HLS from `const videoUrl`.
+ * Only that explicit assignment counts: a bare "any stream-looking URL on the
+ * page" fallback hands back the provider's own demo video (a voe.sx embed
+ * served `test-videos.co.uk/…Big_Buck_Bunny…mp4`), which then verifies fine and
+ * plays the wrong film.
+ */
 function parseMycimaPlayer(html) {
   const text = String(html ?? "");
   const m = text.match(/const\s+videoUrl\s*=\s*["']([^"']+)["']/);
-  if (m) return m[1].replace(/\\\//g, "/");
-  return findUrl(text, isStreamUrl);
+  return m ? m[1].replace(/\\\//g, "/") : null;
+}
+
+// ── Wecima / Mycima shared (the arabseed + mycima themes) ────────────────────
+// Both brands render the same blocks: a season list keyed by `data-season`,
+// an AJAX endpoint that returns the episode list of one season, and watch
+// pages whose servers are `data-watch` URLs.
+
+/** Watch page → every `data-watch` server, in page order, without duplicates. */
+function parseWatchServers(html) {
+  const out = [];
+  const re = /data-watch=["']([^"']+)["']/gi;
+  let m;
+  while ((m = re.exec(String(html ?? "")))) {
+    const url = m[1].replace(/&amp;/g, "&").trim();
+    if (url && !out.includes(url)) out.push(url);
+  }
+  return out;
+}
+
+/** govid.live `/play/=<token>` wrapper → the provider embed it frames. */
+function parseGovidIframe(html) {
+  const re = /<iframe\b[^>]*?src=["']([^"']+)["']/gi;
+  let m;
+  while ((m = re.exec(String(html ?? "")))) {
+    const url = m[1].replace(/&amp;/g, "&");
+    // the hidden mycima.help iframe is an ad, not a player
+    if (/mycima\.help/i.test(url)) continue;
+    return url;
+  }
+  return null;
+}
+
+/**
+ * govid's own embed hides its master playlist in a hex string and only serves
+ * it when the Referer is the embed page itself.
+ */
+function parseGovidHex(html) {
+  const m = String(html ?? "").match(/const\s+Mohix\s*=\s*["']([0-9a-fA-F]+)["']/);
+  if (!m || m[1].length % 2) return null;
+  let url = "";
+  for (let i = 0; i < m[1].length; i += 2) {
+    url += String.fromCharCode(parseInt(m[1].slice(i, i + 2), 16));
+  }
+  return /^https?:\/\//i.test(url) ? url : null;
+}
+
+/**
+ * Packed StreamHG-family players (fastvid / fastved / fastvip) keep their
+ * sources in a `links` object and hand jwplayer an expression
+ * (`links.hls4||links.hls3||links.hls2`), so the JW `file:` parser cannot see
+ * them. Absolute playlists, hls2 first.
+ */
+function parsePackedLinks(html) {
+  const text = String(html ?? "");
+  const out = [];
+  const re = /eval\(function\(p,a,c,k,e,(?:d|r)\)/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const unpacked = unpackDeanEdwards(text.slice(m.index, m.index + 400000));
+    if (!unpacked) continue;
+    for (const hit of unpacked.matchAll(
+      /["'](https?:\/\/[^"'\s]+\.(?:m3u8|txt)(?:\?[^"'\s]*)?)["']/g,
+    )) {
+      if (!out.includes(hit[1])) out.push(hit[1]);
+    }
+  }
+  const rank = (url) => (/hls2/i.test(url) ? 0 : /\.m3u8(\?|$)/i.test(url) ? 1 : 2);
+  return out.sort((a, b) => rank(a) - rank(b));
+}
+
+/** uqload serves the JW config on `/embed-<id>.html`; govid links to `/e/<id>`. */
+function uqloadEmbedUrl(url) {
+  const m = String(url ?? "").match(/^(https?:\/\/[^/]*uqload[^/]*)\/e\/([A-Za-z0-9_-]+)\/?$/i);
+  return m ? `${m[1]}/embed-${m[2]}.html` : null;
+}
+
+/** `?mycimafsd=<base64>` wrapper → the real embed URL behind it. */
+function unwrapMycimafsd(url) {
+  const text = String(url ?? "");
+  const m = text.match(/[?&]mycimafsd=([^&#]+)/);
+  if (!m) return text;
+  try {
+    const decoded = Buffer.from(decodeURIComponent(m[1]), "base64").toString("utf8");
+    if (/^https?:\/\//i.test(decoded)) return decoded;
+  } catch {
+    // not base64: keep the wrapper
+  }
+  return text;
+}
+
+/** Page → the theme's AJAX base and the post id its season endpoint needs. */
+function parseAjaxtConfig(html) {
+  const text = String(html ?? "");
+  const ajaxBase = text.match(/AjaxtURL\s*=\s*["']([^"']+)["']/)?.[1] ?? null;
+  const postId = text.match(/post_id\s*:\s*["'](\d+)["']/)?.[1] ?? null;
+  if (!ajaxBase || !postId) return null;
+  return { ajaxBase, postId };
+}
+
+/** WP REST `/wp-json/wp/v2/search` payload → [{ id, url, title }] */
+function parseWecimaRestSearch(body) {
+  const json = safeJsonParse(body);
+  if (!Array.isArray(json)) return [];
+  return json
+    .map((item) => ({
+      id: item?.id != null ? String(item.id) : null,
+      url: item?.url || null,
+      title: cleanText(item?.title ?? ""),
+    }))
+    .filter((item) => /^https?:\/\//i.test(String(item.url)) && item.title);
 }
 
 // ── AlooyTV (bt.alooy-tv.xyz) ───────────────────────────────────────────────
@@ -478,34 +593,61 @@ function parseWecimaServers(html) {
   return out;
 }
 
-/** Series page → season links [{ url, label, number }] */
-function parseWecimaSeasons(html, base = "https://wecima.sbs") {
+/**
+ * Series / episode page → season blocks [{ id, url, label, number, active }].
+ * The themes key every season by `data-season` and load its episode list over
+ * AJAX; a plain GET of `/season/<id>` answers 404.
+ */
+function parseWecimaSeasons(html, base = "https://wecima.energy") {
+  const text = String(html ?? "");
   const out = [];
-  for (const anchor of collectAnchors(html)) {
-    if (!anchor.href || !/SeasonsEpisodes/i.test(anchor.attrs)) continue;
-    const label = cleanText(anchor.text);
+  const push = (liAttrs, aAttrs, label) => {
+    const id = aAttrs.match(/data-season\s*=\s*["'](\d+)["']/i)?.[1];
+    if (!id || out.some((season) => season.id === id)) return;
+    const href = aAttrs.match(/href\s*=\s*["']([^"']+)["']/i)?.[1] ?? null;
+    const clean = cleanText(label);
     out.push({
-      url: absoluteUrl(base, anchor.href),
-      label,
-      number: parseSeasonLabel(label),
+      id,
+      url: href ? absoluteUrl(base, href) : null,
+      label: clean,
+      number:
+        parseSeasonLabel(clean) ??
+        parseSeasonLabel(aAttrs.match(/aria-label\s*=\s*["']([^"']+)["']/i)?.[1] ?? ""),
+      active: /active/i.test(liAttrs),
     });
-  }
+  };
+
+  const wrapped = /<li\b([^>]*)>\s*<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = wrapped.exec(text))) push(m[1], m[2], m[3]);
+  if (out.length) return out;
+
+  // a theme that drops the <li> wrapper still marks the season on the anchor
+  const bare = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  while ((m = bare.exec(text))) push("", m[1], m[2]);
   return out;
 }
 
-/** Season page → episode links [{ url, number, title }] */
-function parseWecimaEpisodes(html, base = "https://wecima.sbs") {
+/**
+ * Season page or `Single/Episodes.php` fragment → episode links
+ * [{ url, number, title }]. Episode numbers are per season.
+ */
+function parseWecimaEpisodes(html, base = "https://wecima.energy") {
   const out = [];
-  for (const anchor of collectAnchors(html)) {
-    if (!anchor.href || !/\/episode\/\d+/.test(anchor.href)) continue;
-    const text = cleanText(anchor.inner);
+  const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(String(html ?? "")))) {
+    const title = m[2].match(/<episodetitle>([\s\S]*?)<\/episodetitle>/i)?.[1];
+    if (title == null) continue;
+    const href = m[1].match(/href\s*=\s*["']([^"']+)["']/i)?.[1];
+    if (!href) continue;
+    const text = cleanText(title);
+    const digits = text.match(/\d+/)?.[0];
+    const number = parseEpisodeNumber(text) ?? (digits != null ? Number(digits) : null);
     out.push({
-      url: absoluteUrl(base, anchor.href),
-      number:
-        parseEpisodeNumber(text) ??
-        parseEpisodeNumber(anchor.slugTitle) ??
-        null,
-      title: anchorTitle(anchor) || slugToText(anchor.href),
+      url: absoluteUrl(base, href),
+      number: Number.isFinite(number) ? number : null,
+      title: text || slugToText(href),
     });
   }
   return out;
@@ -950,6 +1092,14 @@ function parseVinovoCode(url) {
 }
 
 module.exports = {
+  parseWecimaRestSearch,
+  parseAjaxtConfig,
+  parseWatchServers,
+  parseGovidIframe,
+  parseGovidHex,
+  parsePackedLinks,
+  uqloadEmbedUrl,
+  unwrapMycimafsd,
   parseCinemanaSearch,
   parseCinemanaFound,
   parseCinemanaServer,
