@@ -98,10 +98,10 @@ async function verifyControls() {
       if (num.textContent.trim() !== String(index + 1)) throw new Error('Rank is not a plain number');
       if (getComputedStyle(num, '::after').content !== 'none') throw new Error('Rank underline is still drawn');
       if (card.classList.contains('rank-card--top')) throw new Error('A rank is marked as permanently top');
-      const style = getComputedStyle(num);
-      if (style.webkitTextStrokeWidth !== '1.5px') throw new Error('Rank outline was not softened');
       // A hovered card is mid-transition, so only the resting ones are read.
       if (hovered.has(card)) return;
+      const style = getComputedStyle(num);
+      if (style.webkitTextStrokeWidth !== '1.5px') throw new Error('Rank outline was not softened');
       if (style.color === 'rgb(255, 26, 36)') throw new Error('A rank is lit at rest');
       if (alpha(style.color) >= 0.5) throw new Error('A resting rank is not translucent');
     });

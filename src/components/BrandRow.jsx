@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import ProviderMark from "./ProviderMark";
-import { useTitleBrands } from "../utils/brands";
+import { useTitleBrands } from "../utils/useBrands";
 
 /**
  * The network that carries a series (Netflix, Apple TV+, tvN…), or the

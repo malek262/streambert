@@ -14,7 +14,7 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import KeyboardShortcutsModal from "./components/KeyboardShortcutsModal";
 import WindowTitlebar from "./components/WindowTitlebar";
 import { storage, secureStorage, STORAGE_KEYS } from "./utils/storage";
-import { configureBrands } from "./utils/brands";
+import { configureBrands } from "./utils/useBrands";
 import {
   applyAccentColor,
   applyTheme,
