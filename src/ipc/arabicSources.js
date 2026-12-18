@@ -583,10 +583,10 @@ function createLayer(options = {}) {
   }
 
   /**
-   * Akwam's title index. `/search?q=` is ordered newest-first, not by relevance,
-   * so a popular title is simply not in the results; the sitemap carries every
-   * series and movie with its exact title and the season ordinal in the slug.
-   * Downloaded once, cached for a day.
+   * Akwam's full title index (the `series-N.xml` / `movies-N.xml` sitemaps).
+   * The relevance search is cheap but incomplete — it answers a multi-word
+   * query with the newest entries — so the index is only downloaded when the
+   * search cannot offer the wanted season or type. Cached for a day.
    */
   async function akwamIndexCandidates(ctx, type) {
     const key = type === "movie" ? "movies" : "series";
@@ -624,6 +624,18 @@ function createLayer(options = {}) {
     }
   }
 
+  /** True when the search results already contain something this run can use. */
+  function akwamHasCandidate(candidates, type, season) {
+    const typed = (candidates || []).filter((candidate) =>
+      type === "movie" ? candidate.kind === "movie" : candidate.kind === "series",
+    );
+    if (!typed.length) return false;
+    if (type !== "tv") return true;
+    return typed.some(
+      (candidate) => candidate.season == null || Number(candidate.season) === Number(season),
+    );
+  }
+
   async function resolveAkwam(args, ctx) {
     const { type, queries } = args;
     const season = Number(args.season ?? 1);
@@ -643,10 +655,14 @@ function createLayer(options = {}) {
       if (args.candidate?.url) {
         candidates = [args.candidate];
       } else {
-        candidates = await akwamIndexCandidates(ctx, type);
-        // Only when the index cannot be fetched at all does the relevance
-        // search stand in for it.
-        if (!candidates.length) candidates = await searchAll(queries, search, { concurrency: 2 });
+        // `/search?q=` answers in ~1.5 s with ~45 KB; the sitemap index is a
+        // multi-megabyte download, so it is only paid for when the search
+        // cannot offer the wanted type or season.
+        candidates = await searchAll(queries, search, { concurrency: 2 });
+        if (!akwamHasCandidate(candidates, type, season)) {
+          log("akwam: search has no usable entry → sitemap index");
+          candidates = [...candidates, ...(await akwamIndexCandidates(ctx, type))];
+        }
       }
       if (!candidates.length) return null;
       const all = mods.dedupeCandidates(candidates);
@@ -1431,6 +1447,84 @@ function createLayer(options = {}) {
 
   // ── Shahid4u ───────────────────────────────────────────────────────────────
 
+  /**
+   * Server names differ per post (`ok`, `earnvids`, `fsdcmo`, `uqload`,
+   * `vinovo`, …). The order below is the one that resolves without JavaScript
+   * most often; anything unknown keeps its own order behind these.
+   */
+  const SHAHID_SERVER_ORDER = [
+    "earnvids",
+    "fsdcmo",
+    "uqload",
+    "vinovo",
+    "ok",
+    "embedv",
+    "vudeo",
+    "luluvdo",
+    "stmruby",
+  ];
+
+  /**
+   * Embed page → stream. `vinovo` keeps its own API; `uqload` needs the
+   * `/dl` form post before the player config is in the page; every other host
+   * (fastvid.cam, fastved.cam, …) serves a packed JW config directly.
+   * The candidates are returned best-first so `verifyWithQualities` can walk
+   * them when the first one is dead.
+   */
+  async function resolveShahidEmbed(embedUrl, ctx, watchUrl) {
+    if (!embedUrl) return null;
+    if (mods.parseVinovoCode(embedUrl)) return resolveVinovo(embedUrl, ctx);
+
+    const headers = { Referer: watchUrl };
+    let body = "";
+    let base = embedUrl;
+
+    const uqload = embedUrl.match(/^https?:\/\/([^/]*uqload[^/]*)\/e\/([A-Za-z0-9]+)\.html/i);
+    if (uqload) {
+      const origin = `https://${uqload[1]}`;
+      const res = await ctx.http.request(`${origin}/dl`, {
+        jar: ctx.jar,
+        method: "POST",
+        body: new URLSearchParams({
+          op: "embed",
+          file_code: uqload[2],
+          auto: "1",
+          referer: watchUrl,
+        }).toString(),
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+          Referer: embedUrl,
+          Origin: origin,
+        },
+        maxBytes: 4 * 1024 * 1024,
+      });
+      if (res.status < 200 || res.status >= 300) return null;
+      body = res.body;
+      base = `${origin}/`;
+    } else {
+      const res = await ctx.http.request(embedUrl, {
+        jar: ctx.jar,
+        headers,
+        maxBytes: 4 * 1024 * 1024,
+      });
+      if (res.status < 200 || res.status >= 300) return null;
+      body = res.body;
+      base = res.url || embedUrl;
+    }
+
+    const urls = mods.parsePackedStreams(body, base);
+    if (!urls.length) return null;
+    const [url, ...rest] = urls;
+    return {
+      kind: "m3u8",
+      url,
+      // hls3 (`master.txt`) answers 404 without the site Referer.
+      headers,
+      followRedirects: true,
+      qualities: rest.length ? rest.map((entry) => ({ label: null, url: entry })) : undefined,
+    };
+  }
+
   async function resolveShahid4u(args, ctx) {
     const { type, queries } = args;
     const season = Number(args.season ?? 1);
@@ -1438,7 +1532,19 @@ function createLayer(options = {}) {
 
     return withBase("shahid4u", ctx, async () => {
       ctx.report("search");
-      const search = await wordpressSearch(ctx, mods.parseShahidSearch, SHAHID_PAGES);
+      // The Laravel build serves its search at `/search?s=`; `/?s=` answers
+      // with the homepage and therefore never returns a hit.
+      const search = async (query) => {
+        const res = await ctx.http.request(`${ctx.base}/search?s=${encodeURIComponent(query)}`, {
+          jar: ctx.jar,
+          headers: { Referer: `${ctx.base}/` },
+          maxBytes: 4 * 1024 * 1024,
+        });
+        if (res.status < 200 || res.status >= 300) {
+          throw httpError(`${ctx.base}/search?s=`, res.status);
+        }
+        return mods.parseShahidSearch(res.body, ctx.base);
+      };
       const candidates = args.candidate?.url
         ? [args.candidate]
         : await searchAll(queries, search);
@@ -1458,8 +1564,9 @@ function createLayer(options = {}) {
         },
         ctx,
       );
-      // Every post renders the whole episode list, so a post from another
-      // episode is still a way in: fall back to the best base-title match.
+      // Every episode page renders the whole season list, so a card from
+      // another episode is still a way in: fall back to the best base-title
+      // match.
       if (!selection.picked && !selection.ambiguous && type === "tv") {
         selection = select(
           all,
@@ -1481,15 +1588,16 @@ function createLayer(options = {}) {
         headers: { Referer: `${ctx.base}/` },
       });
       if (type === "tv") {
-        // Every post renders the whole episode list, so a post from another
-        // episode still leads to the requested one.
         const parts = mods.parseTitleParts(entry.title, entry.url);
         const contradicts =
           parts.episode != null && Number(parts.episode) !== episode
             ? true
             : parts.season != null && Number(parts.season) !== season;
         if (contradicts) {
-          const episodes = mods.parseShahidEpisodes(entryHtml, ctx.base);
+          const episodes = [
+            ...mods.parseShahidEpisodeList(entryHtml, ctx.base),
+            ...mods.parseShahidEpisodes(entryHtml, ctx.base),
+          ];
           const wanted = episodes.find((e) => Number(e.number) === episode);
           if (!wanted) {
             log(`shahid4u: "${entry.title}" is not S${season}E${episode}`);
@@ -1529,44 +1637,68 @@ function createLayer(options = {}) {
 
       // A `data-honeytoken` token is a trap: using it kills the session.
       const honey = new Set(meta.honeyTokens);
-      const server = meta.servers.find(
-        (s) => s.name === "vinovo" && s.resolve_token && !honey.has(s.resolve_token),
-      );
-      if (!server) return null;
+      const rank = (name) => {
+        const index = SHAHID_SERVER_ORDER.indexOf(String(name || "").toLowerCase());
+        return index === -1 ? SHAHID_SERVER_ORDER.length : index;
+      };
+      const servers = meta.servers
+        .filter((server) => server?.resolve_token && !honey.has(server.resolve_token))
+        .sort((a, b) => rank(a.name) - rank(b.name));
+      if (!servers.length) return null;
 
       ctx.report("stream");
-      const resolveRes = await ctx.http.postJson(
-        meta.resolveUrl,
-        { key: meta.key, token: server.resolve_token, human_signal: null },
-        {
-          jar: ctx.jar,
-          headers: {
-            "X-CSRF-TOKEN": meta.csrf,
-            "X-Requested-With": "XMLHttpRequest",
-            "X-FP-Event-ID": String(now()),
-            Origin: ctx.base,
-            Referer: watchUrl,
-          },
-        },
-      );
-      let payload = null;
-      try {
-        payload = JSON.parse(resolveRes.body);
-      } catch {
-        return null;
+      for (const server of servers) {
+        let payload = null;
+        try {
+          const resolveRes = await ctx.http.postJson(
+            meta.resolveUrl,
+            { key: meta.key, token: server.resolve_token, human_signal: null },
+            {
+              jar: ctx.jar,
+              headers: {
+                "X-CSRF-TOKEN": meta.csrf,
+                "X-Requested-With": "XMLHttpRequest",
+                "X-FP-Event-ID": String(now()),
+                Origin: ctx.base,
+                Referer: watchUrl,
+              },
+            },
+          );
+          payload = JSON.parse(resolveRes.body);
+        } catch (error) {
+          log(`shahid4u: ${server.name} resolve failed → ${error?.message || error}`);
+          continue;
+        }
+        if (!payload?.ok || !payload.url) continue;
+
+        let embedUrl = null;
+        try {
+          const wrapperHtml = await ctx.http.getText(`${ctx.base}${payload.url}`, {
+            jar: ctx.jar,
+            headers: { Referer: watchUrl },
+          });
+          embedUrl = mods.parseShahidWrapper(wrapperHtml);
+        } catch (error) {
+          log(`shahid4u: ${server.name} wrapper failed → ${error?.message || error}`);
+          continue;
+        }
+        if (!embedUrl) continue;
+
+        let stream = null;
+        try {
+          stream = await resolveShahidEmbed(embedUrl, ctx, watchUrl);
+        } catch (error) {
+          log(`shahid4u: ${server.name} embed failed → ${error?.message || error}`);
+          continue;
+        }
+        if (!stream) {
+          log(`shahid4u: ${server.name} exposes no extractable stream (${embedUrl})`);
+          continue;
+        }
+        log(`shahid4u: stream via ${server.name} → ${embedUrl}`);
+        return { ...stream, matched: { title: entry.title, url: watchUrl } };
       }
-      if (!payload?.ok || !payload.url) return null;
-
-      const wrapperHtml = await ctx.http.getText(`${ctx.base}${payload.url}`, {
-        jar: ctx.jar,
-        headers: { Referer: watchUrl },
-      });
-      const embedUrl = mods.parseShahidWrapper(wrapperHtml);
-      if (!embedUrl) return null;
-
-      const stream = await resolveVinovo(embedUrl, ctx);
-      if (!stream) return null;
-      return { ...stream, matched: { title: entry.title, url: watchUrl } };
+      return null;
     });
   }
 

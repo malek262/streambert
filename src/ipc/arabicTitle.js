@@ -373,7 +373,8 @@ function arabicOrdinalWord(n) {
 
 /**
  * Season number from a label or slug: "موسم 2", "الموسم التاسع",
- * "الموسم-الثالث-عشر", "season 3", "S02".
+ * "الموسم-الثالث-عشر", "season 3", "S02", and the shorthand several Arabic
+ * sites use for a season ("لعبة الحبار ج2").
  */
 function parseSeasonLabel(text) {
   if (!text) return null;
@@ -389,6 +390,10 @@ function parseSeasonLabel(text) {
 
   const sCode = norm.match(/(?:^|[\s\-_])s\s*(\d{1,2})(?:$|[\s\-_])/i);
   if (sCode) return Number(sCode[1]);
+
+  // "ج2" / "ج 3" — the letter must stand alone, so "الحج 2" is not a season.
+  const jeem = norm.match(/(?:^|\s)ج\s*(\d{1,2})(?=$|\s)/);
+  if (jeem) return Number(jeem[1]);
 
   const word = norm.match(
     /(?:الموسم|موسم|season)\s*[-:_]*\s*((?:ال)?[\u0600-\u06FF]+(?:\s+و[\u0600-\u06FF]+)?(?:\s+عشر)?)/i,

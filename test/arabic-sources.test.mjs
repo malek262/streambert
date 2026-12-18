@@ -432,8 +432,16 @@ test("Cinemana paginates, picks the exact episode and plays through the site's p
 
 const akwamBase = "https://akwam.ss";
 
-function akwamHttp() {
+function akwamHttp({ search = "match" } = {}) {
   return stubHttp((url) => {
+    if (url.startsWith(`${akwamBase}/search?q=`)) {
+      return {
+        body:
+          search === "match"
+            ? `<h3 class="entry-title"><a href="${akwamBase}/series/59/breaking-bad-الموسم-الاول">Breaking Bad الموسم الاول</a></h3>`
+            : `<h3 class="entry-title"><a href="${akwamBase}/series/77/another-show-الموسم-الثاني">Another Show الموسم الثاني</a></h3>`,
+      };
+    }
     if (url === `${akwamBase}/sitemap.xml`) {
       return {
         body: `<sitemapindex>
@@ -478,7 +486,7 @@ function akwamHttp() {
   });
 }
 
-test("Akwam matches against the sitemap index and caches it", async () => {
+test("Akwam uses the search first and skips the sitemap when it already has the season", async () => {
   const http = akwamHttp();
   const layer = fastLayer({
     http,
@@ -486,6 +494,34 @@ test("Akwam matches against the sitemap index and caches it", async () => {
     cache: createCache(),
   });
 
+  const res = await layer.resolveArabicSource({
+    sourceId: "akwam",
+    type: "tv",
+    title: "Breaking Bad",
+    originalTitle: "Breaking Bad",
+    year: 2008,
+    season: 1,
+    episode: 1,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.kind, "mp4");
+  assert.match(res.url, /^https:\/\/s301d1\.downet\.net\/.*Breaking\.Bad\.S01E01\.1080p\.mp4$/);
+  assert.ok(http.calls.some((call) => call.url.includes("/search?q=")));
+  assert.equal(
+    http.calls.some((call) => call.url.includes("/sitemap/")),
+    false,
+    "no sitemap when the search already has the season",
+  );
+});
+
+test("Akwam falls back to the cached sitemap index when the search has no season", async () => {
+  const http = akwamHttp({ search: "other" });
+  const layer = fastLayer({
+    http,
+    domains: fixedDomains(akwamBase),
+    cache: createCache(),
+  });
   const args = {
     sourceId: "akwam",
     type: "tv",
@@ -495,16 +531,15 @@ test("Akwam matches against the sitemap index and caches it", async () => {
     season: 1,
     episode: 1,
   };
-  const res = await layer.resolveArabicSource(args);
 
+  const res = await layer.resolveArabicSource(args);
   assert.equal(res.ok, true);
   assert.equal(res.kind, "mp4");
-  assert.match(res.url, /^https:\/\/s301d1\.downet\.net\/.*Breaking\.Bad\.S01E01\.1080p\.mp4$/);
-  // relevance search is newest-first and never used while the index is available
-  assert.equal(http.calls.some((call) => call.url.includes("/search?q=")), false);
-
-  const sitemapCalls = http.calls.filter((call) => call.url.includes("/sitemap/series-0.xml"));
-  assert.equal(sitemapCalls.length, 1);
+  assert.match(res.url, /Breaking\.Bad\.S01E01\.1080p\.mp4$/);
+  assert.equal(
+    http.calls.filter((call) => call.url.includes("/sitemap/series-0.xml")).length,
+    1,
+  );
 
   await layer.resolveArabicSource(args);
   assert.equal(
@@ -790,32 +825,53 @@ test("FaselHD warms the session, throttles a 429 and uses the direct episode lin
 
 // ── Shahid4u ────────────────────────────────────────────────────────────────
 
-test("Shahid4u searches /?s= and reaches the requested episode through the list", async () => {
-  const base = "https://shahid4u.top";
-  const post = (n) => `${base}/مسلسل-tulsa-king-الحلقة-${n}/`;
-  const http = stubHttp((url) => {
-    if (url.startsWith(`${base}/?s=`)) {
+test("Shahid4u searches /search?s=, resolves the server token and reads the packed embed", async () => {
+  const base = "https://shiid4u.here";
+  const episode = (n) => `${base}/episode/مسلسل-tulsa-king-الحلقة-${n}-مترجمة`;
+  const watch = (n) => `${base}/watch/tulsa-king-${n}`;
+  const packed = String.raw`eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\b'+e(c)+'\\b','g'),k[c]);return p}('0:"1"',10,2,'hls2|https://cdn.test/master.m3u8'.split('|'),0,{}))`;
+  const http = stubHttp((url, opts = {}) => {
+    if (url.startsWith(`${base}/search?s=`)) {
       return {
-        url: `${base}/search/Tulsa+King`,
-        body: `<div class="holdposts"><div class="row MediaGrid">
-          <div class="media-block"><div class="content-box">
-            <a href="${post(6)}" class="fullClick" aria-label="مسلسل Tulsa King الحلقة 6 السادسة مترجم HD"></a>
-          </div></div>
-        </div></div>`,
+        body: `<a href="${episode(6)}" class="show-card"><span class="ep">الحلقة<br/>6</span><span class="categ">مسلسلات</span><p class="title">مسلسل Tulsa King الموسم الاول الحلقة 6 مترجمة</p></a>`,
       };
     }
-    if (url === post(6)) {
+    if (url === episode(6)) {
       return {
-        body: `<ul class="episodes-list">
-          <li class="active"><a href="${post(6)}" aria-label="الحلقة 6"><h5>الحلقة <span>6</span></h5></a></li>
-          <li><a href="${post(1)}" aria-label="الحلقة 1"><h5>الحلقة <span>1</span></h5></a></li>
-        </ul>
-        <ul class="servers-list"><!--  إضافة السيرفرات الديناميكية هنا --></ul>`,
+        body: `<a href="${episode(6)}" class="epss active">الحلقة 6</a>
+          <a href="${episode(1)}" class="epss ">الحلقة 1</a>
+          <a href="${watch(6)}" class="btn watch">مشاهدة</a>`,
       };
     }
-    if (url === post(1)) {
-      return { body: `<ul class="servers-list"></ul>` };
+    if (url === episode(1)) {
+      return { body: `<a href="${watch(1)}" class="btn watch">مشاهدة</a>` };
     }
+    if (url === watch(1)) {
+      return {
+        body: `<script>const servers=[{"id":1,"name":"earnvids","resolve_token":"REAL"}];
+          const watchResolveKey="k1";
+          const resolveUrl="${base}\\/watch\\/resolve";
+          const csrfToken="csrf1";</script>
+          <button data-honeytoken="watch" data-token="HONEY"></button>`,
+      };
+    }
+    if (url === `${base}/watch/resolve` && opts.method === "POST") {
+      const body = JSON.parse(opts.body);
+      assert.equal(body.token, "REAL");
+      assert.equal(body.key, "k1");
+      assert.equal(opts.headers?.["X-CSRF-TOKEN"], "csrf1");
+      return { body: JSON.stringify({ ok: true, url: "/m/abc123" }) };
+    }
+    if (url === `${base}/m/abc123`) {
+      return { body: `<iframe src="https://fastvid.cam/embed/xyz"></iframe>` };
+    }
+    if (url === "https://fastvid.cam/embed/xyz") {
+      return { body: `<script>${packed}</script>` };
+    }
+    if (url === "https://cdn.test/master.m3u8") {
+      return { body: "#EXTM3U\n#EXTINF:6,\nhttps://cdn.test/s1.ts\n" };
+    }
+    if (url === "https://cdn.test/s1.ts") return { status: 206 };
     return null;
   });
   const layer = fastLayer({ http, domains: fixedDomains(base) });
@@ -829,15 +885,14 @@ test("Shahid4u searches /?s= and reaches the requested episode through the list"
     episode: 1,
   });
 
-  // The stream step is behind a Cloudflare interstitial today: the resolver
-  // reports it instead of opening another server.
-  assert.equal(res.ok, false);
-  assert.equal(res.error, "No playable stream found");
-  assert.ok(
-    http.calls.some((call) => decodeURIComponent(call.url) === post(1)),
-    "episode 1 was reached through the episode list",
-  );
-  assert.equal(http.calls.some((call) => call.url.includes("/search?s=")), false);
+  assert.equal(res.ok, true);
+  assert.equal(res.kind, "m3u8");
+  assert.equal(res.url, "https://cdn.test/master.m3u8");
+  assert.equal(res.headers?.Referer, watch(1));
+  assert.ok(http.calls.some((call) => decodeURIComponent(call.url) === episode(1)));
+  const posts = http.calls.filter((call) => call.method === "POST");
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].url, `${base}/watch/resolve`);
 });
 
 // ── Lodynet ─────────────────────────────────────────────────────────────────
