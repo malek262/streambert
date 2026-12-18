@@ -143,8 +143,14 @@ function scoreCandidate(query, candidate, opts = {}) {
   const bigram = diceScore(q, parts.base);
   let score = 0.6 * token + 0.4 * bigram;
 
+  // `covers`: the result's own title contains the whole query ("مخلوق جيونغسونغ
+  // Gyeongseong Creature" for "Gyeongseong Creature"). `fragment`: the result
+  // is only part of the query ("Creature" for "Gyeongseong Creature"), which is
+  // how a different, shorter show shows up in the results.
+  const covers = parts.base.includes(q);
+  const fragment = !covers && q.includes(parts.base);
   if (token > 0) {
-    if (parts.base.includes(q) || q.includes(parts.base)) score += 0.12;
+    if (covers || fragment) score += 0.12;
     if (parts.base.startsWith(q) || q.startsWith(parts.base)) score += 0.06;
   }
 
@@ -166,7 +172,7 @@ function scoreCandidate(query, candidate, opts = {}) {
     }
   }
 
-  return { score: Math.max(0, Math.min(1.5, score)), parts };
+  return { score: Math.max(0, Math.min(1.5, score)), parts, covers, fragment };
 }
 
 /**
@@ -199,6 +205,8 @@ function rankCandidates(candidates, queryList, opts = {}) {
         score: best.score,
         parts: best.parts,
         query: best.query,
+        covers: best.covers === true,
+        fragment: best.fragment === true,
       });
     }
   }
@@ -218,6 +226,12 @@ function decide(ranked, { threshold, delta, groupByBase }) {
       (!groupByBase || entry.parts.base !== top.parts.base),
   );
   if (rival && rival.score >= threshold && top.score - rival.score < delta) {
+    // A title that covers the whole query beats one that is only a part of it:
+    // "Creature" inside "Gyeongseong Creature" is another show, not a rival.
+    if (top.covers !== rival.covers) {
+      const winner = top.covers ? top : rival;
+      return { best: winner.candidate, ambiguous: false, ranked, matched: winner, reason: null };
+    }
     return { best: null, ambiguous: true, ranked, matched: null, reason: "ambiguous" };
   }
 

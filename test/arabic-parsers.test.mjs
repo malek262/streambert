@@ -27,7 +27,9 @@ import {
   parseMycimaSearch,
   parseMycimaWatch,
   parseOkstreamEmbed,
+  parsePackedStreams,
   parseShahidSearch,
+  parseShahidEpisodeList,
   parseShahidEpisodes,
   parseShahidWatchLink,
   parseShahidWatchMeta,
@@ -337,34 +339,42 @@ test("parses Lodynet search API and base64 server list", () => {
 // ── Shahid4u ────────────────────────────────────────────────────────────────
 
 test("parses Shahid4u search, episode list, watch metadata (incl. honeypot) and wrapper", () => {
-  // `/?s=` → `/search/<query>/`: root-level post URLs inside .holdposts
+  // `/search?s=` → show-card anchors; /episode/ and /film/ differ by URL.
   const results = parseShahidSearch(
-    `<div class="holdposts"><div class="row MediaGrid">
-       <div class="box-5x1 col-6 media-block"><div class="content-box">
-         <a href="https://shahid4u.top/%d9%85%d8%b3%d9%84%d8%b3%d9%84-tulsa-king-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-6/"
-            class="fullClick" aria-label="مسلسل Tulsa King الحلقة 6 السادسة مترجم HD"></a>
-         <a href="https://shahid4u.top/%d9%85%d8%b3%d9%84%d8%b3%d9%84-tulsa-king-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-6/"
-            class="image"><img alt=""></a>
-       </div></div>
-       <a href="https://shahid4u.top/category/hd-مسلسلات-تركية/">HD مسلسلات تركية</a>
-       <a href="https://www.facebook.com/sharer/sharer.php?u=x">share</a>
-     </div></div>`,
+    `<div class="row">
+       <a href="https://shiid4u.here/episode/%d9%85%d8%ae%d9%84%d9%88%d9%82-2023-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%ab%d8%a7%d9%86%d9%8a-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-1-%d9%85%d8%aa%d8%b1%d8%ac%d9%85%d8%a9"
+          class="show-card">
+         <span class="ep">الحلقة<br/>1</span><span class="categ">مسلسلات اسيوية</span>
+         <p class="title">مخلوق جيونغسونغ Gyeongseong Creature الموسم الثاني الحلقة 1 مترجمة</p>
+       </a>
+       <a href="https://shiid4u.here/film/venom-2018" class="show-card">
+         <span class="categ">افلام اجنبية</span>
+         <p class="title">فيلم Venom 2018 مترجم</p>
+       </a>
+       <a href="https://shiid4u.here/category/asian/">مسلسلات اسيوية</a>
+     </div>`,
   );
-  assert.equal(results.length, 1);
-  assert.match(results[0].title, /Tulsa King/);
-  assert.match(results[0].url, /tulsa-king/);
+  assert.equal(results.length, 2);
+  assert.match(results[0].title, /Gyeongseong Creature/);
+  assert.equal(results[0].kind, "episode");
+  assert.equal(results[0].episode, 1);
+  assert.equal(results[0].category, "مسلسلات اسيوية");
+  assert.equal(results[1].kind, "film");
+  assert.equal(results[1].episode, null);
 
-  const episodes = parseShahidEpisodes(
-    `<ul class="episodes-list">
-       <li class="active"><a href="https://shahid4u.top/مسلسل-tulsa-king-الحلقة-6/" aria-label="الحلقة 6"><h5>الحلقة <span>6</span></h5></a></li>
-       <li><a href="https://shahid4u.top/مسلسل-tulsa-king-الحلقة-1/" aria-label="الحلقة 1"><h5>الحلقة <span>1</span></h5></a></li>
-     </ul>`,
+  // Episode page → the season's episodes: href first, class after.
+  const list = parseShahidEpisodeList(
+    `<div class="eps-list">
+       <a href="https://shiid4u.here/episode/مسلسل-tulsa-king-الحلقة-6" class="epss active">الحلقة 6</a>
+       <a href="https://shiid4u.here/episode/مسلسل-tulsa-king-الحلقة-1" class="epss ">الحلقة 1</a>
+     </div>`,
   );
   assert.deepEqual(
-    episodes.map((episode) => episode.number),
+    list.map((episode) => episode.number),
     [6, 1],
   );
-  assert.deepEqual(parseShahidEpisodes("<div>no list</div>"), []);
+  assert.match(list[0].url, /tulsa-king/);
+  assert.deepEqual(parseShahidEpisodeList("<div>no list</div>"), []);
 
   assert.equal(
     parseShahidWatchLink(

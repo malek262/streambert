@@ -8,6 +8,7 @@ const {
   cleanText,
   decodeEntities,
   decodeMaybeBase64,
+  looksLikeUrl,
   parseEpisodeNumber,
   parseSeasonLabel,
   slugToText,
@@ -373,18 +374,30 @@ function parseMycimaPlayer(html) {
 
 // ── AlooyTV (bt.alooy-tv.xyz) ───────────────────────────────────────────────
 
-/** Search page → [{ url, title }] */
+/**
+ * Search page → [{ url, title }].
+ * Every card links twice (poster anchor + title anchor) and the poster anchor
+ * sometimes carries the link itself as its only label, so a card is emitted
+ * once, with the first title that is not a bare URL.
+ */
 function parseAlooySearch(html, base = "https://bt.alooy-tv.xyz") {
-  const out = [];
+  const byUrl = new Map();
+  const fallback = new Map();
   for (const anchor of collectAnchors(html)) {
     const href = anchor.href;
     if (!href || !/\/watch\/[a-z0-9]+\.html/i.test(href)) continue;
-    out.push({
-      url: absoluteUrl(base, href),
-      title: anchorTitle(anchor) || slugToText(href),
-    });
+    const url = absoluteUrl(base, href);
+    const title = anchorTitle(anchor);
+    if (title && !looksLikeUrl(title)) {
+      if (!byUrl.has(url)) byUrl.set(url, { url, title });
+      continue;
+    }
+    if (!fallback.has(url)) fallback.set(url, { url, title: slugToText(href) });
   }
-  return out;
+  for (const [url, entry] of fallback) {
+    if (!byUrl.has(url)) byUrl.set(url, entry);
+  }
+  return [...byUrl.values()];
 }
 
 /**
@@ -517,32 +530,24 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/**
- * Unpack a Dean-Edwards packed script (`eval(function(p,a,c,k,e,d){…}(…))`)
- * without executing it.
- */
-function unpackDeanEdwards(source) {
-  const text = String(source ?? "");
-  const m = text.match(
-    /eval\(function\(p,a,c,k,e,(?:d|r)\)\{[\s\S]*?\}\('((?:[^'\\]|\\.)*)',\s*(\d+),\s*(\d+),\s*'((?:[^'\\]|\\.)*)'\.split\('\|'\)/,
-  );
-  if (!m) return null;
+const PACKED_RE =
+  /eval\(function\(p,a,c,k,e,(?:d|r)\)\{[\s\S]*?\}\('((?:[^'\\]|\\.)*)',\s*(\d+),\s*(\d+),\s*'((?:[^'\\]|\\.)*)'\.split\('\|'\)/g;
 
-  let payload = m[1].replace(/\\'/g, "'").replace(/\\\\/g, "\\");
-  const radix = Number(m[2]);
-  const count = Number(m[3]);
-  const symbols = m[4].replace(/\\'/g, "'").replace(/\\\\/g, "\\").split("|");
+/** Expand one packed payload: base-`radix` tokens → the symbol table. */
+function expandPacked(payload, radix, count, symbolList) {
+  let out = payload.replace(/\\'/g, "'").replace(/\\\\/g, "\\");
+  const symbols = symbolList.replace(/\\'/g, "'").replace(/\\\\/g, "\\").split("|");
   const alphabet =
     "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
   const encode = (num) => {
-    let out = "";
+    let encoded = "";
     let n = num;
     do {
-      out = alphabet[n % radix] + out;
+      encoded = alphabet[n % radix] + encoded;
       n = Math.floor(n / radix);
     } while (n > 0);
-    return out;
+    return encoded;
   };
 
   for (let c = count - 1; c >= 0; c--) {
@@ -550,9 +555,61 @@ function unpackDeanEdwards(source) {
     if (!replacement) continue;
     const token = encode(c);
     if (!token) continue;
-    payload = payload.replace(new RegExp(`\\b${escapeRegExp(token)}\\b`, "g"), replacement);
+    out = out.replace(new RegExp(`\\b${escapeRegExp(token)}\\b`, "g"), replacement);
   }
-  return payload;
+  return out;
+}
+
+/**
+ * Unpack a Dean-Edwards packed script (`eval(function(p,a,c,k,e,d){…}(…))`)
+ * without executing it.
+ */
+function unpackDeanEdwards(source) {
+  const m = PACKED_RE.exec(String(source ?? ""));
+  PACKED_RE.lastIndex = 0;
+  if (!m) return null;
+  return expandPacked(m[1], Number(m[2]), Number(m[3]), m[4]);
+}
+
+/** Every packed block of a document, unpacked (an embed page can carry more). */
+function unpackDeanEdwardsAll(source) {
+  const text = String(source ?? "");
+  const out = [];
+  PACKED_RE.lastIndex = 0;
+  let m;
+  while ((m = PACKED_RE.exec(text))) {
+    out.push(expandPacked(m[1], Number(m[2]), Number(m[3]), m[4]));
+  }
+  PACKED_RE.lastIndex = 0;
+  return out;
+}
+
+/**
+ * fastvid.cam / fastved.cam / uqload embed pages → every stream they offer,
+ * best first. The player itself picks `links.hls4 || links.hls3 || links.hls2`,
+ * and `hls4` is relative to the embed page, so `base` must be the embed URL.
+ */
+function parsePackedStreams(html, base = null) {
+  const text = String(html ?? "");
+  const out = [];
+  const push = (raw) => {
+    if (!raw) return;
+    const url = absoluteUrl(base, raw);
+    if (url && !out.includes(url)) out.push(url);
+  };
+
+  for (const block of unpackDeanEdwardsAll(text)) {
+    const links = {};
+    const linkRe = /["']?(hls\d)["']?\s*:\s*["']((?:[^"'\\]|\\.)*)["']/g;
+    let m;
+    while ((m = linkRe.exec(block))) links[m[1]] = m[2].replace(/\\\//g, "/");
+    for (const key of ["hls4", "hls3", "hls2"]) push(links[key]);
+    for (const file of parseJwSources(block).files) push(file);
+  }
+  if (!out.length) {
+    for (const file of parseJwSources(text).files) push(file);
+  }
+  return out;
 }
 
 /** Pull `file:` sources and `tracks:` out of a JW Player config. */
@@ -807,48 +864,75 @@ function parseLodynetServers(html) {
   return out;
 }
 
-// ── Shahid4u (shahid4u.top) ──────────────────────────────────────────────────
+// ── Shahid4u (shiid4u.here) ──────────────────────────────────────────────────
 
 /**
- * `/?s=<query>` (→ `/search/<query>/`) page → [{ url, title }].
- * Results are root-level post URLs inside `.holdposts`; categories, pagination
- * and share links are navigation.
+ * `/search?s=<query>` page → [{ url, title, kind, category, episode }].
+ * Every result is a card (`a.show-card`) that points straight at one episode
+ * (`/episode/<slug>`) or one film (`/film/<slug>`); the season and episode
+ * numbers live in the card title and in the `span.ep` badge.
  */
-function parseShahidSearch(html, base = "https://shahid4u.top") {
-  let origin;
-  try {
-    origin = new URL(base).hostname;
-  } catch {
-    return [];
-  }
+function parseShahidSearch(html, base = "https://shiid4u.here") {
   const text = String(html ?? "");
-  const scope =
-    text.match(/<div[^>]+class=["'][^"']*holdposts[^"']*["'][\s\S]*$/i)?.[0] ?? text;
   const out = [];
   const seen = new Set();
-  for (const anchor of collectAnchors(scope)) {
-    if (!anchor.href) continue;
-    const url = absoluteUrl(base, anchor.href);
-    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
-    let parsed;
-    try {
-      parsed = new URL(url);
-    } catch {
-      continue;
-    }
-    if (parsed.hostname !== origin) continue;
-    if (/\/(?:category|tag|page|author|feed|search)(?:\/|$)/i.test(parsed.pathname)) {
-      continue;
-    }
-    if (/\.(?:css|js|png|jpe?g|webp|svg|ico)$/i.test(parsed.pathname)) continue;
-    if (parsed.pathname === "/" || parsed.pathname === "") continue;
-    const label = cleanText(
-      anchor.attrs.match(/aria-label\s*=\s*"([^"]*)"/i)?.[1] ?? "",
+  const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(text))) {
+    const attrs = m[1];
+    if (!/class\s*=\s*["'][^"']*\bshow-card\b/i.test(attrs)) continue;
+    const href = attr(attrs, "href");
+    if (!href) continue;
+    const url = absoluteUrl(base, href);
+    if (seen.has(url)) continue;
+    const inner = m[2];
+    const title = cleanText(
+      inner.match(/<p[^>]+class=["'][^"']*\btitle\b[^"']*["'][^>]*>([\s\S]*?)<\/p>/i)?.[1] ?? "",
     );
-    const title = label || anchorTitle(anchor);
     if (!title) continue;
+    const badge = cleanText(
+      (inner.match(/<span[^>]+class=["'][^"']*\bep\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? "")
+        .replace(/<br\s*\/?>/gi, " "),
+    );
+    const category = cleanText(
+      inner.match(/<span[^>]+class=["'][^"']*\bcateg\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? "",
+    );
     seen.add(url);
-    out.push({ url, title });
+    out.push({
+      url,
+      title,
+      kind: /\/film\//i.test(url) ? "film" : /\/episode\//i.test(url) ? "episode" : null,
+      category: category || null,
+      episode: parseEpisodeNumber(badge) ?? parseEpisodeNumber(title) ?? null,
+    });
+  }
+  return out;
+}
+
+/**
+ * Episode page → every episode of that season [{ url, number, title }].
+ * The list anchors are `<a href="…" class="epss ">`: the href comes first, and
+ * the active episode carries an extra `active` class.
+ */
+function parseShahidEpisodeList(html, base = "https://shiid4u.here") {
+  const out = [];
+  const seen = new Set();
+  const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(String(html ?? "")))) {
+    const attrs = m[1];
+    if (!/class\s*=\s*["'][^"']*\bepss\b/i.test(attrs)) continue;
+    const href = attr(attrs, "href");
+    if (!href) continue;
+    const url = absoluteUrl(base, href);
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const label = cleanText(m[2]);
+    out.push({
+      url,
+      number: parseEpisodeNumber(label) ?? parseEpisodeNumber(slugToText(href)),
+      title: label || slugToText(href),
+    });
   }
   return out;
 }
@@ -878,14 +962,23 @@ function parseShahidEpisodes(html, base = "https://shahid4u.top") {
   return out;
 }
 
-/** Film page → the /watch/<slug> link. */
+/**
+ * Episode/film page → the /watch/<slug> link.
+ * The player button (`class="btn watch"`) is preferred: an episode page also
+ * links the neighbouring episodes, and those links are `/watch/` URLs too.
+ */
 function parseShahidWatchLink(html, base = "https://shahied-4u.net") {
+  const text = String(html ?? "");
+  const button =
+    text.match(/<a\b[^>]*class=["'][^"']*\bbtn\s+watch\b[^"']*["'][^>]*href=["']([^"']*\/watch\/[^"']+)["']/i) ??
+    text.match(/<a\b[^>]*href=["']([^"']*\/watch\/[^"']+)["'][^>]*class=["'][^"']*\bbtn\s+watch\b[^"']*["']/i);
+  if (button) return absoluteUrl(base, button[1]);
   for (const anchor of collectAnchors(html)) {
     if (anchor.href && /\/watch\//.test(anchor.href)) {
       return absoluteUrl(base, anchor.href);
     }
   }
-  const m = String(html ?? "").match(/href=["']([^"']*\/watch\/[^"']+)["']/i);
+  const m = text.match(/href=["']([^"']*\/watch\/[^"']+)["']/i);
   return m ? absoluteUrl(base, m[1]) : null;
 }
 
@@ -975,7 +1068,9 @@ module.exports = {
   parseWecimaSeasons,
   parseWecimaEpisodes,
   unpackDeanEdwards,
+  unpackDeanEdwardsAll,
   parseJwSources,
+  parsePackedStreams,
   parseOkstreamEmbed,
   parseFaselSearch,
   parseFaselPlayerUrls,
@@ -987,6 +1082,7 @@ module.exports = {
   parseLodynetServers,
   parseShahidSearch,
   parseShahidEpisodes,
+  parseShahidEpisodeList,
   parseShahidWatchLink,
   parseShahidWatchMeta,
   parseShahidWrapper,

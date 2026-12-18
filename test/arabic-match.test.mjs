@@ -293,3 +293,30 @@ test("alternative titles are searched bare and never outrank the asked title", (
   );
   assert.equal(onlyArabic.best?.url, "b");
 });
+
+test("a title that covers the query beats one that is only a fragment of it", () => {
+  // Shahid4u returns the unrelated "Creature" next to the real title; its short
+  // name is contained in the query and scored just as high as the full title.
+  const picked = pickBestCandidate(
+    [
+      { title: "مسلسل Creature الموسم الاول الحلقة 1", url: "a" },
+      { title: "مسلسل مخلوق جيونغسونغ Gyeongseong Creature الحلقة 1 مترجمة", url: "b" },
+      { title: "مسلسل Creature Commandos الموسم الاول الحلقة 1 مترجمة", url: "c" },
+    ],
+    ["Gyeongseong Creature", "مخلوق جيونغسونغ"],
+    { type: "tv", season: 1, episode: 1, groupByBase: true },
+  );
+  assert.equal(picked.best?.url, "b");
+  assert.equal(picked.ambiguous, false);
+
+  // Two full titles of different shows stay ambiguous.
+  const ambiguous = pickBestCandidate(
+    [
+      { title: "فيلم The Thing 2011 مترجم", url: "a" },
+      { title: "فيلم The Thing 1982 مترجم", url: "b" },
+    ],
+    ["The Thing"],
+    { type: "movie" },
+  );
+  assert.equal(ambiguous.ambiguous, true);
+});
