@@ -803,7 +803,20 @@ function createLayer(options = {}) {
         ctx,
       );
       if (selection.ambiguous) {
-        return { needsPicker: true, candidates: toPickerList(selection.ranked) };
+        let picker = toPickerList(selection.ranked);
+        if (type === "tv") {
+          // One card per season, and sometimes one per language version: a card
+          // of another season can never hold the requested episode, so it is
+          // kept out of the choice unless nothing else is left.
+          const compatible = toPickerList(
+            selection.ranked.filter((entry) => {
+              const number = entry.parts?.season ?? entry.candidate?.season ?? null;
+              return number == null || Number(number) === season;
+            }),
+          );
+          if (compatible.length) picker = compatible;
+        }
+        return { needsPicker: true, candidates: picker };
       }
       if (!selection.picked) return null;
       const entry = selection.picked;

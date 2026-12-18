@@ -589,6 +589,36 @@ test("AlooyTV searches /search?q= and forces the media type of its MP4", async (
   assert.equal(http.calls.some((call) => call.url.includes("/?s=")), false);
 });
 
+test("AlooyTV keeps other seasons out of the picker", async () => {
+  const http = stubHttp((url) => {
+    if (url.startsWith(`${alooyBase}/search?q=`)) {
+      return {
+        body: `<a href="${alooyBase}/watch/s1a.html">مسلسل لعبة الحبار ج1 مترجم</a>
+          <a href="${alooyBase}/watch/s1b.html">مسلسل لعبة الحبار ج1 مدبلج</a>
+          <a href="${alooyBase}/watch/s2.html">مسلسل لعبة الحبار ج2 مترجم</a>
+          <a href="${alooyBase}/watch/s3.html">مسلسل لعبة الحبار ج3 مترجم</a>`,
+      };
+    }
+    return null;
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(alooyBase) });
+
+  const res = await layer.resolveArabicSource({
+    sourceId: "alooytv",
+    type: "tv",
+    title: "لعبة الحبار",
+    originalTitle: "Squid Game",
+    season: 1,
+    episode: 1,
+  });
+
+  assert.equal(res.needsPicker, true);
+  assert.deepEqual(
+    res.candidates.map((candidate) => candidate.url).sort(),
+    [`${alooyBase}/watch/s1a.html`, `${alooyBase}/watch/s1b.html`],
+  );
+});
+
 test("a dead stream retries the next ranked title of the same provider", async () => {
   const http = stubHttp((url) => {
     if (url.startsWith(`${alooyBase}/search?q=`)) {
