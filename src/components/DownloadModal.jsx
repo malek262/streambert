@@ -392,6 +392,8 @@ export default function DownloadModal({
   onDownloadStarted,
   onNotify,
   onViewDownloads,
+  seriesName,
+  followRedirects = true,
   onRetryResolve,
   resolveError = null,
   mediaId,
@@ -649,6 +651,8 @@ export default function DownloadModal({
     const payload = {
       m3u8Url,
       headers: streamHeaders || {},
+      followRedirects,
+      seriesName: seriesName || null,
       subtitles: resolvedSubs,
       name: mediaName,
       downloadPath,

@@ -168,7 +168,8 @@ test("resolves EmbedWave natively instead of opening the provider's player", () 
   assert.equal(sourceIsAsync("embedwaveNative"), true);
   assert.equal(sourceResolver("embedwaveNative"), "embedwave");
   assert.equal(sourceIsTitleResolved("embedwaveNative"), true);
-  assert.equal(sourceNoDownload("embedwaveNative"), true);
+  // The built-in downloader takes the resolved stream with its headers.
+  assert.equal(sourceNoDownload("embedwaveNative"), false);
   assert.equal(sourceSupportsProgress("embedwaveNative"), true);
   assert.equal(sourceSkipsResetGuard("embedwaveNative"), true);
   assert.equal(sourceGroup("embedwaveNative"), "foreign");
@@ -219,7 +220,8 @@ test("marks the title-resolved providers and their player constraints", () => {
   for (const id of ["cinemana", "akwam", "alooytv", "wecima", "mycima", "faselhd", "lodynet", "shahid4u"]) {
     assert.equal(sourceIsTitleResolved(id), true, id);
     assert.equal(sourceIsAsync(id), true, id);
-    assert.equal(sourceNoDownload(id), true, id);
+    // The built-in downloader takes the resolved stream with its headers.
+    assert.equal(sourceNoDownload(id), false, id);
     assert.equal(sourceNoSubtitles(id), true, id);
     assert.equal(sourceSupportsProgress(id), true, id);
     assert.equal(sourceGroup(id), "arabic", id);

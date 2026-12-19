@@ -55,7 +55,9 @@ export const SOURCE_GROUPS = [
 
 // Shared shape for the title-resolved providers. They are resolved in the main
 // process (src/ipc/arabicSources.js) and played in the app's own player, so
-// they never navigate the webview to a stream and have no download pipeline.
+// they never navigate the webview to a stream. The built-in downloader takes
+// the resolved URL with the headers the resolver used, so the download button
+// is offered for them.
 // `home` is only metadata: the resolver finds the live origin from its seeds.
 const arabicSource = ({ id, label, note, home, disabled = false }) => ({
   id,
@@ -67,7 +69,7 @@ const arabicSource = ({ id, label, note, home, disabled = false }) => ({
   async: true,
   supportsProgress: true,
   skipResetGuard: true,
-  noDownload: true,
+  noDownload: false,
   noSubtitles: true,
   disabled,
   params: {},
@@ -392,7 +394,7 @@ export const PLAYER_SOURCES = [
     async: true,
     supportsProgress: true,
     skipResetGuard: true,
-    noDownload: true,
+    noDownload: false,
     params: {},
     movieUrl: () => "https://web.nxsha.app",
     tvUrl: () => "https://web.nxsha.app",

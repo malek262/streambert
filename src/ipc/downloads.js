@@ -42,6 +42,20 @@ const sanitizeName = (value) =>
     .trim()
     .slice(0, 180);
 
+/**
+ * Where a title's files live: one folder per series and season, one for films.
+ * A third episode of a season therefore lands beside the two already there.
+ */
+function mediaFolder(root, { mediaType, seriesName, season } = {}) {
+  const base = String(root || "");
+  if (!base) return base;
+  if (mediaType === "tv") {
+    const show = sanitizeName(seriesName) || "Series";
+    return path.join(base, show, `Season ${String(season ?? 1).padStart(2, "0")}`);
+  }
+  return path.join(base, "Movies");
+}
+
 // ── Trusted binary registry ───────────────────────────────────────────────────
 // Maps session tokens (returned to the Renderer)
 const trustedBinaryPaths = new Map(); // token (uuid) → absolute binary path
@@ -82,7 +96,7 @@ function loadDownloads() {
 function saveDownloads() {
   try {
     const toSave = downloads.filter(
-      (d) => d.status !== "downloading" && d.status !== "error",
+      (d) => d.status !== "downloading" && d.status !== "error" && d.status !== "queued",
     );
     fs.writeFileSync(downloadsFile(), JSON.stringify(toSave, null, 2));
   } catch {}
@@ -257,6 +271,250 @@ function removeTempPaths(entry) {
   }
 }
 
+/**
+ * One download, from the first request to the file on disk. Resolves when the
+ * entry reached a final state, so a queue can await it.
+ */
+function beginDownload(entry, url, headers, { followRedirects = true } = {}) {
+  const controller = new AbortController();
+  activeControllers.set(entry.id, controller);
+  const logPath = entry.logPath || path.join(os.tmpdir(), `streambert_dl_${entry.id}.log`);
+  entry.logPath = logPath;
+  const lines = [`url: ${url}`, `folder: ${entry.downloadPath}`, `name: ${entry.baseName}`];
+  let lastSent = 0;
+  const push = (force) => {
+    const now = Date.now();
+    if (!force && now - lastSent < 400) return;
+    lastSent = now;
+    sendProgress({
+      id: entry.id,
+      status: entry.status,
+      progress: entry.progress,
+      speed: entry.speed,
+      size: entry.size,
+      totalFragments: entry.totalFragments,
+      completedFragments: entry.completedFragments,
+      lastMessage: entry.lastMessage,
+    });
+  };
+
+  return downloadStream({
+    url,
+    dir: entry.downloadPath,
+    baseName: entry.baseName,
+    headers,
+    signal: controller.signal,
+    concurrency: 8,
+    followRedirects,
+    log: (message) => {
+      lines.push(message);
+      entry.lastMessage = message;
+      push(false);
+    },
+    onProgress: (state) => {
+      entry.completedFragments = state.segmentsDone;
+      entry.totalFragments = state.segmentsTotal;
+      entry.progress = state.segmentsTotal
+        ? Math.min(100, Math.round((state.segmentsDone / state.segmentsTotal) * 1000) / 10)
+        : 0;
+      entry.speed = `${formatBytes(state.speed)}/s`;
+      entry.size =
+        state.total > 0
+          ? `${formatBytes(state.downloaded)} / ${formatBytes(state.total)}`
+          : formatBytes(state.downloaded);
+      entry.lastMessage =
+        state.segmentsTotal > 1
+          ? `Segment ${state.segmentsDone} of ${state.segmentsTotal}`
+          : "Downloading\u2026";
+      push(Boolean(state.done));
+    },
+  })
+    .then(async (result) => {
+      entry.filePath = result.filePath;
+      entry.status = "completed";
+      entry.completedAt = Date.now();
+      entry.progress = 100;
+      entry.speed = "";
+      entry.size = formatBytes(result.bytes);
+      entry.completedFragments = result.segments;
+      entry.totalFragments = result.segments;
+      entry.lastMessage = result.remuxed ? "Completed (remuxed to MP4)" : "Completed";
+      entry.logPath = null;
+      saveDownloads();
+      sendProgress({
+        id: entry.id,
+        status: entry.status,
+        progress: entry.progress,
+        speed: "",
+        size: entry.size,
+        totalFragments: entry.totalFragments,
+        completedFragments: entry.completedFragments,
+        lastMessage: entry.lastMessage,
+        filePath: entry.filePath,
+        completedAt: entry.completedAt,
+        logPath: null,
+      });
+      const subtitlePaths = await saveSubtitlesFor(entry);
+      if (subtitlePaths.length) {
+        entry.subtitlePaths = subtitlePaths;
+        saveDownloads();
+        sendProgress({ id: entry.id, subtitlePaths });
+      }
+    })
+    .catch((error) => {
+      entry.status = "error";
+      entry.speed = "";
+      entry.lastMessage =
+        error?.code === "cancelled" ? "Cancelled" : error?.message || "Download failed";
+      lines.push(`error: ${error?.message || error}`);
+      try {
+        fs.writeFileSync(logPath, lines.join("\n"));
+      } catch {}
+      sendProgress({
+        id: entry.id,
+        status: entry.status,
+        progress: entry.progress,
+        speed: "",
+        lastMessage: entry.lastMessage,
+        logPath,
+      });
+      saveDownloads();
+    })
+    .finally(() => activeControllers.delete(entry.id));
+}
+
+// ── Season queue ──────────────────────────────────────────────────────────────
+// One entry per episode, resolved and downloaded one after the other. A
+// provider asked for two episodes at once answers with a challenge, and one
+// download at a time keeps memory flat; the engine parallelises inside it.
+
+let _resolvers = null;
+
+function defaultResolvers() {
+  if (_resolvers) return _resolvers;
+  let embedwave = null;
+  _resolvers = {
+    arabic: (args) =>
+      require("./arabicSources").resolveArabicSource(args, { report: () => {} }),
+    embedwave: (args) => {
+      if (!embedwave) {
+        const { app } = require("electron");
+        const { createCache } = require("./arabicCache");
+        let dir = null;
+        try {
+          dir = app.getPath("userData");
+        } catch {
+          dir = null;
+        }
+        embedwave = require("./embedwave").createLayer({
+          cache: createCache({ dir, namespace: "embedwave" }),
+        });
+      }
+      return embedwave.resolve(args, { report: () => {} });
+    },
+  };
+  return _resolvers;
+}
+
+/** The stream of one episode, or the reason it cannot be queued. */
+async function resolveEpisode(job, episode) {
+  const { args, resolver } = job;
+  const resolve = defaultResolvers()[resolver];
+  if (!resolve) return { ok: false, reason: "This server cannot be queued" };
+
+  if (resolver === "arabic") {
+    const res = await resolve({
+      sourceId: args.sourceId,
+      type: "tv",
+      title: args.title,
+      originalTitle: args.originalTitle,
+      altTitles: args.altTitles,
+      year: args.year,
+      season: args.season,
+      episode,
+    });
+    if (res?.needsPicker) {
+      return { ok: false, reason: "The provider lists several titles for this show" };
+    }
+    if (!res?.ok || !res.url) return { ok: false, reason: res?.error || "No stream" };
+    if (res.kind === "webview") {
+      return { ok: false, reason: "This server hides its stream in a player page" };
+    }
+    return {
+      ok: true,
+      url: res.url,
+      headers: res.headers || {},
+      followRedirects: res.followRedirects !== false,
+      subtitles: [],
+    };
+  }
+
+  const res = await resolve({
+    type: "tv",
+    tmdbId: args.tmdbId,
+    imdbId: args.imdbId,
+    season: args.season,
+    episode,
+    audioLang: "original",
+  });
+  if (!res?.ok || !res.source?.url) return { ok: false, reason: res?.error || "No stream" };
+  const source = res.source;
+  const audio = Array.isArray(source.audio) ? source.audio : [];
+  if (args.originalAudioOnly && !audio.some((token) => token === "original" || token === "multi")) {
+    return { ok: false, reason: "The audio is not the original one" };
+  }
+  const wanted = Number(args.quality) || 0;
+  const qualities = Array.isArray(res.qualities) ? res.qualities : [];
+  const pick = wanted
+    ? qualities.find((item) => new RegExp(`\\b${wanted}p\\b`, "i").test(String(item?.label || "")))
+    : null;
+  const url = pick?.url || source.url;
+  const subtitles = args.subtitles
+    ? (res.subtitles || [])
+        .filter((sub) => !args.subtitleLang || sub.lang === args.subtitleLang)
+        .map((sub) => ({ url: sub.url, lang: sub.lang, name: sub.label || null }))
+    : [];
+  return { ok: true, url, headers: source.headers || {}, followRedirects: true, subtitles };
+}
+
+async function runSeasonJob(job) {
+  for (const item of job.items) {
+    const entry = item.entry;
+    if (job.cancelled) {
+      entry.status = "error";
+      entry.lastMessage = "Cancelled";
+      saveDownloads();
+      sendProgress({ id: entry.id, status: entry.status, lastMessage: entry.lastMessage });
+      continue;
+    }
+    entry.status = "downloading";
+    entry.lastMessage = "Resolving\u2026";
+    entry.startedAt = Date.now();
+    sendProgress({ id: entry.id, name: entry.name, status: entry.status, progress: 0, lastMessage: entry.lastMessage });
+
+    let resolved;
+    try {
+      resolved = await resolveEpisode(job, item.episode);
+    } catch (error) {
+      resolved = { ok: false, reason: error?.message || "The server could not be reached" };
+    }
+    if (!resolved.ok) {
+      entry.status = "error";
+      entry.lastMessage = resolved.reason;
+      saveDownloads();
+      sendProgress({ id: entry.id, status: entry.status, progress: 0, lastMessage: entry.lastMessage });
+      continue;
+    }
+
+    entry.m3u8Url = resolved.url;
+    entry.subtitles = resolved.subtitles;
+    entry.lastMessage = "Starting\u2026";
+    await beginDownload(entry, resolved.url, resolved.headers, {
+      followRedirects: resolved.followRedirects,
+    });
+  }
+}
+
 // ── IPC registration ──────────────────────────────────────────────────────────
 
 
@@ -281,7 +539,7 @@ function allowedRoots() {
   } catch {}
   // Every folder the app has already written a download into.
   for (const entry of downloads) {
-    for (const candidate of [entry.downloadPath, entry.filePath]) {
+    for (const candidate of [entry.rootPath, entry.downloadPath, entry.filePath]) {
       if (!candidate) continue;
       const folder = path.dirname(candidate);
       try {
@@ -317,8 +575,10 @@ function safePath(candidate) {
     : null;
 }
 
-function register(getMainWindow) {
+function register(getMainWindow, options = {}) {
   _getMainWindow = getMainWindow;
+  // Tests inject their own resolvers; the app uses the real ones.
+  if (options.resolvers) _resolvers = { ...defaultResolvers(), ...options.resolvers };
 
   // ── downloader binary detection ──────────────────────────────────────────
   ipcMain.handle("check-downloader", (_, folderPath) => {
@@ -822,12 +1082,14 @@ function register(getMainWindow) {
         downloadPath,
         mediaId,
         mediaType,
+        seriesName,
         season,
         episode,
         posterPath,
         tmdbId,
         subtitles,
         headers: requestedHeaders,
+        followRedirects,
       },
     ) => {
       try {
@@ -845,14 +1107,21 @@ function register(getMainWindow) {
         const baseName = sanitizeName(name);
         if (!baseName) return { ok: false, error: "Missing file name" };
 
+        const dir = mediaFolder(downloadPath, { mediaType, seriesName, season });
+        try {
+          fs.mkdirSync(dir, { recursive: true });
+        } catch {
+          return { ok: false, error: "The download folder could not be created" };
+        }
+
         const id = crypto.randomUUID();
-        const logPath = path.join(os.tmpdir(), `streambert_dl_${id}.log`);
         const entry = {
           id,
           name,
           baseName,
           m3u8Url,
-          downloadPath,
+          downloadPath: dir,
+          rootPath: downloadPath,
           filePath: null,
           status: "downloading",
           progress: 0,
@@ -860,7 +1129,7 @@ function register(getMainWindow) {
           size: "",
           totalFragments: 0,
           completedFragments: 0,
-          lastMessage: "Starting…",
+          lastMessage: "Starting\u2026",
           startedAt: Date.now(),
           completedAt: null,
           mediaId: mediaId || null,
@@ -871,7 +1140,7 @@ function register(getMainWindow) {
           tmdbId: tmdbId || mediaId || null,
           subtitles: Array.isArray(subtitles) ? subtitles : [],
           subtitlePaths: [],
-          logPath,
+          logPath: null,
         };
         downloads.unshift(entry);
         saveDownloads();
@@ -883,8 +1152,6 @@ function register(getMainWindow) {
           lastMessage: entry.lastMessage,
         });
 
-        const controller = new AbortController();
-        activeControllers.set(id, controller);
         // The renderer knows the headers a resolved stream needs; the session
         // hook knows the ones an intercepted request used. Both are replayed.
         const meta = getStreamMeta(m3u8Url) || {};
@@ -898,115 +1165,131 @@ function register(getMainWindow) {
           }
         }
 
-        const lines = [`url: ${m3u8Url}`, `folder: ${downloadPath}`, `name: ${baseName}`];
-        let lastSent = 0;
-        const push = (force) => {
-          const now = Date.now();
-          if (!force && now - lastSent < 400) return;
-          lastSent = now;
-          sendProgress({
-            id,
-            status: entry.status,
-            progress: entry.progress,
-            speed: entry.speed,
-            size: entry.size,
-            totalFragments: entry.totalFragments,
-            completedFragments: entry.completedFragments,
-            lastMessage: entry.lastMessage,
-          });
-        };
-
-        downloadStream({
-          url: m3u8Url,
-          dir: downloadPath,
-          baseName,
-          headers,
-          signal: controller.signal,
-          concurrency: 8,
-          log: (message) => {
-            lines.push(message);
-            entry.lastMessage = message;
-            push(false);
-          },
-          onProgress: (state) => {
-            entry.completedFragments = state.segmentsDone;
-            entry.totalFragments = state.segmentsTotal;
-            entry.progress = state.segmentsTotal
-              ? Math.min(100, Math.round((state.segmentsDone / state.segmentsTotal) * 1000) / 10)
-              : 0;
-            entry.speed = `${formatBytes(state.speed)}/s`;
-            entry.size =
-              state.total > 0
-                ? `${formatBytes(state.downloaded)} / ${formatBytes(state.total)}`
-                : formatBytes(state.downloaded);
-            entry.lastMessage =
-              state.segmentsTotal > 1
-                ? `Segment ${state.segmentsDone} of ${state.segmentsTotal}`
-                : "Downloading…";
-            push(Boolean(state.done));
-          },
-        })
-          .then(async (result) => {
-            entry.filePath = result.filePath;
-            entry.status = "completed";
-            entry.completedAt = Date.now();
-            entry.progress = 100;
-            entry.speed = "";
-            entry.size = formatBytes(result.bytes);
-            entry.completedFragments = result.segments;
-            entry.totalFragments = result.segments;
-            entry.lastMessage = result.remuxed ? "Completed (remuxed to MP4)" : "Completed";
-            entry.logPath = null;
-            saveDownloads();
-            sendProgress({
-              id,
-              status: entry.status,
-              progress: entry.progress,
-              speed: "",
-              size: entry.size,
-              totalFragments: entry.totalFragments,
-              completedFragments: entry.completedFragments,
-              lastMessage: entry.lastMessage,
-              filePath: entry.filePath,
-              completedAt: entry.completedAt,
-              logPath: null,
-            });
-            const subtitlePaths = await saveSubtitlesFor(entry);
-            if (subtitlePaths.length) {
-              entry.subtitlePaths = subtitlePaths;
-              saveDownloads();
-              sendProgress({ id, subtitlePaths });
-            }
-          })
-          .catch((error) => {
-            entry.status = "error";
-            entry.speed = "";
-            entry.lastMessage =
-              error?.code === "cancelled"
-                ? "Cancelled"
-                : error?.message || "Download failed";
-            lines.push(`error: ${error?.message || error}`);
-            try {
-              fs.writeFileSync(logPath, lines.join("\n"));
-            } catch {}
-            sendProgress({
-              id,
-              status: entry.status,
-              progress: entry.progress,
-              speed: "",
-              lastMessage: entry.lastMessage,
-              logPath,
-            });
-            saveDownloads();
-          })
-          .finally(() => activeControllers.delete(id));
-
+        beginDownload(entry, m3u8Url, headers, {
+          followRedirects: followRedirects !== false,
+        });
         return { ok: true, id };
       } catch (e) {
         return { ok: false, error: e.message };
       }
     },
   );
+
+  // ── season queue ───────────────────────────────────────────────────────────
+  const seasonJobs = new Map();
+
+  ipcMain.handle("start-season-download", (_event, args = {}) => {
+    try {
+      const sourceId = String(args.sourceId || "").slice(0, 40);
+      const resolver =
+        args.resolver === "arabic" || args.resolver === "embedwave" ? args.resolver : null;
+      if (!sourceId || !resolver) return { ok: false, error: "Unknown source" };
+      const downloadPath = String(args.downloadPath || "");
+      if (!downloadPath) return { ok: false, error: "Missing download folder" };
+      try {
+        if (!fs.statSync(downloadPath).isDirectory()) throw new Error("not a folder");
+      } catch {
+        return { ok: false, error: "The download folder is not available" };
+      }
+      const season = Number(args.season ?? 1);
+      if (!Number.isInteger(season) || season < 0 || season > 100) {
+        return { ok: false, error: "Unknown season" };
+      }
+      const episodes = [
+        ...new Set((Array.isArray(args.episodes) ? args.episodes : []).map(Number)),
+      ]
+        .filter((n) => Number.isInteger(n) && n > 0 && n < 1000)
+        .sort((a, b) => a - b);
+      if (!episodes.length) return { ok: false, error: "No episodes selected" };
+
+      const seriesName = sanitizeName(args.seriesName || args.title || "Series");
+      const dir = mediaFolder(downloadPath, { mediaType: "tv", seriesName, season });
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+      } catch {
+        return { ok: false, error: "The download folder could not be created" };
+      }
+
+      const job = {
+        id: crypto.randomUUID(),
+        cancelled: false,
+        resolver,
+        args: {
+          sourceId,
+          tmdbId: String(args.tmdbId ?? "").replace(/\D/g, "").slice(0, 12),
+          imdbId: /^tt\d{6,10}$/.test(String(args.imdbId ?? "")) ? String(args.imdbId) : "",
+          title: args.title || seriesName,
+          originalTitle: args.originalTitle || args.title || seriesName,
+          altTitles: Array.isArray(args.altTitles) ? args.altTitles.slice(0, 6) : [],
+          year: args.year ?? null,
+          season,
+          quality: args.quality ?? null,
+          subtitles: args.subtitles !== false,
+          subtitleLang: args.subtitleLang || "ar",
+          originalAudioOnly: args.originalAudioOnly !== false,
+        },
+        items: [],
+      };
+
+      for (const episode of episodes) {
+        const name = `${seriesName} S${String(season).padStart(2, "0")} E${String(episode).padStart(2, "0")}`;
+        const entry = {
+          id: crypto.randomUUID(),
+          name,
+          baseName: sanitizeName(name),
+          m3u8Url: null,
+          downloadPath: dir,
+          rootPath: downloadPath,
+          filePath: null,
+          status: "queued",
+          progress: 0,
+          speed: "",
+          size: "",
+          totalFragments: 0,
+          completedFragments: 0,
+          lastMessage: "Queued",
+          startedAt: Date.now(),
+          completedAt: null,
+          mediaId: args.mediaId || null,
+          mediaType: "tv",
+          season,
+          episode,
+          posterPath: args.posterPath || null,
+          tmdbId: args.tmdbId || args.mediaId || null,
+          subtitles: [],
+          subtitlePaths: [],
+          logPath: null,
+          jobId: job.id,
+        };
+        downloads.unshift(entry);
+        job.items.push({ episode, entry });
+      }
+      saveDownloads();
+      for (const { entry } of job.items) {
+        sendProgress({
+          id: entry.id,
+          name: entry.name,
+          status: "queued",
+          progress: 0,
+          lastMessage: "Queued",
+        });
+      }
+      seasonJobs.set(job.id, job);
+      runSeasonJob(job)
+        .catch(() => {})
+        .finally(() => seasonJobs.delete(job.id));
+      return { ok: true, id: job.id, ids: job.items.map((item) => item.entry.id) };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
+
+  ipcMain.handle("cancel-season-download", (_, { id }) => {
+    const job = seasonJobs.get(id);
+    if (!job) return { ok: false, error: "not running" };
+    job.cancelled = true;
+    return { ok: true };
+  });
 
   ipcMain.handle("cancel-download", (_, { id }) => {
     const controller = activeControllers.get(id);

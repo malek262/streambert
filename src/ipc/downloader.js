@@ -71,7 +71,15 @@ function agentFor(protocol) {
  * path; `sink.handle` + `sink.start` streams into an open file at a position.
  */
 function request(url, options = {}) {
-  const { headers = {}, signal, timeout = REQUEST_TIMEOUT, range, sink, depth = 0 } = options;
+  const {
+    headers = {},
+    signal,
+    timeout = REQUEST_TIMEOUT,
+    range,
+    sink,
+    depth = 0,
+    followRedirects = true,
+  } = options;
   return new Promise((resolve, reject) => {
     let target;
     try {
@@ -105,6 +113,13 @@ function request(url, options = {}) {
       (res) => {
         const status = res.statusCode || 0;
         const location = res.headers.location;
+        // A provider that answers a redirected file with a decoy (AlooyTV)
+        // must not have that decoy written out as the episode.
+        if (status >= 300 && status < 400 && location && !followRedirects) {
+          res.resume();
+          reject(new DownloadError("The server redirected this file", "redirect"));
+          return;
+        }
         if (status >= 300 && status < 400 && location && depth < MAX_REDIRECTS) {
           res.resume();
           request(new URL(location, target).href, { ...options, depth: depth + 1 }).then(
@@ -544,7 +559,14 @@ async function downloadHls(playlist, options) {
     if (!keys.has(key.uri)) {
       keys.set(
         key.uri,
-        withRetry(() => fetchBuffer(key.uri, { headers, signal: requestSignal, maxBytes: 64 })).then(
+        withRetry(() =>
+          fetchBuffer(key.uri, {
+            headers,
+            signal: requestSignal,
+            followRedirects: options.followRedirects !== false,
+            maxBytes: 64,
+          }),
+        ).then(
           (res) => {
             if (res.body.length !== 16) {
               keys.delete(key.uri);
@@ -570,6 +592,7 @@ async function downloadHls(playlist, options) {
         {
           headers,
           signal: requestSignal,
+          followRedirects: options.followRedirects !== false,
           range: range ? `bytes=${range.offset}-${range.offset + range.length - 1}` : undefined,
         },
       ),
@@ -678,19 +701,25 @@ function totalFromRange(headers) {
 }
 
 async function downloadProgressive(probe, options) {
-  const { dir, baseName, headers, signal, concurrency, report } = options;
+  const { dir, baseName, headers, signal, concurrency, report, followRedirects = true } = options;
   const partPath = path.join(dir, `${baseName}.part`);
   const statePath = path.join(dir, `${baseName}.part.json`);
 
   // One byte decides whether the host really serves ranges.
   const head = await withRetry(() =>
-    request(probe.url, { headers, signal, range: "bytes=0-0", sink: { buffer: true, maxBytes: 16 } }),
+    request(probe.url, {
+      headers,
+      signal,
+      followRedirects,
+      range: "bytes=0-0",
+      sink: { buffer: true, maxBytes: 16 },
+    }),
   );
   const total = head.status === 206 ? totalFromRange(head.headers) : 0;
 
   if (!total) {
     const streamed = await withRetry(() =>
-      fetchToSink(probe.url, { file: partPath }, { headers, signal }),
+      fetchToSink(probe.url, { file: partPath }, { headers, signal, followRedirects }),
     );
     assertMedia(streamed, probe.url);
     report({
@@ -731,7 +760,12 @@ async function downloadProgressive(probe, options) {
         fetchToSink(
           probe.url,
           { file: partPath, start },
-          { headers, signal: mergeSignals(signal, inner), range: `bytes=${start}-${end}` },
+          {
+            headers,
+            signal: mergeSignals(signal, inner),
+            followRedirects,
+            range: `bytes=${start}-${end}`,
+          },
         ),
       );
       assertMedia(res, probe.url);
@@ -840,6 +874,7 @@ async function downloadStream(options) {
     concurrency = 8,
     ffmpeg = null,
     remux: allowRemux = true,
+    followRedirects = true,
     chunkBytes = CHUNK_BYTES,
     onProgress = () => {},
     log = () => {},
@@ -855,7 +890,12 @@ async function downloadStream(options) {
   // No Range on purpose: a partial playlist would silently lose segments. The
   // body is cut at PROBE_MAX, which is enough to recognise a playlist.
   const probe = await withRetry(() =>
-    request(url, { headers, signal, sink: { buffer: true, maxBytes: PROBE_MAX } }),
+    request(url, {
+      headers,
+      signal,
+      followRedirects,
+      sink: { buffer: true, maxBytes: PROBE_MAX },
+    }),
   );
   if (probe.status < 200 || probe.status >= 300) {
     throw new DownloadError(`HTTP ${probe.status} from ${probe.url}`, `http-${probe.status}`);
@@ -866,13 +906,25 @@ async function downloadStream(options) {
     throw new DownloadError(`${url} answered ${probe.headers["content-type"]}`, "not-media");
   }
 
-  const shared = { dir, baseName, headers, signal, concurrency, report, log, chunkBytes };
+  const shared = {
+    dir,
+    baseName,
+    headers,
+    signal,
+    concurrency,
+    report,
+    log,
+    chunkBytes,
+    followRedirects,
+  };
   let result;
   let audioPart = null;
   if (hls) {
     const { playlist, audio } = await resolveMediaPlaylist(
-      probe.truncated ? await withRetry(() => fetchBuffer(url, { headers, signal })) : probe,
-      { headers, signal },
+      probe.truncated
+        ? await withRetry(() => fetchBuffer(url, { headers, signal, followRedirects }))
+        : probe,
+      { headers, signal, followRedirects },
     );
     result = await downloadHls(playlist, shared);
     if (audio) {

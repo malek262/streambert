@@ -730,7 +730,11 @@ export default function MoviePage({
           resolvedPlayerUrlRef.current = res.playerUrl;
           setResolvedPlayerUrl(res.playerUrl);
           if (res.streamUrl) {
-            streamHeadersRef.current = { url: res.streamUrl, headers: res.headers || {} };
+            streamHeadersRef.current = {
+              url: res.streamUrl,
+              headers: res.headers || {},
+              followRedirects: res.followRedirects !== false,
+            };
             setM3u8Url(res.streamUrl);
           }
           return;
@@ -858,7 +862,11 @@ export default function MoviePage({
         resolvedPlayerUrlRef.current = res.playerUrl;
         setResolvedPlayerUrl(res.playerUrl);
         if (res.streamUrl) {
-          streamHeadersRef.current = { url: res.streamUrl, headers: res.headers || {} };
+          streamHeadersRef.current = {
+            url: res.streamUrl,
+            headers: res.headers || {},
+            followRedirects: res.followRedirects !== false,
+          };
           setM3u8Url(res.streamUrl);
         }
       }
@@ -2374,6 +2382,11 @@ export default function MoviePage({
           m3u8Url={m3u8Url}
           streamHeaders={
             streamHeadersRef.current.url === m3u8Url ? streamHeadersRef.current.headers : {}
+          }
+          followRedirects={
+            streamHeadersRef.current.url === m3u8Url
+              ? streamHeadersRef.current.followRedirects !== false
+              : true
           }
           subtitles={interceptedSubs}
           mediaName={mediaName}

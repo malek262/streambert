@@ -64,6 +64,7 @@ import PlayerSubtitleOverlay from "../components/PlayerSubtitleOverlay";
 import PlayerSubtitleMenu from "../components/PlayerSubtitleMenu";
 import useAppSubtitles from "../utils/useAppSubtitles";
 import DownloadModal from "../components/DownloadModal";
+import SeasonDownloadModal from "../components/SeasonDownloadModal";
 import TrailerModal from "../components/TrailerModal";
 import BlockedStatsModal from "../components/BlockedStatsModal";
 import { useBlockedStats } from "../utils/useBlockedStats";
@@ -370,6 +371,7 @@ export default function TVPage({
   const [loading, setLoading] = useState(true);
   const [loadingSeason, setLoadingSeason] = useState(false);
   const [showDownload, setShowDownload] = useState(false);
+  const [showSeasonDownload, setShowSeasonDownload] = useState(false);
   const [trailerKey, setTrailerKey] = useState(null);
   const [showTrailer, setShowTrailer] = useState(false);
   const credits = useCredits("tv", item.id, apiKey);
@@ -930,7 +932,11 @@ export default function TVPage({
           resolvedPlayerUrlRef.current = res.playerUrl;
           setResolvedPlayerUrl(res.playerUrl);
           if (res.streamUrl) {
-            streamHeadersRef.current = { url: res.streamUrl, headers: res.headers || {} };
+            streamHeadersRef.current = {
+              url: res.streamUrl,
+              headers: res.headers || {},
+              followRedirects: res.followRedirects !== false,
+            };
             setM3u8Url(res.streamUrl);
           }
           return;
@@ -1065,7 +1071,11 @@ export default function TVPage({
         resolvedPlayerUrlRef.current = res.playerUrl;
         setResolvedPlayerUrl(res.playerUrl);
         if (res.streamUrl) {
-          streamHeadersRef.current = { url: res.streamUrl, headers: res.headers || {} };
+          streamHeadersRef.current = {
+            url: res.streamUrl,
+            headers: res.headers || {},
+            followRedirects: res.followRedirects !== false,
+          };
           setM3u8Url(res.streamUrl);
         }
       }
@@ -3422,7 +3432,19 @@ export default function TVPage({
           )}
 
           <div className="section">
-            <div className="section-title">{t("tv.episodes.title")}</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div className="section-title">{t("tv.episodes.title")}</div>
+              {currentSeasonEpisodes.length > 0 && (
+                <button
+                  className="btn btn-ghost"
+                  style={{ fontSize: 12, padding: "4px 10px" }}
+                  onClick={() => setShowSeasonDownload(true)}
+                  title={t("seasonDownload.title")}
+                >
+                  <DownloadIcon /> {t("tv.episodes.downloadSeason")}
+                </button>
+              )}
+            </div>
             {seasons.length > 0 && (
               <div className="season-selector">
                 {seasons.map((s) => {
@@ -3612,6 +3634,19 @@ export default function TVPage({
         />
       )}
 
+      {showSeasonDownload && (
+        <SeasonDownloadModal
+          onClose={() => setShowSeasonDownload(false)}
+          item={d}
+          season={selectedSeason}
+          episodes={currentSeasonEpisodes}
+          apiKey={apiKey}
+          defaultSourceId={playerSource}
+          onNotify={onNotify}
+          onViewDownloads={() => onGoToDownloads?.()}
+        />
+      )}
+
       {showDownload && (
         <DownloadModal
           onClose={() => setShowDownload(false)}
@@ -3619,6 +3654,12 @@ export default function TVPage({
           streamHeaders={
             streamHeadersRef.current.url === m3u8Url ? streamHeadersRef.current.headers : {}
           }
+          followRedirects={
+            streamHeadersRef.current.url === m3u8Url
+              ? streamHeadersRef.current.followRedirects !== false
+              : true
+          }
+          seriesName={item.name || item.title}
           subtitles={interceptedSubs}
           mediaName={mediaName}
           downloaderFolder={downloaderFolder}

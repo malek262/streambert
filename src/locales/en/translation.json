@@ -1346,6 +1346,7 @@
     },
     "episodes": {
       "title": "Episodes",
+      "downloadSeason": "Download season",
       "more": "More",
       "releasingToday": "Releasing today",
       "daysLeft_one": "{{count}} day left",
@@ -1608,5 +1609,23 @@
     "subtitles": "Subtitles",
     "off": "Off",
     "textSize": "Text size"
+  },
+  "seasonDownload": {
+    "title": "Download season",
+    "source": "Server",
+    "quality": "Quality",
+    "qualityBest": "Best available",
+    "subtitles": "Download the Arabic subtitle when the server has one",
+    "originalAudioOnly": "Only episodes whose audio is the original one",
+    "episodesSelected": "{{count}} episodes selected",
+    "selectAll": "Select all",
+    "selectNone": "Select none",
+    "start": "Add to downloads",
+    "queued": "✓ {{count}} episodes queued",
+    "failed": "The season could not be queued",
+    "pickFolderFirst": "Choose a download folder first.",
+    "noSource": "No server can be queued.",
+    "noEpisodes": "Select at least one episode.",
+    "note": "Episodes are downloaded one after the other into a folder for this season."
   }
 }

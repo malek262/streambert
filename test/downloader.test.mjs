@@ -595,3 +595,31 @@ test("sends the headers the player used", async () => {
     assert.equal(headers.origin, "https://player.example");
   }
 });
+
+test("refuses a redirected file when the provider must not be followed", async () => {
+  const dir = await tempDir();
+  const body = mp4Body(64);
+  const server = await startServer({
+    "/decoy.mp4": serve(body, "video/mp4"),
+    "/movie.mp4": (req, res) => {
+      res.writeHead(302, { location: "/decoy.mp4" });
+      res.end();
+    },
+  });
+
+  await assert.rejects(
+    downloadStream({
+      url: `${server.url}/movie.mp4`,
+      dir,
+      baseName: "no-redirect",
+      followRedirects: false,
+    }),
+    (error) => error instanceof DownloadError && error.code === "redirect",
+  );
+  await server.close();
+
+  // The decoy was never fetched, and nothing was written as an episode.
+  assert.equal(server.count("/decoy.mp4"), 0);
+  const files = await fs.readdir(dir);
+  assert.deepEqual(files.filter((name) => !name.endsWith(".part")), []);
+});

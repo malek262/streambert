@@ -56,7 +56,33 @@ async function main() {
     show: false,
     webPreferences: { preload: path.resolve("preload.js"), contextIsolation: true },
   });
-  downloadsIpc.register(() => win);
+  // The season queue resolves in the main process; the stub stands in for a
+  // provider so the queue can be exercised without a site.
+  const resolvedEpisodes = [];
+  downloadsIpc.register(() => win, {
+    resolvers: {
+      arabic: async (args) => {
+        resolvedEpisodes.push(args.episode);
+        if (args.episode === 4) return { ok: false, error: "No stream" };
+        return {
+          ok: true,
+          url: `${server.url}/playlist.m3u8`,
+          headers: { Referer: "https://provider.test/" },
+          kind: "m3u8",
+        };
+      },
+      embedwave: async (args) => ({
+        ok: true,
+        source: {
+          url: `${server.url}/playlist.m3u8`,
+          headers: {},
+          audio: args.episode === 2 ? ["dub"] : ["original"],
+        },
+        qualities: [],
+        subtitles: [{ url: `${server.url}/arabic.srt`, lang: "ar", label: "Arabic" }],
+      }),
+    },
+  });
 
   const page = path.join(workDir, "page.html");
   fs.writeFileSync(page, "<!doctype html><html><body>smoke</body></html>");
@@ -147,6 +173,94 @@ async function main() {
   console.log(
     `download smoke: ${path.basename(entry.filePath)} ${size} bytes, subtitle ${path.basename(subtitles[0].path)}, ${outcome.events} progress events`,
   );
+
+  // ── season queue ───────────────────────────────────────────────────────────
+  const season = await win.webContents.executeJavaScript(`(async () => {
+    const started = await window.electron.startSeasonDownload({
+      sourceId: "mycima",
+      resolver: "arabic",
+      tmdbId: 42,
+      title: "Smoke Series",
+      season: 1,
+      episodes: [3, 1, 2, 4],
+      downloadPath: ${JSON.stringify(dir)},
+    });
+    if (!started.ok) return { started };
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      const list = await window.electron.getDownloads();
+      const entries = started.ids.map((id) => list.find((item) => item.id === id));
+      if (entries.every((entry) => entry && entry.status !== "queued" && entry.status !== "downloading")) {
+        return { started, entries };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    return { started, timeout: true };
+  })()`);
+
+  if (!season.started?.ok) return fail("The season was not queued");
+  if (season.timeout) return fail("The season never finished");
+  const byEpisode = new Map(season.entries.map((entry) => [entry.episode, entry]));
+  for (const episode of [1, 2, 3]) {
+    const entry = byEpisode.get(episode);
+    if (entry.status !== "completed") return fail(`Episode ${episode} ended as ${entry.status}: ${entry.lastMessage}`);
+    if (!entry.filePath || !fs.existsSync(entry.filePath)) return fail(`Episode ${episode} has no file`);
+    const expectedDir = path.join(dir, "Smoke Series", "Season 01");
+    if (path.dirname(entry.filePath) !== expectedDir) {
+      return fail(`Episode ${episode} landed in ${path.dirname(entry.filePath)}`);
+    }
+  }
+  // One after the other: an episode starts only when the previous one is done.
+  const order = [1, 2, 3].map((episode) => byEpisode.get(episode));
+  for (let index = 1; index < order.length; index += 1) {
+    if (order[index].startedAt < order[index - 1].completedAt - 5) {
+      return fail(`Episode ${order[index].episode} started before the previous one finished`);
+    }
+  }
+  // An episode the provider cannot serve is reported, not retried forever.
+  const failed = byEpisode.get(4);
+  if (failed.status !== "error" || !/No stream/.test(failed.lastMessage)) {
+    return fail(`The unresolvable episode ended as ${failed.status}: ${failed.lastMessage}`);
+  }
+  if (resolvedEpisodes.join(",") !== "1,2,3,4") {
+    return fail(`Episodes were not resolved in order: ${resolvedEpisodes.join(",")}`);
+  }
+
+  // A foreign server that cannot confirm the original audio is skipped.
+  const foreign = await win.webContents.executeJavaScript(`(async () => {
+    const started = await window.electron.startSeasonDownload({
+      sourceId: "embedwaveNative",
+      resolver: "embedwave",
+      tmdbId: 42,
+      title: "Smoke Series",
+      season: 2,
+      episodes: [1, 2],
+      downloadPath: ${JSON.stringify(dir)},
+      originalAudioOnly: true,
+    });
+    if (!started.ok) return { started };
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      const list = await window.electron.getDownloads();
+      const entries = started.ids.map((id) => list.find((item) => item.id === id));
+      if (entries.every((entry) => entry && entry.status !== "queued" && entry.status !== "downloading")) {
+        return { started, entries };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    return { started, timeout: true };
+  })()`);
+
+  if (!foreign.started?.ok || foreign.timeout) return fail("The foreign season did not finish");
+  const foreignByEpisode = new Map(foreign.entries.map((entry) => [entry.episode, entry]));
+  if (foreignByEpisode.get(1).status !== "completed") {
+    return fail(`The original-audio episode ended as ${foreignByEpisode.get(1).status}`);
+  }
+  if (foreignByEpisode.get(2).status !== "error" || !/original/.test(foreignByEpisode.get(2).lastMessage)) {
+    return fail(`The dubbed episode ended as ${foreignByEpisode.get(2).status}: ${foreignByEpisode.get(2).lastMessage}`);
+  }
+
+  console.log("season smoke: 3 episodes in Smoke Series/Season 01, one refused, one dubbed skipped");
   app.exit(0);
 }
 
