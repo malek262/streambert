@@ -888,7 +888,11 @@
     "noProgressTrackingTitle": "No automatic progress tracking for this source",
     "noTracking": "⚠ no tracking",
     "markProgress": "Mark progress:",
-    "downloadTitle": "Download this film without playing it"
+    "downloadTitle": "Download this film without playing it",
+    "errors": {
+      "tokenExpired": "This server's token has expired. Every server of this page was tried.",
+      "webviewNoStream": "This server's player could not be read. Try another server or source."
+    }
   },
   "home": {
     "pauseSlides": "Pause slideshow",
@@ -1308,7 +1312,9 @@
       "generic": "Error",
       "trySourceOrDub": "Try a different source, or switch sub/dub.",
       "resolveIdFailed": "Could not resolve the {{idLabel}} for this title",
-      "errorTrySource": "{{error}}. Try a different source."
+      "errorTrySource": "{{error}}. Try a different source.",
+      "tokenExpired": "This server's token has expired. Every server of this page was tried.",
+      "webviewNoStream": "This server's player could not be read. Try another server or source."
     },
     "popout": {
       "playing": "Playing in pop-out window",

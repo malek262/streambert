@@ -836,6 +836,42 @@ function runFfmpeg(bin, args) {
   });
 }
 
+/** Free bytes on the volume that holds `dir`. */
+function freeBytes(dir) {
+  try {
+    const stat = fs.statfsSync(dir);
+    return Number(stat.bavail) * Number(stat.bsize);
+  } catch {
+    return Infinity; // the platform cannot tell: do not block the download
+  }
+}
+
+/** A finished MP4: its boxes walk to a moov, and no box runs past the file. */
+async function isFinishedMp4(file) {
+  let handle;
+  try {
+    handle = await fsp.open(file, "r");
+    const { size } = await handle.stat();
+    const header = Buffer.alloc(16);
+    let offset = 0;
+    while (offset + 8 <= size) {
+      const { bytesRead } = await handle.read(header, 0, 16, offset);
+      if (bytesRead < 8) return false;
+      let boxSize = header.readUInt32BE(0);
+      const type = header.toString("latin1", 4, 8);
+      if (boxSize === 1) boxSize = Number(header.readBigUInt64BE(8));
+      if (boxSize < 8 || offset + boxSize > size) return false;
+      if (type === "moov") return true;
+      offset += boxSize;
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
 /** Copies one input into MP4, or joins a video and an audio input. */
 function remux(bin, inputs, to) {
   const args = ["-y", "-loglevel", "error"];
@@ -885,6 +921,15 @@ async function downloadStream(options) {
   }
   if (!dir || !baseName) throw new DownloadError("Missing output directory or name", "bad-args");
   await fsp.mkdir(dir, { recursive: true });
+  // A season is several gigabytes; a full disk would leave a half-written file
+  // and a broken remux behind.
+  const MIN_FREE = 512 * 1024 * 1024;
+  if (freeBytes(dir) < MIN_FREE) {
+    throw new DownloadError(
+      "Not enough disk space left in the download folder",
+      "no-space",
+    );
+  }
 
   const report = createReporter(onProgress);
   // No Range on purpose: a partial playlist would silently lose segments. The
@@ -950,17 +995,34 @@ async function downloadStream(options) {
   let remuxed = false;
   if ((container === "ts" || audioPart) && allowRemux) {
     const bin = await findFfmpeg(ffmpeg);
-    if (bin) {
+    // The remux writes a second copy: without the room for it the transport
+    // stream is kept, which plays as it is.
+    const partBytes = fs.statSync(result.partPath).size;
+    const room = freeBytes(dir) > partBytes * 1.1 + 64 * 1024 * 1024;
+    if (bin && !room) {
+      log("Not enough disk space to convert to MP4: the transport stream was kept.");
+    } else if (bin) {
       const target = path.join(dir, `${baseName}.mp4`);
-      const outcome = await remux(bin, audioPart ? [result.partPath, audioPart] : [result.partPath], target);
-      if (outcome.ok && fs.existsSync(target) && fs.statSync(target).size > 0) {
+      const pending = path.join(dir, `${baseName}.remux.mp4`);
+      const outcome = await remux(
+        bin,
+        audioPart ? [result.partPath, audioPart] : [result.partPath],
+        pending,
+      );
+      const finished = outcome.ok && (await isFinishedMp4(pending));
+      if (finished) {
         await fsp.rm(result.partPath, { force: true });
         if (audioPart) await fsp.rm(audioPart, { force: true });
         audioPart = null;
+        await fsp.rm(target, { force: true });
+        await fsp.rename(pending, target);
         filePath = target;
         remuxed = true;
       } else {
-        log(`Remux failed, keeping the download as it is: ${outcome.error || "ffmpeg error"}`);
+        // A half-written MP4 has no moov atom and plays in no player: it must
+        // never be left next to the good file.
+        await fsp.rm(pending, { force: true });
+        log(`Remux failed, keeping the download as it is: ${outcome.error || "unfinished MP4"}`);
       }
     } else if (!audioPart) {
       log("ffmpeg is not available: the transport stream was kept as .ts.");

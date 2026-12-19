@@ -623,3 +623,35 @@ test("refuses a redirected file when the provider must not be followed", async (
   const files = await fs.readdir(dir);
   assert.deepEqual(files.filter((name) => !name.endsWith(".part")), []);
 });
+
+test("a remux that leaves an unfinished MP4 keeps the transport stream only", async () => {
+  const dir = await tempDir();
+  const parts = [segment(1), segment(2)];
+  const playlist = mediaPlaylist(parts.map((_, index) => ["#EXTINF:9.9,", `s${index}.ts`]).flat());
+  const server = await startServer({
+    "/playlist.m3u8": (req, res) => {
+      const body = Buffer.from(playlist);
+      res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl", "content-length": body.length });
+      res.end(body);
+    },
+    "/s0.ts": serve(parts[0]),
+    "/s1.ts": serve(parts[1]),
+  });
+  // A converter that writes part of the output and then fails, like ffmpeg on
+  // a full disk.
+  const fake = path.join(dir, "fake-ffmpeg");
+  await fs.writeFile(fake, "#!/bin/sh\nfor last; do :; done\nprintf 'partial' > \"$last\"\nexit 1\n");
+  await fs.chmod(fake, 0o755);
+
+  const result = await downloadStream({
+    url: `${server.url}/playlist.m3u8`,
+    dir,
+    baseName: "unfinished",
+    ffmpeg: fake,
+  });
+  await server.close();
+
+  assert.equal(result.container, "ts");
+  const files = (await fs.readdir(dir)).filter((name) => !name.startsWith("fake-ffmpeg"));
+  assert.deepEqual(files.sort(), ["unfinished.ts"]);
+});

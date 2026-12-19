@@ -161,6 +161,10 @@ export default function MoviePage({
   const [m3u8Url, setM3u8Url] = useState(null);
   // The headers the resolved stream needs; a download without them is refused.
   const streamHeadersRef = useRef({ url: null, headers: {} });
+  // The servers one FaselHD page offers, and the one being tried.
+  const webviewServersRef = useRef([]);
+  const webviewServerRef = useRef(0);
+  const webviewRetriedRef = useRef(false);
   const [interceptedSubs, setInterceptedSubs] = useState([]);
   const [playerSource, setPlayerSource] = useState(
     () => storage.get("playerSource") || NON_ANIME_DEFAULT_SOURCE,
@@ -736,6 +740,9 @@ export default function MoviePage({
           if (res.kind === "webview") {
             // FaselHD: load its obfuscated player page, then read the JW config
             pendingWebviewHookRef.current = true;
+            webviewServersRef.current = res.servers?.length ? res.servers : [res.url];
+            webviewServerRef.current = 0;
+            webviewRetriedRef.current = false;
             resolvedPlayerUrlRef.current = res.url;
             setResolvedPlayerUrl(res.url);
             return;
@@ -882,7 +889,35 @@ export default function MoviePage({
           };
           setM3u8Url(res.streamUrl);
         }
+        return;
       }
+      // An expired token usually means the page came from the site's cache:
+      // one fresh resolve replaces it. Only then does the next server take over.
+      if (res.error === "token-expired" && !webviewRetriedRef.current) {
+        webviewRetriedRef.current = true;
+        resolvedPlayerUrlRef.current = null;
+        setResolvedPlayerUrl(null);
+        resolvingUrlRef.current = false;
+        setResolvingUrl(false);
+        setResolveError(null);
+        setPickNonce((n) => n + 1);
+        return;
+      }
+      // This server cannot play (its token expired, or it has no readable
+      // config): the page's next server takes over.
+      const next = webviewServersRef.current[webviewServerRef.current + 1];
+      if (next) {
+        webviewServerRef.current += 1;
+        pendingWebviewHookRef.current = true;
+        resolvedPlayerUrlRef.current = next;
+        setResolvedPlayerUrl(next);
+        return;
+      }
+      setResolveError(
+        res.error === "token-expired"
+          ? t("tv.errors.tokenExpired")
+          : t("tv.errors.webviewNoStream"),
+      );
     }, 1500);
     return () => {
       cancelled = true;

@@ -1312,6 +1312,21 @@ function createLayer(options = {}) {
    * The host answers 429 after a burst of searches and recovers in seconds; a
    * page that is rate-limited must not look like a title that is not there.
    */
+  /**
+   * The site serves its episode pages from a cache, and the player token in a
+   * cached page has already expired ("Token Expired" on a black player). A
+   * unique query makes the edge answer with a page that carries a live token.
+   */
+  function freshPage(url) {
+    try {
+      const parsed = new URL(url);
+      parsed.searchParams.set("_cb", String(Date.now()));
+      return parsed.href;
+    } catch {
+      return url;
+    }
+  }
+
   async function faselGetText(ctx, url) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -1440,13 +1455,16 @@ function createLayer(options = {}) {
       }
 
       ctx.report("stream");
-      const pageHtml = await faselGetText(ctx, pageUrl);
+      const pageHtml = await faselGetText(ctx, freshPage(pageUrl));
       const players = mods.parseFaselPlayerUrls(pageHtml, ctx.base);
       if (!players.length) return null;
 
       return {
         kind: "webview",
         url: players[0],
+        // The page offers several servers; one whose token has expired is
+        // replaced by the next one instead of leaving a black player.
+        servers: players,
         headers: {},
         followRedirects: true,
         matched: { title: entry.title, url: pageUrl },

@@ -62,6 +62,7 @@ export async function resolveArabicFlow(args, { startTime = 0, isCurrent = null 
       ok: true,
       kind: "webview",
       url: res.url,
+      servers: Array.isArray(res.servers) && res.servers.length ? res.servers : [res.url],
       pageUrl: res.pageUrl || res.matched?.url || null,
       matched: res.matched || null,
     };
@@ -190,7 +191,8 @@ async function startLocalPlayer({
  */
 export async function resolveWebviewStream(webview, { startTime = 0, timeoutMs = 20000 } = {}) {
   const file = await extractJwFile(webview, { timeoutMs });
-  if (!file) return { ok: false, error: "Could not read the player config" };
+  if (file === EXPIRED) return { ok: false, error: "token-expired" };
+  if (!file) return { ok: false, error: "no-config" };
   return startLocalPlayer({
     url: file,
     kind: /\.m3u8(\?|$)/i.test(file) ? "m3u8" : "mp4",
@@ -202,10 +204,17 @@ export async function resolveWebviewStream(webview, { startTime = 0, timeoutMs =
   });
 }
 
+/** The player page answered that its token is no longer valid. */
+export const EXPIRED = "__expired__";
+
 // Reads the configured source from a JW Player instance. `preload: "none"`
 // means no m3u8 request is ever made, so request interception cannot work.
 const JW_EXTRACT_JS = `(() => {
   try {
+    // The provider draws its own notice in black on a black player, so it is
+    // read here instead of being left for the viewer to find.
+    const text = (document.body && document.body.innerText) || "";
+    if (/token\\s*expired|انتهت\\s*الصلاحية|صلاحية\\s*التوكن/i.test(text)) return "__expired__";
     const jw = window.jwplayer;
     if (typeof jw !== "function") return null;
     const player = jw();
@@ -232,6 +241,7 @@ export async function extractJwFile(webview, { timeoutMs = 20000, intervalMs = 5
   while (Date.now() < deadline) {
     try {
       const file = await webview.executeJavaScript(JW_EXTRACT_JS);
+      if (file === EXPIRED) return EXPIRED;
       if (typeof file === "string" && /^https?:\/\//i.test(file)) return file;
     } catch {
       // guest not ready yet
