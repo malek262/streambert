@@ -16,6 +16,7 @@
 const defaultHttp = require("./arabicHttp");
 const { SEEDS, createDomainResolver, isHostFailure } = require("./arabicDomains");
 const { createCache } = require("./arabicCache");
+const { createMemo } = require("./arabicMemo");
 
 // Pure helpers are CommonJS and live next to this file: everything the main
 // process loads at runtime must stay inside the packaged roots (src/ipc/**),
@@ -85,6 +86,24 @@ function createLayer(options = {}) {
     createDomainResolver({ request: http.request, now, store: domainStore, log });
   const lastSearchAt = new Map();
 
+  // ── Session cache ──────────────────────────────────────────────────────────
+  // Everything a resolve does before it opens the episode's own watch page is
+  // the same for the next episode of the same series, so it is kept for the
+  // session: the search answers, the series page with its season list, and the
+  // episode list of a season. `options.memo === false` turns it off.
+  const memoOn = options.memo !== false;
+  const SEARCH_TTL = 30 * 60 * 1000;
+  const searchMemo = createMemo({ ttl: SEARCH_TTL, max: 400 });
+  const pageMemo = createMemo({ ttl: SEARCH_TTL, max: 40 });
+  const episodesMemo = createMemo({ ttl: SEARCH_TTL, max: 200 });
+  // The candidates one title search returns. Keyed by the bare title, the type
+  // and the season, so the next episode of the same series is served from here
+  // and only its own watch page is fetched.
+  const poolMemo = createMemo({ ttl: SEARCH_TTL, max: 200 });
+  /** Run `fn` under `key`, or return the cached answer when caching is on. */
+  const remember = (memo, key, fn, options2) =>
+    memoOn ? memo.wrap(key, fn, options2) : fn();
+
   // ── Per-run context ────────────────────────────────────────────────────────
 
   function wrapHttp(ctx) {
@@ -139,6 +158,9 @@ function createLayer(options = {}) {
       userPicked: context.userPicked || null,
       pickedUrl: null,
       alternates: [],
+      // Set when this pass answered from the cached candidate pool.
+      poolKey: null,
+      usePool: true,
       cache,
       domains,
       now,
@@ -292,12 +314,38 @@ function createLayer(options = {}) {
   }
 
   /**
+   * The candidates for one title, cached for the session: the next episode of a
+   * series must not search the site again. A pass that answers from the pool and
+   * still finds nothing drops it and searches again (see `runPass`).
+   */
+  async function searchCandidates(ctx, args, search, { concurrency = 3 } = {}) {
+    const queries = args.queries || [];
+    const bare = (args.bareQueries?.length ? args.bareQueries : queries)
+      .map((query) => String(query ?? "").trim())
+      .filter(Boolean);
+    const key = `pool:${ctx.sourceId}:${ctx.base}:${args.type ?? ""}:${args.year ?? ""}:${
+      args.type === "tv" ? (args.season ?? "") : ""
+    }:${bare.join("|")}`;
+    if (memoOn && ctx.usePool !== false) {
+      const hit = poolMemo.get(key);
+      if (hit) {
+        ctx.poolKey = key;
+        log(`${ctx.sourceId}: ${hit.length} candidates from the session cache`);
+        return hit;
+      }
+    }
+    const hits = await searchAll(queries, search, { concurrency, ctx });
+    if (memoOn) poolMemo.set(key, hits);
+    return hits;
+  }
+
+  /**
    * Run *every* query and merge the results.
    * Stopping at the first query with hits hides the right answer: relevance
    * search on these sites is newest-first, so the bare title often returns only
    * unrelated posts while a qualified query returns the exact episode.
    */
-  async function searchAll(queries, search, { concurrency = 3 } = {}) {
+  async function searchAll(queries, search, { concurrency = 3, ctx = null } = {}) {
     const list = [
       ...new Set((queries || []).map((query) => String(query ?? "").trim()).filter(Boolean)),
     ];
@@ -310,7 +358,12 @@ function createLayer(options = {}) {
         const query = list[next];
         next += 1;
         try {
-          const hits = (await search(query)) || [];
+          // One answer per provider, host and query: the next episode of the
+          // same series must not search the site again.
+          const hits =
+            (await remember(searchMemo, `search:${ctx?.sourceId}:${ctx?.base}:${query}`, () =>
+              search(query),
+            )) || [];
           log(`search "${query}" → ${hits.length} hits`);
           out.push(...hits);
         } catch (error) {
@@ -382,8 +435,10 @@ function createLayer(options = {}) {
     const entryId = idFromCinemanaUrl(entry.url);
     if (!entryId) return null;
 
-    const html = await ctx.http.getText(`${ctx.base}/watch=${entryId}/`, { jar: ctx.jar });
-    const index = mods.parseCinemanaSeasons(html);
+    const index = await remember(pageMemo, `cinemana:index:${ctx.base}:${entryId}`, async () => {
+      const html = await ctx.http.getText(`${ctx.base}/watch=${entryId}/`, { jar: ctx.jar });
+      return mods.parseCinemanaSeasons(html);
+    });
     const seasonEntry = index.seasons.find((s) => s.number === season);
     if (seasonEntry) {
       const episodes = index.episodes[seasonEntry.id] || [];
@@ -476,7 +531,7 @@ function createLayer(options = {}) {
       ctx.report("search");
       const candidates = args.candidate?.url
         ? [args.candidate]
-        : await searchAll(queries, search);
+        : await searchCandidates(ctx, args, search);
       if (!candidates.length) return null;
       const all = mods.dedupeCandidates(candidates);
 
@@ -658,7 +713,7 @@ function createLayer(options = {}) {
         // `/search?q=` answers in ~1.5 s with ~45 KB; the sitemap index is a
         // multi-megabyte download, so it is only paid for when the search
         // cannot offer the wanted type or season.
-        candidates = await searchAll(queries, search, { concurrency: 2 });
+        candidates = await searchCandidates(ctx, args, search, { concurrency: 2 });
         if (!akwamHasCandidate(candidates, type, season)) {
           log("akwam: search has no usable entry → sitemap index");
           candidates = [...candidates, ...(await akwamIndexCandidates(ctx, type))];
@@ -791,7 +846,7 @@ function createLayer(options = {}) {
       ctx.report("search");
       const candidates = args.candidate?.url
         ? [args.candidate]
-        : await searchAll(queries, search);
+        : await searchCandidates(ctx, args, search);
       if (!candidates.length) return null;
       const all = mods.dedupeCandidates(candidates);
 
@@ -891,43 +946,61 @@ function createLayer(options = {}) {
   const streamKind = (url) => (/\.m3u8(\?|$)/i.test(url) ? "m3u8" : "mp4");
 
   /**
+   * The series page, already parsed: its season list, the episodes it renders
+   * itself and the theme's AJAX endpoint. Cached for the session, so the next
+   * episode of the same series reads it without a request.
+   */
+  async function seriesPage(ctx, url) {
+    return remember(pageMemo, `series:${ctx.sourceId}:${url}`, async () => {
+      const html = await ctx.http.getText(url, {
+        jar: ctx.jar,
+        headers: siteHeaders(ctx),
+      });
+      return {
+        url,
+        seasons: mods.parseWecimaSeasons(html, ctx.base),
+        ownEpisodes: mods.parseWecimaEpisodes(html, ctx.base),
+        ajax: mods.parseAjaxtConfig(html),
+      };
+    });
+  }
+
+  /**
    * The episode list of one season: the block the page renders itself when that
    * season is the active one, otherwise the theme's AJAX endpoint.
    */
-  async function seasonEpisodes(ctx, html, base, seasonBlock) {
-    if (seasonBlock?.active) {
-      const own = mods.parseWecimaEpisodes(html, base);
-      if (own.length) return own;
-    }
-    const config = mods.parseAjaxtConfig(html);
-    if (config && seasonBlock?.id) {
-      const res = await ctx.http.postForm(
-        `${config.ajaxBase}Single/Episodes.php`,
-        { season: seasonBlock.id, post_id: config.postId },
-        {
-          jar: ctx.jar,
-          headers: siteHeaders(ctx, {
-            Origin: ctx.base,
-            "X-Requested-With": "XMLHttpRequest",
-            Accept: "text/html, */*; q=0.01",
-          }),
+  async function seasonEpisodes(ctx, page, seasonBlock) {
+    if (seasonBlock?.active && page.ownEpisodes.length) return page.ownEpisodes;
+    if (page.ajax && seasonBlock?.id) {
+      const episodes = await remember(
+        episodesMemo,
+        `episodes:${ctx.sourceId}:${page.url}:${seasonBlock.id}`,
+        async () => {
+          const res = await ctx.http.postForm(
+            `${page.ajax.ajaxBase}Single/Episodes.php`,
+            { season: seasonBlock.id, post_id: page.ajax.postId },
+            {
+              jar: ctx.jar,
+              headers: siteHeaders(ctx, {
+                Origin: ctx.base,
+                "X-Requested-With": "XMLHttpRequest",
+                Accept: "text/html, */*; q=0.01",
+              }),
+            },
+          );
+          if (res.status < 200 || res.status >= 300) return [];
+          return mods.parseWecimaEpisodes(res.body, ctx.base);
         },
       );
-      if (res.status >= 200 && res.status < 300) {
-        const episodes = mods.parseWecimaEpisodes(res.body, base);
-        if (episodes.length) return episodes;
-      }
+      if (episodes.length) return episodes;
     }
-    return mods.parseWecimaEpisodes(html, base);
+    return page.ownEpisodes;
   }
 
   /** The URL of one episode, reached through the series' own season list. */
   async function seriesEpisodeUrl(ctx, entry, season, episode) {
-    const html = await ctx.http.getText(entry.url, {
-      jar: ctx.jar,
-      headers: siteHeaders(ctx),
-    });
-    const seasons = mods.parseWecimaSeasons(html, ctx.base);
+    const page = await seriesPage(ctx, entry.url);
+    const seasons = page.seasons;
     const wanted = pickSeason(seasons, season);
     if (!wanted) {
       log(
@@ -935,7 +1008,7 @@ function createLayer(options = {}) {
       );
       return null;
     }
-    const episodes = await seasonEpisodes(ctx, html, ctx.base, wanted);
+    const episodes = await seasonEpisodes(ctx, page, wanted);
     const hit = (episodes || []).find((item) => Number(item.number) === Number(episode));
     if (!hit) {
       log(
@@ -1059,12 +1132,16 @@ function createLayer(options = {}) {
 
     return withBase("wecima", ctx, async () => {
       ctx.report("search");
-      const home = await ctx.http.getText(`${ctx.base}/`, {
-        jar: ctx.jar,
-        headers: siteHeaders(ctx),
+      // The nonce lives on the home page; it is the same for every episode.
+      const config = await remember(pageMemo, `wecima:nonce:${ctx.base}`, async () => {
+        const home = await ctx.http.getText(`${ctx.base}/`, {
+          jar: ctx.jar,
+          headers: siteHeaders(ctx),
+        });
+        const parsed = mods.parseWecimaNonce(home);
+        if (!parsed) throw new Error("wecima search endpoint not found");
+        return parsed;
       });
-      const config = mods.parseWecimaNonce(home);
-      if (!config) throw new Error("wecima search endpoint not found");
 
       // The live search is AND-style (a season-qualified query returns nothing)
       // and caps at 8 items, so it only ever receives the bare titles.
@@ -1098,7 +1175,7 @@ function createLayer(options = {}) {
 
       const candidates = args.candidate?.url
         ? [args.candidate]
-        : await searchAll(bare, search);
+        : await searchCandidates(ctx, { ...args, queries: bare }, search);
       if (!candidates.length) return null;
       const all = mods.dedupeCandidates(candidates);
 
@@ -1165,7 +1242,7 @@ function createLayer(options = {}) {
       ctx.report("search");
       const candidates = args.candidate?.url
         ? [args.candidate]
-        : await searchAll(queries, search);
+        : await searchCandidates(ctx, args, search);
       if (!candidates.length) return null;
       const all = mods.dedupeCandidates(candidates);
 
@@ -1321,7 +1398,7 @@ function createLayer(options = {}) {
       ctx.report("search");
       const candidates = args.candidate?.url
         ? [args.candidate]
-        : await searchAll(queries, search, { concurrency: 1 });
+        : await searchCandidates(ctx, args, search, { concurrency: 1 });
       if (!candidates.length) return null;
       const all = mods.dedupeCandidates(candidates);
 
@@ -1419,7 +1496,7 @@ function createLayer(options = {}) {
       const search = await wordpressSearch(ctx, mods.parseLodynetSearchPage, LODYNET_PAGES);
       const candidates = args.candidate?.url
         ? [args.candidate]
-        : await searchAll(queries, search);
+        : await searchCandidates(ctx, args, search);
       if (!candidates.length) return null;
       const all = mods.dedupeCandidates(candidates);
 
@@ -1560,7 +1637,7 @@ function createLayer(options = {}) {
       };
       const candidates = args.candidate?.url
         ? [args.candidate]
-        : await searchAll(queries, search);
+        : await searchCandidates(ctx, args, search);
       if (!candidates.length) return null;
       const all = mods.dedupeCandidates(candidates);
 
@@ -1596,10 +1673,14 @@ function createLayer(options = {}) {
 
       ctx.report("episodes");
       let pageUrl = entry.url;
-      const entryHtml = await ctx.http.getText(entry.url, {
-        jar: ctx.jar,
-        headers: { Referer: `${ctx.base}/` },
-      });
+      // The entry page lists the episodes; it is the same for every episode of
+      // the series, so it is read once per session.
+      const entryHtml = await remember(pageMemo, `shahid4u:entry:${entry.url}`, () =>
+        ctx.http.getText(entry.url, {
+          jar: ctx.jar,
+          headers: { Referer: `${ctx.base}/` },
+        }),
+      );
       if (type === "tv") {
         const parts = mods.parseTitleParts(entry.title, entry.url);
         const contradicts =
@@ -1623,10 +1704,12 @@ function createLayer(options = {}) {
       const pageHtml =
         pageUrl === entry.url
           ? entryHtml
-          : await ctx.http.getText(pageUrl, {
-              jar: ctx.jar,
-              headers: { Referer: `${ctx.base}/` },
-            });
+          : await remember(pageMemo, `shahid4u:page:${pageUrl}`, () =>
+              ctx.http.getText(pageUrl, {
+                jar: ctx.jar,
+                headers: { Referer: `${ctx.base}/` },
+              }),
+            );
       const watchUrl = /\/watch\//.test(pageUrl)
         ? pageUrl
         : mods.parseShahidWatchLink(pageHtml, ctx.base);
@@ -1895,10 +1978,11 @@ function createLayer(options = {}) {
     ).size;
 
     /** One pass: resolve, verify, and retry the provider's own alternates. */
-    const runPass = async (passQueries, passBare) => {
+    const runPass = async (passQueries, passBare, { usePool = true } = {}) => {
       const ctx = createContext(context, sourceId);
       ctx.userPicked = args?.candidate?.url || null;
       ctx.primaryQueries = primaryCount;
+      ctx.usePool = usePool;
 
       let result = await resolver({ ...args, queries: passQueries, bareQueries: passBare }, ctx);
       const tried = new Set();
@@ -1931,6 +2015,14 @@ function createLayer(options = {}) {
           ctx,
         );
         if (result && !result.needsPicker) sawStream = true;
+      }
+
+      // Candidates kept from an earlier episode that lead nowhere are dropped
+      // and searched again, once.
+      if (ctx.poolKey && usePool) {
+        poolMemo.remove(ctx.poolKey);
+        log(`${sourceId}: cached candidates led nowhere, searching again`);
+        return runPass(passQueries, passBare, { usePool: false });
       }
 
       return { ok: false, error: "No playable stream found", sawStream };

@@ -795,6 +795,135 @@ test("Mycima searches through POST /filtering/, lists the season over AJAX and r
   assert.ok(http.calls.some((call) => call.url === `${ajaxBase}Single/Episodes.php`));
 });
 
+test("the next episode of a series reuses the search, the series page and its season", async () => {
+  const base = "https://mycima.directory";
+  const series = `${base}/مسلسل-باب-الحارة-13/`;
+  const episode1 = `${base}/مسلسل-باب-الحارة-13-الحلقة-1/`;
+  const episode2 = `${base}/مسلسل-باب-الحارة-13-الحلقة-2/`;
+  const ajaxBase = `${base}/wp-content/themes/mycima/Ajaxt/`;
+  const http = stubHttp((url, opts) => {
+    if (url === `${base}/filtering/`) {
+      return {
+        body: `<div class="BlocksHolder" id="MainFiltar">
+          <div class="GridItem"><div class="Thumb--GridItem">
+            <a href="${series}" title="مسلسل باب الحارة 13"><strong>مسلسل باب الحارة 13</strong></a>
+          </div></div>
+        </div>`,
+      };
+    }
+    if (url === series) {
+      return {
+        body: `<li class="active hoverable"><a class="no-ajax" data-season="121" href="/season/121">الموسم 13</a></li>
+          <script>var AjaxtURL = "${ajaxBase}"; var cfg = {post_id: '1187246'};</script>`,
+      };
+    }
+    if (url === `${ajaxBase}Single/Episodes.php`) {
+      return {
+        body: `<a href="${episode1}"><episodetitle>الحلقة 1</episodetitle></a>
+          <a href="${episode2}"><episodetitle>الحلقة 2</episodetitle></a>`,
+      };
+    }
+    if (url === episode1 || url === episode2) {
+      return { body: `<div data-watch="https://govid.live/play/=abc"></div>` };
+    }
+    if (url === "https://govid.live/play/=abc") {
+      return { body: `<iframe referrerpolicy="no-referrer" src="https://mycima.help/hidden"></iframe><iframe referrerpolicy="no-referrer" src="https://govid.live/e/1/"></iframe>` };
+    }
+    if (url === "https://govid.live/e/1/") {
+      return { body: `const videoUrl = "https://cdn.test/${url.includes("/e/1/") ? "ep" : "x"}.mp4";` };
+    }
+    if (url.startsWith("https://cdn.test/")) return { status: 206 };
+    return null;
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(base) });
+
+  const args = {
+    sourceId: "mycima",
+    type: "tv",
+    title: "باب الحارة",
+    originalTitle: "باب الحارة",
+    season: 13,
+  };
+  const first = await layer.resolveArabicSource({ ...args, episode: 1 });
+  const callsAfterFirst = http.calls.length;
+  const second = await layer.resolveArabicSource({ ...args, episode: 2 });
+
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  // The stream of the second episode is its own, and its watch page is fetched.
+  assert.ok(http.calls.some((call) => call.url === episode2));
+  // Nothing before the watch page is repeated: no search, no series page, no
+  // season request.
+  const repeated = http.calls
+    .slice(callsAfterFirst)
+    .filter(
+      (call) =>
+        call.url === `${base}/filtering/` ||
+        call.url === series ||
+        call.url === `${ajaxBase}Single/Episodes.php`,
+    );
+  assert.deepEqual(repeated, []);
+});
+
+test("candidates cached from another episode are dropped when they lead nowhere", async () => {
+  const base = "https://mycima.directory";
+  const series = `${base}/مسلسل-باب-الحارة-الموسم-13/`;
+  const episode1 = `${base}/مسلسل-باب-الحارة-الموسم-13-الحلقة-1/`;
+  const episode2 = `${base}/مسلسل-باب-الحارة-الموسم-13-الحلقة-2/`;
+  const ajaxBase = `${base}/wp-content/themes/mycima/Ajaxt/`;
+  let searchReturnsSeries = false;
+  const http = stubHttp((url) => {
+    if (url === `${base}/filtering/`) {
+      const entry = searchReturnsSeries
+        ? `<a href="${series}" title="مسلسل باب الحارة الموسم 13"><strong>مسلسل باب الحارة الموسم 13</strong></a>`
+        : `<a href="${episode1}" title="مسلسل باب الحارة الموسم 13 الحلقة 1"><strong>مسلسل باب الحارة الموسم 13 الحلقة 1</strong></a>`;
+      return { body: `<div class="BlocksHolder" id="MainFiltar"><div class="GridItem">${entry}</div></div>` };
+    }
+    if (url === series) {
+      return {
+        body: `<li class="active hoverable"><a class="no-ajax" data-season="121" href="/season/121">الموسم 13</a></li>
+          <script>var AjaxtURL = "${ajaxBase}"; var cfg = {post_id: '1187246'};</script>`,
+      };
+    }
+    if (url === `${ajaxBase}Single/Episodes.php`) {
+      return { body: `<a href="${episode2}"><episodetitle>الحلقة 2</episodetitle></a>` };
+    }
+    if (url === episode1 || url === episode2) {
+      return { body: `<div data-watch="https://govid.live/play/=abc"></div>` };
+    }
+    if (url === "https://govid.live/play/=abc") {
+      return {
+        body: `<iframe referrerpolicy="no-referrer" src="https://mycima.help/hidden"></iframe><iframe referrerpolicy="no-referrer" src="https://govid.live/e/1/"></iframe>`,
+      };
+    }
+    if (url === "https://govid.live/e/1/") return { body: `const videoUrl = "https://cdn.test/ep.mp4";` };
+    if (url.startsWith("https://cdn.test/")) return { status: 206 };
+    return null;
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(base) });
+  const args = {
+    sourceId: "mycima",
+    type: "tv",
+    title: "باب الحارة",
+    originalTitle: "باب الحارة",
+    season: 13,
+  };
+
+  assert.equal((await layer.resolveArabicSource({ ...args, episode: 1 })).ok, true);
+
+  // The site now answers with the series page: the cached episode page cannot
+  // serve episode 2, so the pool must be dropped and the search repeated.
+  searchReturnsSeries = true;
+  const searchesBefore = http.calls.filter((call) => call.url === `${base}/filtering/`).length;
+  const second = await layer.resolveArabicSource({ ...args, episode: 2 });
+
+  assert.equal(second.ok, true);
+  assert.ok(
+    http.calls.filter((call) => call.url === `${base}/filtering/`).length > searchesBefore,
+    "the search was not repeated",
+  );
+});
+
 // ── FaselHD ─────────────────────────────────────────────────────────────────
 
 test("FaselHD warms the session, throttles a 429 and uses the direct episode links", async () => {
