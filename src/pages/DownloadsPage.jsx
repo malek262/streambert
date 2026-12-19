@@ -167,7 +167,7 @@ export default function DownloadsPage({
 
   // ── Stable derived lists ──────────────────────────────────────
   const active = useMemo(
-    () => downloads.filter((d) => d.status === "downloading"),
+    () => downloads.filter((d) => d.status === "downloading" || d.status === "paused"),
     [downloads],
   );
 
@@ -175,7 +175,12 @@ export default function DownloadsPage({
     () =>
       downloads
         // A series episode is shown by its series card, not in the flat list.
-        .filter((d) => d.status !== "downloading" && !(d.mediaType === "tv" && d.season != null))
+        .filter(
+          (d) =>
+            d.status !== "downloading" &&
+            d.status !== "paused" &&
+            !(d.mediaType === "tv" && d.season != null),
+        )
         .sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0)),
     [downloads],
   );
@@ -394,6 +399,8 @@ export default function DownloadsPage({
         downloads={downloads}
         apiKey={apiKey}
         downloadPath={scanFolder}
+        onOpenSubtitles={(entry) => setSubtitleModalDl(entry)}
+        onDelete={handleDelete}
         onQueued={() => {}}
       />
 
@@ -532,6 +539,8 @@ export default function DownloadsPage({
                 key={dl.id}
                 dl={dl}
                 onDelete={() => handleDelete(dl)}
+                onPause={() => window.electron.pauseDownload({ id: dl.id })}
+                onResume={() => window.electron.resumeDownload({ id: dl.id })}
                 onSelect={
                   dl.tmdbId && dl.mediaType
                     ? () =>
@@ -699,7 +708,7 @@ export default function DownloadsPage({
 }
 
 // ── Active download card ───────────────────────────────────────────────────────
-const ActiveCard = memo(function ActiveCard({ dl, onDelete, onSelect }) {
+const ActiveCard = memo(function ActiveCard({ dl, onDelete, onSelect, onPause, onResume }) {
   const { t } = useTranslation();
   const pct = dl.progress || 0;
   return (
@@ -759,6 +768,15 @@ const ActiveCard = memo(function ActiveCard({ dl, onDelete, onSelect }) {
         </div>
         <div className="dl-card__right">
           <div className="dl-card__pct">{pct.toFixed(1)}%</div>
+          {dl.status === "paused" ? (
+            <button className="icon-btn" onClick={onResume} title={t("downloads.resume")}>
+              ▶
+            </button>
+          ) : (
+            <button className="icon-btn" onClick={onPause} title={t("downloads.pause")}>
+              ❚❚
+            </button>
+          )}
           <button className="icon-btn" onClick={onDelete}
             title={t("downloads.remove")}
           >

@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld("electron", {
     return () => ipcRenderer.removeListener("season-job-missed", h);
   },
   cancelDownload: (args) => ipcRenderer.invoke("cancel-download", args),
+  pauseDownload: (args) => ipcRenderer.invoke("pause-download", args),
+  resumeDownload: (args) => ipcRenderer.invoke("resume-download", args),
   getDownloads: () => ipcRenderer.invoke("get-downloads"),
   deleteDownload: (args) => ipcRenderer.invoke("delete-download", args),
   showInFolder: (path) => ipcRenderer.invoke("show-in-folder", path),

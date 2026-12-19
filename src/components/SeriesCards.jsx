@@ -1,8 +1,8 @@
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { tmdbFetch, imgUrl } from "../utils/api";
+import { imgUrl, tmdbFetch } from "../utils/api";
 import { sourceResolver } from "../utils/playerSources.mjs";
-import { DownloadIcon } from "./Icons";
+import { CloseIcon, DownloadIcon, SubtitlesIcon, TrashIcon } from "./Icons";
 
 const parseSize = (value) => {
   const match = String(value || "").match(/([\d.]+)\s*(GB|MB|KB|B)/i);
@@ -12,18 +12,16 @@ const parseSize = (value) => {
   return amount * { B: 1, KB: 1e3, MB: 1e6, GB: 1e9 }[unit];
 };
 
-/**
- * The series in the library, one card each: what is on disk, how big it is,
- * whether a subtitle came with it, and which episodes of a season are still
- * missing (those can be queued from here).
- */
-export default function SeriesCards({ downloads, apiKey, downloadPath, onQueued }) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(() => new Set());
-  const [picker, setPicker] = useState(null); // { key, episodes, chosen, sourceId, resolver }
-  const [note, setNote] = useState(null);
+const formatBytes = (bytes) => {
+  if (!bytes) return "—";
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(2)} GB`;
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
+  return `${Math.round(bytes / 1e3)} KB`;
+};
 
-  const series = useMemo(() => {
+/** Every series in the library, grouped from the download entries. */
+function useSeries(downloads) {
+  return useMemo(() => {
     const map = new Map();
     for (const entry of downloads) {
       if (entry.mediaType !== "tv" || entry.season == null) continue;
@@ -32,7 +30,9 @@ export default function SeriesCards({ downloads, apiKey, downloadPath, onQueued 
         map.set(key, {
           key,
           tmdbId: entry.tmdbId || entry.mediaId || null,
-          name: entry.seriesName || String(entry.name || "").replace(/\s+S\d+\s+E\d+.*$/i, ""),
+          name:
+            entry.seriesName ||
+            String(entry.name || "").replace(/\s+S\d+\s+E\d+.*$/i, ""),
           posterPath: entry.posterPath || null,
           sourceId: entry.sourceId || null,
           seasons: new Map(),
@@ -51,7 +51,6 @@ export default function SeriesCards({ downloads, apiKey, downloadPath, onQueued 
         .map(([number, entries]) => ({
           number,
           entries: [...entries].sort((a, b) => Number(a.episode) - Number(b.episode)),
-          size: entries.reduce((sum, entry) => sum + parseSize(entry.size), 0),
         }));
       const all = seasons.flatMap((season) => season.entries);
       return {
@@ -62,49 +61,58 @@ export default function SeriesCards({ downloads, apiKey, downloadPath, onQueued 
       };
     });
   }, [downloads]);
+}
 
-  const toggle = (key) =>
-    setOpen((previous) => {
-      const next = new Set(previous);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+/**
+ * The series in the library: one card each, in the same card language as the
+ * rest of the page. A card opens the series, where every episode shows its
+ * file, its size, whether a subtitle came with it, and what can still be added.
+ */
+export default function SeriesCards({
+  downloads,
+  apiKey,
+  downloadPath,
+  onOpenSubtitles,
+  onDelete,
+  onQueued,
+}) {
+  const { t } = useTranslation();
+  const series = useSeries(downloads);
+  const [openKey, setOpenKey] = useState(null);
+  const [picker, setPicker] = useState(null);
+  const [note, setNote] = useState(null);
 
-  const openPicker = useCallback(
-    async (item, season) => {
-      setNote(null);
-      if (!apiKey || !item.tmdbId) {
-        setNote(t("seriesCards.noMetadata"));
-        return;
-      }
-      try {
-        const data = await tmdbFetch(`/tv/${item.tmdbId}/season/${season}`, apiKey);
-        const have = new Set(
-          item.seasons
-            .find((entry) => entry.number === season)
-            ?.entries.filter((entry) => entry.status === "completed")
-            .map((entry) => Number(entry.episode)) || [],
-        );
-        const missing = (data?.episodes || [])
-          .map((episode) => Number(episode.episode_number))
-          .filter((number) => Number.isInteger(number) && number > 0 && !have.has(number));
-        setPicker({
-          key: `${item.key}:${season}`,
-          seriesName: item.name,
-          tmdbId: item.tmdbId,
-          mediaId: item.tmdbId,
-          season,
-          episodes: missing,
-          chosen: new Set(missing),
-          sourceId: item.sourceId || "akwam",
-        });
-      } catch (error) {
-        setNote(error?.message || t("seriesCards.noMetadata"));
-      }
-    },
-    [apiKey, t],
-  );
+  const open = series.find((item) => item.key === openKey) || null;
+
+  const openPicker = async (item, season) => {
+    setNote(null);
+    if (!apiKey || !item.tmdbId) {
+      setNote(t("seriesCards.noMetadata"));
+      return;
+    }
+    try {
+      const data = await tmdbFetch(`/tv/${item.tmdbId}/season/${season}`, apiKey);
+      const have = new Set(
+        item.seasons
+          .find((entry) => entry.number === season)
+          ?.entries.filter((entry) => entry.status === "completed")
+          .map((entry) => Number(entry.episode)) || [],
+      );
+      const missing = (data?.episodes || [])
+        .map((episode) => Number(episode.episode_number))
+        .filter((number) => Number.isInteger(number) && number > 0 && !have.has(number));
+      setPicker({
+        seriesName: item.name,
+        tmdbId: item.tmdbId,
+        season,
+        episodes: missing,
+        chosen: new Set(missing),
+        sourceId: item.sourceId || "akwam",
+      });
+    } catch (error) {
+      setNote(error?.message || t("seriesCards.noMetadata"));
+    }
+  };
 
   const queueMissing = async () => {
     if (!picker) return;
@@ -114,7 +122,7 @@ export default function SeriesCards({ downloads, apiKey, downloadPath, onQueued 
       sourceId: picker.sourceId,
       resolver: sourceResolver(picker.sourceId) || "arabic",
       tmdbId: picker.tmdbId,
-      mediaId: picker.mediaId,
+      mediaId: picker.tmdbId,
       title: picker.seriesName,
       seriesName: picker.seriesName,
       season: picker.season,
@@ -133,78 +141,138 @@ export default function SeriesCards({ downloads, apiKey, downloadPath, onQueued 
   if (!series.length) return null;
 
   return (
-    <div className="dl-series">
-      <div className="dl-page__subtitle" style={{ marginBottom: 8 }}>
+    <div className="dl-page__section">
+      <div className="settings-section-title dl-section-title">
         {t("seriesCards.title")}
       </div>
       {note && <div className="download-error">{note}</div>}
 
-      {series.map((item) => {
-        const isOpen = open.has(item.key);
-        return (
-          <div key={item.key} className="dl-series__card">
-            <button
-              type="button"
-              className="dl-series__head"
-              onClick={() => toggle(item.key)}
-              aria-expanded={isOpen}
-            >
+      <div className="dl-page__list">
+        {series.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            className="dl-card dl-series-card"
+            onClick={() => setOpenKey(item.key)}
+          >
+            <div className="dl-card__header">
               {item.posterPath && (
                 <img
-                  className="dl-series__poster"
+                  className="dl-card__poster"
                   src={imgUrl(item.posterPath, "w154")}
                   alt=""
                   loading="lazy"
                 />
               )}
-              <span className="dl-series__name">{item.name}</span>
-              <span className="dl-series__meta">
-                {t("seriesCards.summary", {
-                  episodes: item.episodes,
-                  size: (item.size / 1e9).toFixed(2),
-                })}
-              </span>
-            </button>
+              <div className="dl-card__info">
+                <div className="dl-card__name">{item.name}</div>
+                <div className="dl-card__meta">
+                  <span>
+                    {t("seriesCards.summary", {
+                      episodes: item.episodes,
+                      size: (item.size / 1e9).toFixed(2),
+                    })}
+                  </span>
+                </div>
+              </div>
+              <div className="dl-card__right">
+                <span className="dl-card__pct">›</span>
+              </div>
+            </div>
+          </button>
+        ))}
+      </div>
 
-            {isOpen &&
-              item.seasons.map((season) => (
-                <div key={season.number} className="dl-series__season">
+      {open && (
+        <div className="modal-backdrop" onClick={() => setOpenKey(null)}>
+          <div className="download-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="download-modal-header">
+              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {open.name}
+              </span>
+              <button className="icon-btn" onClick={() => setOpenKey(null)}>
+                <CloseIcon />
+              </button>
+            </div>
+
+            <div style={{ padding: "14px 20px", display: "grid", gap: 14 }}>
+              {open.seasons.map((season) => (
+                <div key={season.number}>
                   <div className="dl-series__season-head">
-                    <span>{t("tv.episodes.season", { number: season.number })}</span>
+                    <span className="settings-section-title">
+                      {t("tv.episodes.season", { number: season.number })}
+                    </span>
                     <button
                       className="btn btn-ghost"
                       style={{ fontSize: 12, padding: "2px 10px" }}
-                      onClick={() => openPicker(item, season.number)}
+                      onClick={() => openPicker(open, season.number)}
                     >
                       <DownloadIcon /> {t("seriesCards.addEpisodes")}
                     </button>
                   </div>
+
                   {season.entries.map((entry) => (
                     <div key={entry.id} className="dl-series__episode">
                       <span className="dl-series__episode-num">
                         {t("seriesCards.episode", { number: entry.episode })}
                       </span>
-                      <span className="dl-series__episode-size">{entry.size || "—"}</span>
-                      <span className="dl-series__episode-sub">
-                        {entry.subtitlePaths?.length ? "✓" : ""}
+                      <span className="dl-series__episode-size">
+                        {entry.size || formatBytes(parseSize(entry.size))}
                       </span>
-                      <span className="dl-series__episode-status">
-                        {entry.status !== "completed"
-                          ? t(`downloads.status.${entry.status}`)
-                          : ""}
+                      <span
+                        className="dl-series__episode-sub"
+                        title={
+                          entry.subtitlePaths?.length
+                            ? entry.subtitlePaths.map((sub) => sub.lang).join(", ")
+                            : t("seriesCards.noSubtitle")
+                        }
+                      >
+                        {entry.subtitlePaths?.length ? <SubtitlesIcon size={13} /> : ""}
+                      </span>
+                      <span className="dl-series__episode-path" title={entry.filePath || ""}>
+                        {entry.filePath || entry.lastMessage || ""}
+                      </span>
+                      <span className="dl-series__episode-actions">
+                        {entry.filePath && (
+                          <button
+                            className="icon-btn"
+                            title={t("downloads.showInFolder")}
+                            onClick={() => window.electron.showInFolder(entry.filePath)}
+                          >
+                            📁
+                          </button>
+                        )}
+                        {entry.tmdbId && onOpenSubtitles && (
+                          <button
+                            className="icon-btn"
+                            title={t("seriesCards.subtitles")}
+                            onClick={() => onOpenSubtitles(entry)}
+                          >
+                            <SubtitlesIcon size={14} />
+                          </button>
+                        )}
+                        {onDelete && (
+                          <button
+                            className="icon-btn"
+                            title={t("downloads.remove")}
+                            onClick={() => onDelete(entry)}
+                          >
+                            <TrashIcon />
+                          </button>
+                        )}
                       </span>
                     </div>
                   ))}
 
-                  {picker?.key === `${item.key}:${season.number}` && (
+                  {picker?.season === season.number && (
                     <div className="dl-series__picker">
                       {picker.episodes.length === 0 ? (
-                        <div>{t("seriesCards.nothingMissing")}</div>
+                        <span>{t("seriesCards.nothingMissing")}</span>
                       ) : (
                         <>
                           <div className="dl-series__picker-list">
                             {picker.episodes.map((number) => (
-                              <label key={number} style={{ fontSize: 12 }}>
+                              <label key={number} className="dl-series__pick">
                                 <input
                                   type="checkbox"
                                   checked={picker.chosen.has(number)}
@@ -221,29 +289,22 @@ export default function SeriesCards({ downloads, apiKey, downloadPath, onQueued 
                               </label>
                             ))}
                           </div>
-                          <button
-                            className="btn btn-primary"
-                            style={{ fontSize: 12, padding: "4px 12px" }}
-                            onClick={queueMissing}
-                          >
+                          <button className="btn btn-primary" onClick={queueMissing}>
                             {t("seriesCards.queue")}
                           </button>
                         </>
                       )}
-                      <button
-                        className="btn btn-ghost"
-                        style={{ fontSize: 12, padding: "4px 12px" }}
-                        onClick={() => setPicker(null)}
-                      >
+                      <button className="btn btn-ghost" onClick={() => setPicker(null)}>
                         {t("downloadModal.cancel")}
                       </button>
                     </div>
                   )}
                 </div>
               ))}
+            </div>
           </div>
-        );
-      })}
+        </div>
+      )}
     </div>
   );
 }

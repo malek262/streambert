@@ -765,7 +765,8 @@
       "completed": "Completed",
       "error": "Error",
       "interrupted": "Interrupted",
-      "queued": "Queued"
+      "queued": "Queued",
+      "paused": "Paused"
     },
     "timeAgo": {
       "justNow": "just now",
@@ -842,7 +843,8 @@
     "showInFolder": "Show in folder",
     "delete": "Delete",
     "openErrorLog": "Open error log",
-    "viewLog": "View Log"
+    "viewLog": "View Log",
+    "pause": "Pause"
   },
   "movie": {
     "localPlayerFailed": "Failed to start local player",
@@ -1671,6 +1673,8 @@
     "nothingMissing": "Every episode of this season is on disk.",
     "queue": "Add to the queue",
     "queueFailed": "The episodes could not be queued",
-    "episode": "Episode {{number}}"
+    "episode": "Episode {{number}}",
+    "noSubtitle": "No subtitle file next to this episode",
+    "subtitles": "Search a subtitle for this episode"
   }
 }

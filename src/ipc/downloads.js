@@ -90,7 +90,11 @@ function loadDownloads() {
 function saveDownloads() {
   try {
     const toSave = downloads.filter(
-      (d) => d.status !== "downloading" && d.status !== "error" && d.status !== "queued",
+      (d) =>
+        d.status !== "downloading" &&
+        d.status !== "paused" &&
+        d.status !== "error" &&
+        d.status !== "queued",
     );
     fs.writeFileSync(downloadsFile(), JSON.stringify(toSave, null, 2));
   } catch {}
@@ -345,10 +349,14 @@ function beginDownload(entry, url, headers, { followRedirects = true } = {}) {
       }
     })
     .catch((error) => {
-      entry.status = "error";
+      entry.status = entry.paused ? "paused" : "error";
+      entry.paused = false;
       entry.speed = "";
-      entry.lastMessage =
-        error?.code === "cancelled" ? "Cancelled" : error?.message || "Download failed";
+      entry.lastMessage = entry.status === "paused"
+        ? "Paused"
+        : error?.code === "cancelled"
+          ? "Cancelled"
+          : error?.message || "Download failed";
       lines.push(`error: ${error?.message || error}`);
       try {
         fs.writeFileSync(logPath, lines.join("\n"));
@@ -555,6 +563,8 @@ async function runSeasonJob(job, items) {
     entry.m3u8Url = resolved.url;
     entry.sourceId = resolved.sourceId;
     entry.subtitles = resolved.subtitles;
+    entry.requestHeaders = resolved.headers;
+    entry.followRedirects = resolved.followRedirects;
     entry.lastMessage = "Starting\u2026";
     await beginDownload(entry, resolved.url, resolved.headers, {
       followRedirects: resolved.followRedirects,
@@ -718,6 +728,7 @@ function register(getMainWindow, options = {}) {
         // hook knows the ones an intercepted request used. Both are replayed.
         const meta = getStreamMeta(m3u8Url) || {};
         const headers = {};
+        entry.requestHeaders = null;
         if (meta.referer) headers.Referer = meta.referer;
         if (meta.origin) headers.Origin = meta.origin;
         if (meta.userAgent) headers["User-Agent"] = meta.userAgent;
@@ -727,8 +738,10 @@ function register(getMainWindow, options = {}) {
           }
         }
 
+        entry.requestHeaders = headers;
+        entry.followRedirects = followRedirects !== false;
         beginDownload(entry, m3u8Url, headers, {
-          followRedirects: followRedirects !== false,
+          followRedirects: entry.followRedirects,
         });
         return { ok: true, id };
       } catch (e) {
@@ -1031,6 +1044,33 @@ function register(getMainWindow, options = {}) {
     const controller = activeControllers.get(id);
     if (!controller) return { ok: false, error: "not running" };
     controller.abort();
+    return { ok: true };
+  });
+
+  // Pausing keeps the resumable state on disk; resuming continues from it.
+  ipcMain.handle("pause-download", (_, { id } = {}) => {
+    const entry = downloads.find((item) => item.id === id);
+    const controller = activeControllers.get(id);
+    if (!entry || !controller) return { ok: false, error: "not running" };
+    entry.paused = true;
+    controller.abort();
+    return { ok: true };
+  });
+
+  ipcMain.handle("resume-download", (_, { id } = {}) => {
+    const entry = downloads.find((item) => item.id === id);
+    if (!entry || entry.status !== "paused") return { ok: false, error: "not paused" };
+    if (!entry.m3u8Url || !entry.requestHeaders) {
+      return { ok: false, error: "This download cannot be resumed" };
+    }
+    entry.status = "downloading";
+    entry.lastMessage = "Resuming\u2026";
+    entry.speed = "";
+    saveDownloads();
+    sendProgress({ id: entry.id, status: entry.status, lastMessage: entry.lastMessage });
+    beginDownload(entry, entry.m3u8Url, entry.requestHeaders, {
+      followRedirects: entry.followRedirects !== false,
+    });
     return { ok: true };
   });
 
