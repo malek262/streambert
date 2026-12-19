@@ -3,8 +3,15 @@ import { useTranslation } from "react-i18next";
 import { imgUrl } from "../utils/api";
 import { useMdblistRatings } from "../utils/mdblist";
 import { storage, STORAGE_KEYS } from "../utils/storage";
-import { BookmarkFillIcon, BookmarkIcon, PlayIcon, ChevronLeftIcon, ChevronRightIcon } from "./Icons";
+import {
+  BookmarkFillIcon,
+  BookmarkIcon,
+  PlayIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+} from "./Icons";
 import { ImdbIcon, TmdbIcon } from "./BrandIcons";
+import { RatingChips } from "./RatingsPanel";
 
 const MAX_SLIDES = 8;
 const AUTOPLAY_MS = 6500;
@@ -41,12 +48,16 @@ export default function HeroCarousel({ items = [], onSelect, onToggleSave, isSav
   const [offscreen, setOffscreen] = useState(false);
   const heroRef = useRef(null);
   useEffect(() => {
-    if (!count || !heroRef.current || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([entry]) => setOffscreen(!entry.isIntersecting));
+    if (!count || !heroRef.current || typeof IntersectionObserver === "undefined")
+      return;
+    const observer = new IntersectionObserver(([entry]) =>
+      setOffscreen(!entry.isIntersecting),
+    );
     observer.observe(heroRef.current);
     return () => observer.disconnect();
   }, [count]);
-  const paused = stopped || offscreen || pointerActive || controlsHover || keyboardFocus;
+  const paused =
+    stopped || offscreen || pointerActive || controlsHover || keyboardFocus;
   const touchStartX = useRef(null);
   const idleTimerRef = useRef(null);
 
@@ -61,9 +72,7 @@ export default function HeroCarousel({ items = [], onSelect, onToggleSave, isSav
   useEffect(() => {
     const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     const update = () =>
-      setMotionAllowed(
-        !query?.matches && !storage.get(STORAGE_KEYS.REDUCE_ANIMATIONS),
-      );
+      setMotionAllowed(!query?.matches && !storage.get(STORAGE_KEYS.REDUCE_ANIMATIONS));
     query?.addEventListener?.("change", update);
     window.addEventListener("streambert:appearance-changed", update);
     return () => {
@@ -107,9 +116,7 @@ export default function HeroCarousel({ items = [], onSelect, onToggleSave, isSav
         return;
       }
       if (fillRef.current) {
-        fillRef.current.style.transform = `scaleX(${
-          elapsedRef.current / AUTOPLAY_MS
-        })`;
+        fillRef.current.style.transform = `scaleX(${elapsedRef.current / AUTOPLAY_MS})`;
       }
       frame = requestAnimationFrame(tick);
     };
@@ -120,10 +127,7 @@ export default function HeroCarousel({ items = [], onSelect, onToggleSave, isSav
   const markPointerActive = useCallback(() => {
     setPointerActive(true);
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-    idleTimerRef.current = setTimeout(
-      () => setPointerActive(false),
-      IDLE_RESUME_MS,
-    );
+    idleTimerRef.current = setTimeout(() => setPointerActive(false), IDLE_RESUME_MS);
   }, []);
 
   const releasePointer = useCallback(() => {
@@ -160,13 +164,10 @@ export default function HeroCarousel({ items = [], onSelect, onToggleSave, isSav
 
   // The two CTAs used to call the same handler. "Watch Now" opens the title
   // and starts playback; "More Info" only opens the detail page.
-  const open = (autoplay) => onSelect?.({ ...current, media_type: mediaType, autoplay });
+  const open = (autoplay) =>
+    onSelect?.({ ...current, media_type: mediaType, autoplay });
 
-  const mounted = new Set([
-    active,
-    (active + 1) % count,
-    (active - 1 + count) % count,
-  ]);
+  const mounted = new Set([active, (active + 1) % count, (active - 1 + count) % count]);
 
   // Hovering a control keeps the current slide in place while the user aims.
   const controlHover = {
@@ -227,11 +228,13 @@ export default function HeroCarousel({ items = [], onSelect, onToggleSave, isSav
       )}
       <div className="hero-gradient" />
 
-      {/* Copy and poster share one row inside the page gutter, so the poster
-          sits next to the text instead of floating on the window edge. */}
+      {/* Copy sits inside the page gutter, so the row keeps the hero image
+          clear on the right. */}
       <div className="hero-inner">
         <div className="hero-content" key={`${mediaType}_${current.id ?? active}`}>
-          <h1 className="hero-title" title={current.title || current.name}>{current.title || current.name}</h1>
+          <h1 className="hero-title" title={current.title || current.name}>
+            {current.title || current.name}
+          </h1>
           <div className="hero-meta">
             {hasImdb ? (
               <span className="hero-rating">
@@ -246,10 +249,14 @@ export default function HeroCarousel({ items = [], onSelect, onToggleSave, isSav
             ) : null}
             {year && <span>{year}</span>}
             <span>{mediaType === "tv" ? t("common.series") : t("common.movie")}</span>
+            {/* The headline mark stays; the other sources sit beside it. */}
+            <RatingChips
+              ratings={ratings?.[`${mediaType}_${current.id}`]}
+              exclude={hasImdb ? "imdb" : "tmdb"}
+              limit={3}
+            />
           </div>
-          {current.overview && (
-            <p className="hero-overview">{current.overview}</p>
-          )}
+          {current.overview && <p className="hero-overview">{current.overview}</p>}
           <div className="hero-actions" {...controlHover}>
             <button className="btn btn-primary" onClick={() => open(true)}>
               <PlayIcon /> {t("home.watchNow")}
@@ -257,11 +264,18 @@ export default function HeroCarousel({ items = [], onSelect, onToggleSave, isSav
             <button className="btn btn-secondary" onClick={() => open(false)}>
               {t("home.moreInfo")}
             </button>
-            {onToggleSave && <button type="button" className="btn hero-save"
-              aria-label={t("movie.save")} aria-pressed={!!isSaved?.(current)}
-              onClick={() => onToggleSave(current)}>
-              {isSaved?.(current) ? <BookmarkFillIcon /> : <BookmarkIcon />}
-            </button>}
+            {onToggleSave && (
+              <button
+                type="button"
+                className="btn hero-save"
+                aria-label={isSaved?.(current) ? t("movie.saved") : t("movie.save")}
+                title={isSaved?.(current) ? t("movie.saved") : t("movie.save")}
+                aria-pressed={!!isSaved?.(current)}
+                onClick={() => onToggleSave(current)}
+              >
+                {isSaved?.(current) ? <BookmarkFillIcon /> : <BookmarkIcon />}
+              </button>
+            )}
           </div>
           {count > 1 && (
             <div
@@ -270,11 +284,22 @@ export default function HeroCarousel({ items = [], onSelect, onToggleSave, isSav
               aria-label={t("home.heroType")}
               {...controlHover}
             >
-              {motionAllowed && <button type="button" className="hero-play-clock"
-                aria-label={t(stopped ? "home.resumeSlides" : "home.pauseSlides")}
-                onClick={() => setStopped(value => !value)}>
-                {stopped ? <PlayIcon /> : <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 2h3v12H3zm7 0h3v12h-3z"/></svg>}
-              </button>}
+              {motionAllowed && (
+                <button
+                  type="button"
+                  className="hero-play-clock"
+                  aria-label={t(stopped ? "home.resumeSlides" : "home.pauseSlides")}
+                  onClick={() => setStopped((value) => !value)}
+                >
+                  {stopped ? (
+                    <PlayIcon />
+                  ) : (
+                    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                      <path d="M3 2h3v12H3zm7 0h3v12h-3z" />
+                    </svg>
+                  )}
+                </button>
+              )}
               {slides.map((slide, index) => (
                 <button
                   key={`${slide.media_type || "movie"}_${slide.id ?? index}`}
@@ -289,16 +314,12 @@ export default function HeroCarousel({ items = [], onSelect, onToggleSave, isSav
                   )}
                 </button>
               ))}
-              <span className="hero-count">{active + 1} / {count}</span>
+              <span className="hero-count">
+                {active + 1} / {count}
+              </span>
             </div>
           )}
         </div>
-
-        {current.poster_path && (
-          <div className="hero-poster" key={`poster-${mediaType}-${current.id ?? active}`}>
-            <img src={imgUrl(current.poster_path, "w500")} alt="" draggable={false} />
-          </div>
-        )}
       </div>
 
       {count > 1 && (

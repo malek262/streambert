@@ -61,7 +61,10 @@ const CarouselSlot = memo(function CarouselSlot({
 
   // Stable date comparison — avoids new Date() on every render by caching today
   const rawDate = item?.release_date || item?.first_air_date;
-  const isUnreleased = useMemo(() => (item ? isUnreleasedItem(item) : false), [item, rawDate]);
+  const isUnreleased = useMemo(
+    () => (item ? isUnreleasedItem(item) : false),
+    [item, rawDate],
+  );
 
   const releaseLabel = useMemo(
     () =>
@@ -116,22 +119,33 @@ const CarouselSlot = memo(function CarouselSlot({
         )}
 
         <div className="poster-caption">
-        {isCenter && (imdbRating > 0 || item.vote_average > 0) && (
-          <div className="card-rating">
-            {imdbRating > 0 ? <ImdbIcon height={13} /> : <TmdbIcon height={13} />}
-            <span className="card-rating__value">{Number(imdbRating > 0 ? imdbRating : item.vote_average).toFixed(1)}</span>
-          </div>
-        )}
-        {isCenter && !isUnreleased && <PosterGenres item={item} />}
+          {isCenter && (
+            <div
+              className={`card-rating card-rating--${imdbRating > 0 ? "imdb" : "tmdb"}`}
+              title={
+                imdbRating > 0 || item.vote_average > 0
+                  ? imdbRating > 0
+                    ? `IMDb ${Number(imdbRating).toFixed(1)}`
+                    : `TMDB ${Number(item.vote_average).toFixed(1)}`
+                  : "No rating yet"
+              }
+            >
+              {imdbRating > 0 ? <ImdbIcon height={13} /> : <TmdbIcon height={13} />}
+              <span className="card-rating__value">
+                {imdbRating > 0 || item.vote_average > 0
+                  ? Number(imdbRating > 0 ? imdbRating : item.vote_average).toFixed(1)
+                  : "–"}
+              </span>
+            </div>
+          )}
+          {isCenter && <PosterGenres item={item} />}
         </div>
         {isCenter && (
           <div className="carousel-badge-wrap">
             <RatingBadge cert={ageRating} restricted={restricted} />
           </div>
         )}
-        {isCenter && isAnime && (
-          <div className="carousel-anime-badge">ANIME</div>
-        )}
+        {isCenter && isAnime && <div className="carousel-anime-badge">ANIME</div>}
       </div>
 
       {isCenter && (
@@ -444,9 +458,7 @@ export default function TrendingCarousel({
             aria-label={`Go to ${i + 1}`}
           />
         ))}
-        {count > 15 && (
-          <span className="carousel-dots__more">+{count - 15}</span>
-        )}
+        {count > 15 && <span className="carousel-dots__more">+{count - 15}</span>}
       </div>
     </div>
   );

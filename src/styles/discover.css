@@ -1,0 +1,353 @@
+/* ───────────────────────────────────────────────────────────────────────────
+   Discover page, filter builder and search dialog.
+
+   Imported from DiscoverPage.jsx and SearchModal.jsx. Because those component
+   imports are evaluated before main.jsx pulls in global.css, the load order is
+   not guaranteed, so every override here is scoped to a root class
+   (.discover-page, .discover-builder, .search-box). That gives it a higher
+   specificity than the global rule it replaces, whatever the order.
+
+   Tokens only: no new hues, no blue.
+   ─────────────────────────────────────────────────────────────────────────── */
+
+/* ── Page title ───────────────────────────────────────────────────────────
+   One display face and one size step for every page heading, the same as
+   LibraryPage (.library-title). */
+.discover-page .discover-title {
+  font-family: var(--font-display);
+  font-size: var(--fs-display-l);
+  font-weight: 400;
+  letter-spacing: 1px;
+  line-height: 1;
+  margin: 0;
+}
+
+/* ── Toolbar: type switch, mode tabs, backend switch ─────────────────────── */
+.discover-builder .db-toolbar {
+  gap: 8px;
+}
+
+.discover-builder .db-segmented {
+  min-height: 36px;
+  border-radius: var(--radius-lg);
+}
+
+.discover-builder .db-segmented button {
+  min-height: 34px;
+}
+
+.discover-builder .db-select,
+.discover-builder .db-input {
+  border-radius: var(--radius-lg);
+}
+
+.discover-builder .db-select {
+  min-height: 36px;
+}
+
+.discover-builder .db-icon-btn {
+  min-height: 36px;
+  border-radius: var(--radius-lg);
+}
+
+.discover-builder .db-btn {
+  min-height: 36px;
+  border-radius: var(--radius-lg);
+}
+
+/* ── Chip row: chips wrap at 8px, Reset is pinned right of the first row ─── */
+.discover-builder .db-chips-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.discover-builder .db-chips {
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+}
+
+.discover-builder .db-reset {
+  position: relative;
+  flex: none;
+  margin-left: 4px;
+  padding-left: 20px;
+}
+
+.discover-builder .db-reset::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  background: var(--border);
+}
+
+/* ── Chips: neutral while idle, red only while open or carrying a value ──── */
+.discover-builder .db-chip {
+  min-height: 36px;
+  border-radius: var(--radius-lg);
+}
+
+.discover-builder .db-chip--active {
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+}
+
+.discover-builder .db-chip__remove {
+  min-height: 36px;
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+}
+
+.discover-builder .db-chip:not(.db-chip--active):not(.db-chip--open) {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text2);
+}
+
+.discover-builder .db-chip:not(.db-chip--active):not(.db-chip--open) .db-chip__label,
+.discover-builder .db-chip:not(.db-chip--active):not(.db-chip--open) .db-chip__value {
+  color: var(--text2);
+}
+
+.discover-builder .db-chip:not(.db-chip--active):not(.db-chip--open) .db-chip__icon,
+.discover-builder .db-chip:not(.db-chip--active):not(.db-chip--open) .db-chip__caret {
+  color: var(--text3);
+}
+
+.discover-builder .db-chip:not(.db-chip--active):not(.db-chip--open):hover {
+  background: var(--surface3);
+  color: var(--text);
+}
+
+.discover-builder
+  .db-chip:not(.db-chip--active):not(.db-chip--open):hover
+  .db-chip__icon,
+.discover-builder
+  .db-chip:not(.db-chip--active):not(.db-chip--open):hover
+  .db-chip__caret {
+  color: var(--text2);
+}
+
+.discover-builder .db-chip--active,
+.discover-builder .db-chip--open,
+.discover-builder .db-chip--active:hover,
+.discover-builder .db-chip--open:hover {
+  background: var(--red-dim);
+  border-color: color-mix(in srgb, var(--red) 55%, var(--border));
+  color: var(--text);
+}
+
+.discover-builder .db-chip--active .db-chip__label,
+.discover-builder .db-chip--open .db-chip__label,
+.discover-builder .db-chip--active .db-chip__value,
+.discover-builder .db-chip--open .db-chip__value {
+  color: var(--text);
+}
+
+.discover-builder .db-chip--active .db-chip__icon,
+.discover-builder .db-chip--open .db-chip__icon,
+.discover-builder .db-chip--active:hover .db-chip__icon,
+.discover-builder .db-chip--open:hover .db-chip__icon {
+  color: var(--red2);
+}
+
+/* A multi-select chip reads "Genre · 2"; the full summary is the tooltip. */
+.discover-builder .db-chip__count {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.discover-builder .db-chip__count::before {
+  content: "·";
+  margin-right: 5px;
+  color: var(--text3);
+  font-weight: 400;
+}
+
+/* ── Popovers float above the page ───────────────────────────────────────── */
+.discover-builder .db-popover {
+  z-index: 60;
+  background: var(--surface2);
+  border-color: var(--border);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.9),
+    0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
+.discover-builder .db-popover__kind {
+  font-size: var(--fs-micro);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* ── Option lists: real checkbox rows, tinted when selected ──────────────── */
+.discover-builder .db-option--check {
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.discover-builder .db-option--check.active,
+.discover-builder .db-option--check.active:hover {
+  background: var(--red-dim);
+  color: var(--text);
+}
+
+.discover-builder .db-option__box {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 0;
+  border: 1px solid var(--text3);
+  border-radius: var(--radius-sm);
+  background: var(--bg) center / 11px 11px no-repeat;
+  cursor: pointer;
+}
+
+.discover-builder .db-option__box:checked {
+  border-color: var(--red);
+  background-color: var(--red);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.4l2.4 2.4 4.6-5' fill='none' stroke='%23fff' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.discover-builder .db-option__box:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.discover-builder .db-option__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A list that scrolls fades out at its bottom edge instead of ending on a
+   hairline scrollbar. The class is only set while there is more to scroll. */
+.discover-builder .db-options--fade {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
+
+/* ── Results line: count and sort sit together ───────────────────────────── */
+.discover-page .discover-results-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px 16px;
+  margin: 0 0 12px;
+  color: var(--text3);
+  font-size: var(--fs-label);
+}
+
+.discover-page .discover-results-meta__count {
+  color: var(--text2);
+}
+
+.discover-page .db-sort--inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 0;
+}
+
+.discover-page .db-sort__label {
+  color: var(--text3);
+  font-size: var(--fs-label);
+}
+
+.discover-page .db-sort--inline .db-select {
+  min-height: 36px;
+  border-radius: var(--radius-lg);
+}
+
+.discover-page .db-sort--inline .db-icon-btn {
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-lg);
+}
+
+.discover-page .db-sort--inline .db-sort__hint {
+  max-width: 260px;
+}
+
+/* ── Search dialog ───────────────────────────────────────────────────────── */
+.search-box .search-result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.search-box .search-result-meta > * + *::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--text3);
+}
+
+/* The media type is muted text in the meta line, never a badge. */
+.search-box .search-result-kind {
+  color: var(--text3);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.search-box .search-result-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+}
+
+.search-box .search-result--active {
+  background: var(--surface2);
+}
+
+.search-box .search-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--text3);
+  cursor: pointer;
+}
+
+.search-box .search-clear-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.search-box .search-clear-btn:hover {
+  color: var(--text);
+  background: var(--surface2);
+}
+
+.search-box .search-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--border);
+  color: var(--text3);
+  font-size: var(--fs-label);
+}
+
+.search-box .search-footer__count {
+  font-variant-numeric: tabular-nums;
+}

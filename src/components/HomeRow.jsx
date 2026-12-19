@@ -8,11 +8,30 @@ import ShelfHeader from "./ShelfHeader";
 import TrendingCarousel from "./TrendingCarousel";
 import { imgUrl } from "../utils/api";
 import { ImdbIcon, TmdbIcon } from "./BrandIcons";
+import { WatchedIcon, BookmarkFillIcon } from "./Icons";
 import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { useMdblistRatings } from "../utils/mdblist";
 import { isRestricted } from "../utils/ageRating";
 import { useHomeRow } from "../utils/useHomeRows";
 import PosterGenres from "./PosterGenres";
+
+/**
+ * Playback progress of a title, whatever shape the progress map has for it:
+ * a movie or a whole series under its own key, a series under any of its
+ * episode keys (the furthest episode wins).
+ */
+function progressOf(progress, item) {
+  if (!progress) return 0;
+  const type = item.media_type === "tv" ? "tv" : "movie";
+  const base = `${type}_${item.id}`;
+  let best = progress[base] || 0;
+  if (type === "tv") {
+    for (const [key, value] of Object.entries(progress)) {
+      if (key.startsWith(`${base}_s`) && value > best) best = value;
+    }
+  }
+  return best;
+}
 
 /** One home row: data, ratings and the shelf (or carousel) that shows it. */
 export default function HomeRow({
@@ -32,7 +51,6 @@ export default function HomeRow({
   onToggleSave,
   isSaved,
   onSelect,
-  onOpenCategory,
   viewMode,
   rowFilterSets,
   hideWatchedMode,
@@ -96,67 +114,16 @@ export default function HomeRow({
 
   const title = row.labelKey ? t(row.labelKey, row.label) : row.label;
 
-  const viewAll = useMemo(() => {
-    if (isContinue) return null;
-    switch (row.id) {
-      case "trendingMovies":
-        return () =>
-          onOpenCategory?.({
-            kind: "trending",
-            mediaType: "movie",
-            preview: items,
-            title,
-          });
-      case "trendingTV":
-        return () =>
-          onOpenCategory?.({
-            kind: "trending",
-            mediaType: "tv",
-            preview: items,
-            title,
-          });
-      case "topRated":
-        // Top Rated mixes movies and series, so "View all" must open both.
-        return () =>
-          onOpenCategory?.({
-            kind: "topRated",
-            mediaType: "all",
-            preview: items,
-            title,
-          });
-      case "recommended":
-        return () =>
-          onOpenCategory?.({
-            kind: "recommended",
-            mediaType: "all",
-            preview: items,
-            title,
-          });
-      default:
-        return () =>
-          onOpenCategory?.({
-            kind: row.kind || "discover",
-            preview: row.kind?.startsWith("imdb") ? items : undefined,
-            id: row.id,
-            mediaType: row.mediaType,
-            title,
-            filters: row.filters,
-            row,
-          });
-    }
-  }, [isContinue, onOpenCategory, row, title, items]);
-
   const renderCard = (item) => {
     const type = item.media_type === "tv" ? "tv" : "movie";
     const key = `${type}_${item.id}`;
     const rating = getRatingForItem(item, ratingsMap);
-    const pk = item._pk || key;
     return (
       <MediaCard
         key={item._pk || key}
         item={item}
         onClick={() => onSelect(item)}
-        progress={isContinue ? progress[pk] || 0 : 0}
+        progress={progressOf(progress, item)}
         watched={watched}
         onMarkWatched={onMarkWatched}
         onMarkUnwatched={onMarkUnwatched}
@@ -228,6 +195,8 @@ export default function HomeRow({
               next={item._next || null}
               onClick={() => (onOpenContinue || onSelect)(item)}
               onRemove={onDismissContinue}
+              isSaved={isSaved ? isSaved(item) : false}
+              onToggleSave={onToggleSave}
             />
           ))}
         </Rail>
@@ -236,7 +205,21 @@ export default function HomeRow({
   }
 
   if (row.id === "top10") {
-    return <RankedShelf {...{ items, title, ratingsMap, mdblistRatings, onSelect }} />;
+    return (
+      <RankedShelf
+        {...{
+          items,
+          title,
+          ratingsMap,
+          mdblistRatings,
+          onSelect,
+          watched,
+          progress,
+          isSaved,
+          onToggleSave,
+        }}
+      />
+    );
   }
 
   if (viewMode === "carousel" && items.length >= 5) {
@@ -247,7 +230,6 @@ export default function HomeRow({
         onSelect={onSelect}
         ratingsMap={enrichedRatings}
         imdbRatings={mdblistRatings}
-        onViewAll={viewAll || undefined}
       />
     );
   }
@@ -258,7 +240,6 @@ export default function HomeRow({
         title={title}
         items={items}
         renderItem={renderCard}
-        onViewAll={viewAll || undefined}
         loading={loading && items.length === 0}
       />
       {errorNote}
@@ -266,7 +247,17 @@ export default function HomeRow({
   );
 }
 
-export function RankedShelf({ items, title, ratingsMap, mdblistRatings, onSelect }) {
+export function RankedShelf({
+  items,
+  title,
+  ratingsMap,
+  mdblistRatings,
+  onSelect,
+  watched,
+  progress,
+  isSaved,
+  onToggleSave,
+}) {
   const { t } = useTranslation();
   return (
     <div className="section">
@@ -277,12 +268,30 @@ export function RankedShelf({ items, title, ratingsMap, mdblistRatings, onSelect
           const key = `${type}_${item.id}`;
           const rating = getRatingForItem(item, ratingsMap);
           const imdb = Number(mdblistRatings?.[key]?.imdb?.value);
-          const value = imdb > 0 ? imdb : Number(item.vote_average);
+          const hasImdb = Number.isFinite(imdb) && imdb > 0;
+          const tmdb = Number(item.vote_average);
+          const value = hasImdb
+            ? imdb
+            : Number.isFinite(tmdb) && tmdb > 0
+              ? tmdb
+              : null;
+          const source = hasImdb ? "imdb" : "tmdb";
           const name = item.title || item.name;
           const year = (item.release_date || item.first_air_date || "").slice(0, 4);
           const subtitle = [year, t(type === "tv" ? "common.series" : "common.movie")]
             .filter(Boolean)
             .join(" · ");
+          const isWatched = !!watched?.[key];
+          const percent = Math.round(
+            Math.min(Math.max(progressOf(progress, item), 0), 100),
+          );
+          const saved = isSaved ? isSaved(item) : false;
+          const ratingTitle =
+            value == null
+              ? t("mediaCard.noRating", { defaultValue: "No rating yet" })
+              : source === "imdb"
+                ? t("mediaCard.imdbRating", { rating: value.toFixed(1) })
+                : t("mediaCard.tmdbRating", { rating: value.toFixed(1) });
           return (
             <button
               type="button"
@@ -300,21 +309,66 @@ export function RankedShelf({ items, title, ratingsMap, mdblistRatings, onSelect
                 ) : (
                   <span className="rank-card__placeholder">{name}</span>
                 )}
+                {isWatched && (
+                  <span
+                    className="card-watched-badge"
+                    title={t("mediaCard.watchedTitle", { defaultValue: "Watched" })}
+                  >
+                    <WatchedIcon size={18} />
+                  </span>
+                )}
+                {!isWatched && percent > 0 && (
+                  <span
+                    className="card-progress"
+                    title={t("mediaCard.inProgressTitle", {
+                      percent,
+                      defaultValue: "In progress — {{percent}}% watched",
+                    })}
+                  >
+                    <span
+                      className="card-progress-fill"
+                      style={{ width: `${percent}%` }}
+                    />
+                  </span>
+                )}
                 <span className="poster-caption">
-                  {value > 0 && (
-                    <span className="card-rating">
-                      {imdb > 0 ? <ImdbIcon height={13} /> : <TmdbIcon height={13} />}
-                      <span className="card-rating__value">{value.toFixed(1)}</span>
+                  <span
+                    className={`card-rating card-rating--${source}`}
+                    title={ratingTitle}
+                  >
+                    {source === "imdb" ? (
+                      <ImdbIcon height={13} />
+                    ) : (
+                      <TmdbIcon height={13} />
+                    )}
+                    <span className="card-rating__value">
+                      {value == null ? "–" : value.toFixed(1)}
                     </span>
-                  )}
+                  </span>
                   <PosterGenres item={item} />
                 </span>
                 {rating?.cert && <span className="rank-card__cert">{rating.cert}</span>}
+                {saved && (
+                  <span
+                    className="card-save-btn card-save-btn--on"
+                    role="button"
+                    tabIndex={-1}
+                    title={t("movie.saved")}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onToggleSave?.(item);
+                    }}
+                  >
+                    <BookmarkFillIcon />
+                  </span>
+                )}
               </span>
               <span className="rank-card__title" title={name}>
                 {name}
               </span>
-              <span className="rank-card__meta">{subtitle}</span>
+              <span className="rank-card__meta" title={subtitle}>
+                {subtitle}
+              </span>
             </button>
           );
         })}

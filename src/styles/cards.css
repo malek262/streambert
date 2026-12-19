@@ -1,0 +1,481 @@
+/* ── Cards, shelves, Home and Library (round 1 review) ───────────────────────
+   Loaded after global.css: every rule here overrides a global rule with the
+   same selector. Tokens only; no new hues. */
+
+/* ── Poster scrim (rule 4) ─────────────────────────────────────────────── */
+.card-poster::after,
+.rank-card__poster::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 45%;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.75), transparent 45%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* The caption sits on that scrim, so it no longer paints its own gradient. */
+.card-poster .poster-caption,
+.rank-card__poster .poster-caption {
+  background: none;
+  gap: 4px;
+  padding: 42px 10px 11px;
+}
+
+/* ── Rating chip (rule 3) ───────────────────────────────────────────────── */
+.card-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: rgba(10, 10, 10, 0.78);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  text-shadow: none;
+}
+
+.card-rating svg,
+.card-rating .brand-icon {
+  filter: none;
+}
+
+/* No IMDb value: the TMDB mark is neutral, never coloured. */
+.card-rating--tmdb .brand-icon {
+  filter: grayscale(1) brightness(0.62);
+}
+
+.card-rating__value {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── State marks (rule 2) ───────────────────────────────────────────────── */
+/* Watched: 18px circular check, filled --watched, poster top-right. */
+.card-watched-badge {
+  top: 6px;
+  right: 6px;
+  left: auto;
+  z-index: 4;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  line-height: 0;
+  animation: none;
+}
+
+.card-watched-badge svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+/* The menu trigger moves to the top-left so the watched mark owns the corner. */
+.card-menu-btn {
+  top: 6px;
+  left: 6px;
+  right: auto;
+}
+
+/* In progress: 3px bar along the bottom edge of the poster. */
+.card-progress {
+  height: 3px;
+  background: rgba(255, 255, 255, 0.22);
+  z-index: 3;
+}
+
+.card-progress-fill {
+  display: block;
+  background: var(--red);
+}
+
+/* Saved: bookmark glyph on a dark plate at the poster's bottom-right. */
+.card-save-btn {
+  top: auto;
+  right: 8px;
+  bottom: 10px;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(10, 10, 10, 0.78);
+  color: var(--text);
+}
+
+.card-save-btn--on,
+.card:hover .card-save-btn--on,
+.card:focus-within .card-save-btn--on {
+  opacity: 1;
+  color: var(--text);
+  background: rgba(10, 10, 10, 0.78);
+}
+
+.card-save-btn--on:hover {
+  background: rgba(10, 10, 10, 0.9);
+}
+
+/* ── Card text (rules 5 and 9) ──────────────────────────────────────────── */
+.card-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow: hidden;
+  line-height: 1.3;
+  /* Fixed two-line height: the meta line sits on one baseline across a row. */
+  min-height: 2.6em;
+}
+
+.card-year {
+  line-height: 1.3;
+}
+
+.poster-genres {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.3;
+  text-shadow: 0 1px 3px #000;
+}
+
+.poster-genres span + span::before {
+  content: none;
+}
+
+/* "Because you watched X": one line, 12px, readable contrast. */
+.card-reason {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text2);
+  margin-top: 2px;
+}
+
+/* ── Section-heading link (rule 7) ──────────────────────────────────────── */
+.shelf-view-all {
+  align-self: baseline;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text2);
+}
+
+.shelf-view-all:hover {
+  color: var(--text);
+  background: none;
+  border-color: transparent;
+}
+
+/* ── Rail overflow mask (rule 8) ────────────────────────────────────────── */
+/* The chevrons are siblings of the track, so they stay outside the mask. */
+.rail-track--more {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent);
+}
+
+/* ── Top 10: numeral tucked behind the poster, standard gutter ──────────── */
+/* Same gutter and gap as every other rail. */
+.rail--ranked .rail-track {
+  padding: var(--space-2) 0;
+  gap: var(--space-3);
+}
+
+/* The numeral keeps its column but slides under the poster by the same
+   fraction of the poster width on every card, so no neighbouring poster can
+   clip it and the overlap never varies. */
+.rank-card__num {
+  z-index: 0;
+  margin-right: calc(var(--art) * -0.16);
+}
+
+.rank-card__poster {
+  z-index: 1;
+}
+
+.rank-card__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  min-height: 2.7em;
+  line-height: 1.35;
+}
+
+/* ── Continue Watching card ─────────────────────────────────────────────── */
+.cw-card__progress {
+  position: static;
+  height: 4px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+.cw-card__progress span {
+  background: var(--red);
+}
+
+.cw-card__meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.cw-card__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cw-card__pct {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+}
+
+.cw-card__resume {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(10, 10, 10, 0.78);
+  color: var(--text);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity var(--dur-micro);
+  pointer-events: none;
+}
+
+.cw-card:hover .cw-card__resume,
+.cw-card:focus-visible .cw-card__resume {
+  opacity: 1;
+}
+
+.cw-card .card-save-btn {
+  bottom: 10px;
+  right: 8px;
+  opacity: 1;
+}
+
+/* ── Hero ───────────────────────────────────────────────────────────────── */
+/* The poster thumbnail repeated the current slide, so it is gone; the right
+   edge no longer needs a dim band. */
+.hero-poster {
+  display: none;
+}
+
+.hero-gradient {
+  background:
+    linear-gradient(
+      to right,
+      var(--bg) 0%,
+      color-mix(in srgb, var(--bg) 88%, transparent) 28%,
+      transparent 60%
+    ),
+    linear-gradient(to top, var(--bg) 0%, transparent 42%);
+}
+
+/* One group = one height (36px) and one radius (--radius-lg). */
+.hero-actions {
+  align-items: center;
+}
+
+.hero-actions .btn,
+.hero-actions .btn.hero-save {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 18px;
+  border-radius: var(--radius-lg);
+  aspect-ratio: auto;
+  font-size: var(--fs-label);
+}
+
+.hero-actions .btn.hero-save {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+/* State toggle: outlined in both states, accent + tint when active. */
+.btn.hero-save[aria-pressed="true"] {
+  color: var(--red);
+  background: var(--red-dim);
+  border-color: color-mix(in srgb, var(--red) 60%, transparent);
+}
+
+/* Both chevrons sit together in the bottom-right corner, on the line of the
+   progress row: at the content gutter a chevron lands on the first word of
+   the synopsis. */
+.hero-arrow {
+  top: auto;
+  bottom: var(--space-6);
+  transform: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  border: 1px solid var(--border);
+  filter: none;
+}
+
+.hero-arrow--right {
+  right: max(48px, var(--gutter));
+}
+
+.hero-arrow--left {
+  left: auto;
+  right: calc(max(48px, var(--gutter)) + 44px);
+}
+
+/* Progress row: one alignment, fixed dash width, counter on the dashes' line. */
+.hero-segments {
+  align-items: center;
+  gap: 6px;
+}
+
+.hero-play-clock {
+  width: 26px;
+  height: 26px;
+  margin-inline-end: 6px;
+}
+
+.hero-segment,
+.hero-segment--active {
+  width: 28px;
+  height: 26px;
+}
+
+.hero-count {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  margin-inline-start: 8px;
+  line-height: 1;
+}
+
+/* ── Library ────────────────────────────────────────────────────────────── */
+/* At most six columns, so rows fill more evenly at 1400×1000. */
+@media (min-width: 901px) {
+  .library-grid:not(.library-grid--wide) {
+    grid-template-columns: repeat(
+      auto-fill,
+      minmax(max(160px, calc((100% - 80px) / 6 - 1px)), 1fr)
+    );
+  }
+}
+
+.library-danger {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: var(--space-3);
+  padding-inline-start: var(--space-4);
+  border-inline-start: 1px solid var(--border);
+}
+
+.btn-danger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid color-mix(in srgb, var(--red) 60%, transparent);
+  background: transparent;
+  color: var(--red);
+  font-family: var(--font-body);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background var(--dur-micro),
+    border-color var(--dur-micro);
+}
+
+.btn-danger:hover,
+.btn-danger:focus-visible {
+  background: var(--red-dim);
+  border-color: var(--red);
+}
+
+.library-confirm {
+  margin-inline-start: var(--space-3);
+  padding-inline-start: var(--space-4);
+  border-inline-start: 1px solid var(--border);
+}
+
+.library-confirm__text {
+  color: var(--text2);
+  max-width: 34ch;
+}
+
+/* One-line legend for the state marks. */
+.library-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+  color: var(--text2);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.library-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.library-legend .card-watched-badge {
+  position: static;
+  flex: none;
+}
+
+.library-legend__bar {
+  width: 26px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+.library-legend__bar span {
+  display: block;
+  width: 60%;
+  height: 100%;
+  background: var(--red);
+}
+
+.library-legend .card-save-btn {
+  position: static;
+  flex: none;
+  opacity: 1;
+  width: 22px;
+  height: 22px;
+}
+
+.library-legend .card-save-btn svg {
+  width: 12px;
+  height: 12px;
+}

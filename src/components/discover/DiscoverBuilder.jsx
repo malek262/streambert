@@ -4,7 +4,6 @@ import {
   activeFilters,
   clearFilter,
   FILTER_KEYS,
-  sortOptionsFor,
   supportsFilter,
 } from "../../utils/discoveryModel.mjs";
 import FilterIcon, { CaretIcon } from "./FilterIcons";
@@ -47,6 +46,16 @@ const range = (min, max, unit = "") => {
   if (hasMax) return `≤ ${max}${unit}`;
   return "";
 };
+
+/** Keys whose chip summarises a set of values, so the chip shows a count. */
+const MULTI_KEYS = new Set(["genre", "keyword", "providers"]);
+
+/** How many values a multi-select filter currently carries. */
+function selectedCount(filter) {
+  const values = filter?.values || {};
+  if (filter.key === "providers") return values.providers?.length || 0;
+  return (values.include?.length || 0) + (values.exclude?.length || 0);
+}
 
 function describe(filter, t, ctx) {
   const { values } = filter;
@@ -103,9 +112,7 @@ function describe(filter, t, ctx) {
     case "runtime":
       return range(values.min, values.max, ` ${t("discover.builder.minutes")}`);
     case "providers": {
-      const names = values.providers.map(
-        (id) => ctx.providerNames?.[id] || `#${id}`,
-      );
+      const names = values.providers.map((id) => ctx.providerNames?.[id] || `#${id}`);
       const parts = [names.join(", ")];
       if (values.monetization) {
         parts.push(t(`discover.availability.${values.monetization}`));
@@ -150,8 +157,6 @@ export default function DiscoverBuilder({
   filterLabels = null,
   ratingHint = null,
   mediaTypeOptions = null,
-  sortOptions: sortOptionsProp = null,
-  sortHint = null,
   query,
   onQueryChange,
   searchYear,
@@ -171,9 +176,7 @@ export default function DiscoverBuilder({
 
   const genreNames = useMemo(
     () =>
-      Object.fromEntries(
-        (genres || []).map((genre) => [String(genre.id), genre.name]),
-      ),
+      Object.fromEntries((genres || []).map((genre) => [String(genre.id), genre.name])),
     [genres],
   );
 
@@ -215,7 +218,8 @@ export default function DiscoverBuilder({
     document.addEventListener("scroll", position, true);
     const close = (event) => {
       if (event.type === "keydown" && event.key !== "Escape") return;
-      if (event.type === "pointerdown" && editor.current?.contains(event.target)) return;
+      if (event.type === "pointerdown" && editor.current?.contains(event.target))
+        return;
       if (event.key === "Escape") trigger?.focus();
       onChange(beforeEdit.current);
       setOpenKey(null);
@@ -231,9 +235,13 @@ export default function DiscoverBuilder({
     };
   }, [openKey, onChange]);
 
-  const sorts = useMemo(
-    () => sortOptionsProp || sortOptionsFor(backend, mediaType),
-    [sortOptionsProp, backend, mediaType],
+  // The popover header names the media type being filtered, not "Content".
+  const typeKind = t(
+    mediaType === "tv"
+      ? "discover.builder.typeSeries"
+      : mediaType === "movie"
+        ? "discover.builder.typeMovies"
+        : "discover.builder.typeAll",
   );
 
   // An explicit list is authoritative: list and search views offer exactly the
@@ -278,9 +286,9 @@ export default function DiscoverBuilder({
     };
     switch (key) {
       case "genre":
-        return <GenrePopover {...common} genres={genres || []} />;
+        return <GenrePopover {...common} kind={typeKind} genres={genres || []} />;
       case "keyword":
-        return <KeywordPopover {...common} apiKey={apiKey} />;
+        return <KeywordPopover {...common} kind={typeKind} apiKey={apiKey} />;
       case "releaseDate":
         return <ReleaseDatePopover {...common} />;
       case "rating":
@@ -318,7 +326,7 @@ export default function DiscoverBuilder({
           <RangePopover
             {...common}
             title={t("discover.builder.runtime")}
-            kind={t("discover.builder.content")}
+            kind={typeKind}
             minKey="runtimeMin"
             maxKey="runtimeMax"
             min={0}
@@ -332,7 +340,7 @@ export default function DiscoverBuilder({
           <ChoicePopover
             {...common}
             title={t("discover.builder.language")}
-            kind={t("discover.builder.content")}
+            kind={typeKind}
             options={languageOptions?.length ? languageOptions : LANGUAGE_CHOICES}
             valueKey="language"
           />
@@ -342,7 +350,7 @@ export default function DiscoverBuilder({
           <ChoicePopover
             {...common}
             title={t("discover.builder.country")}
-            kind={t("discover.builder.content")}
+            kind={typeKind}
             options={countryOptions?.length ? countryOptions : COUNTRY_CHOICES}
             valueKey="country"
           />
@@ -352,7 +360,7 @@ export default function DiscoverBuilder({
           <ChoicePopover
             {...common}
             title={t("discover.builder.network")}
-            kind={t("discover.builder.content")}
+            kind={typeKind}
             options={NETWORK_CHOICES}
             apiKey={apiKey}
             valueKey="network"
@@ -372,7 +380,7 @@ export default function DiscoverBuilder({
           <FlagPopover
             {...common}
             title={t("discover.builder.adult")}
-            kind={t("discover.builder.content")}
+            kind={typeKind}
             label={t("discover.builder.includeAdult")}
             valueKey="includeAdult"
           />
@@ -386,7 +394,7 @@ export default function DiscoverBuilder({
 
   return (
     <div className="discover-builder">
-      {/* ── Row 1: type, mode, sort ── */}
+      {/* ── Row 1: type switch, mode tabs, backend switch ── */}
       <div className="db-toolbar">
         {onMediaTypeChange && (
           <div className="db-segmented db-segmented--types" role="group">
@@ -455,49 +463,6 @@ export default function DiscoverBuilder({
             </button>
           </div>
         )}
-
-        {mode === "browse" && (
-          <div className="db-sort">
-            <select
-              className="db-select"
-              aria-label={t("discover.sortLabel")}
-              value={model.sort}
-              onChange={(event) => {
-                const sort = event.target.value;
-                const next = { ...model, sort, order: sort === "title" ? "asc" : "desc" };
-                onChange(next);
-                onApply(next);
-              }}
-            >
-              {sorts.map((option) => (
-                <option key={option.key} value={option.key}>
-                  {t(option.labelKey)}
-                </option>
-              ))}
-            </select>
-            {sortHint && <span className="db-hint db-sort__hint">{sortHint}</span>}
-            {!["rank", "random"].includes(model.sort) && <button
-              type="button"
-              className="db-icon-btn"
-              title={t(
-                model.order === "asc"
-                  ? "discover.builder.ascending"
-                  : "discover.builder.descending",
-              )}
-              onClick={() => {
-                const next = {
-                  ...model,
-                  order: model.order === "asc" ? "desc" : "asc",
-                };
-                onChange(next);
-                onApply(next);
-              }}
-            >
-              {model.order === "asc" ? "↑ " : "↓ "}
-              {t(model.order === "asc" ? "discover.builder.ascending" : "discover.builder.descending")}
-            </button>}
-          </div>
-        )}
       </div>
 
       {/* ── Row 2: search form, then the filter chips ── */}
@@ -543,65 +508,77 @@ export default function DiscoverBuilder({
 
       {mode === "browse" || availableFilters ? (
         <>
-          <div className="db-chips">
-            {available.map((key) => {
-              const filter = activeByKey[key];
-              const label = t(labels[key]);
-              const summary = filter
-                ? describe(filter, t, {
-                    providerNames,
-                    languageOptions,
-                    countryOptions,
-                  })
-                : "";
-              const isOpen = openKey === key;
-              return (
-                <div className="db-chip-wrap" key={key} ref={isOpen ? editor : null}>
-                  <button
-                    type="button"
-                    className={`db-chip${filter ? " db-chip--active" : ""}${
-                      isOpen ? " db-chip--open" : ""
-                    }`}
-                    onClick={() => {
-                      if (isOpen) onChange(beforeEdit.current);
-                      else beforeEdit.current = model;
-                      setOpenKey(isOpen ? null : key);
-                    }}
-                    aria-expanded={isOpen}
-                  >
-                    <FilterIcon filter={key} />
-                    <span className="db-chip__label">{label}</span>
-                    <span className="db-chip__value">
-                      {summary || <CaretIcon />}
-                    </span>
-                  </button>
-                  {filter && <button
-                    type="button"
-                    className="db-chip__remove"
-                    aria-label={`${t("discover.builder.remove")} ${label}`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      removeFilter(key);
-                    }}
-                  >
-                    ×
-                  </button>}
-                  {isOpen && renderPopover(key)}
-                </div>
-              );
-            })}
+          <div className="db-chips-row">
+            <div className="db-chips">
+              {available.map((key) => {
+                const filter = activeByKey[key];
+                const label = t(labels[key]);
+                const summary = filter
+                  ? describe(filter, t, {
+                      providerNames,
+                      languageOptions,
+                      countryOptions,
+                    })
+                  : "";
+                const count = filter && MULTI_KEYS.has(key) ? selectedCount(filter) : 0;
+                const isOpen = openKey === key;
+                return (
+                  <div className="db-chip-wrap" key={key} ref={isOpen ? editor : null}>
+                    <button
+                      type="button"
+                      className={`db-chip${filter ? " db-chip--active" : ""}${
+                        isOpen ? " db-chip--open" : ""
+                      }`}
+                      onClick={() => {
+                        if (isOpen) onChange(beforeEdit.current);
+                        else beforeEdit.current = model;
+                        setOpenKey(isOpen ? null : key);
+                      }}
+                      aria-expanded={isOpen}
+                    >
+                      <FilterIcon filter={key} />
+                      <span className="db-chip__label">{label}</span>
+                      {count > 0 ? (
+                        <span className="db-chip__count" title={summary || undefined}>
+                          {count}
+                        </span>
+                      ) : (
+                        <span className="db-chip__value">
+                          {summary || <CaretIcon />}
+                        </span>
+                      )}
+                    </button>
+                    {filter && (
+                      <button
+                        type="button"
+                        className="db-chip__remove"
+                        aria-label={`${t("discover.builder.remove")} ${label}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          removeFilter(key);
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                    {isOpen && renderPopover(key)}
+                  </div>
+                );
+              })}
 
-            {active.length > 0 && (
-              <>
+              {active.length > 0 && (
                 <button type="button" className="db-link" onClick={clearAll}>
                   {t("discover.builder.clearAll")}
                 </button>
-              </>
-            )}
+              )}
+            </div>
 
-            <span className="db-spacer" />
             {canReset && (
-              <button type="button" className="db-btn db-btn--ghost" onClick={onReset}>
+              <button
+                type="button"
+                className="db-btn db-btn--ghost db-reset"
+                onClick={onReset}
+              >
                 {t("discover.builder.reset")}
               </button>
             )}
@@ -609,9 +586,7 @@ export default function DiscoverBuilder({
 
           {mode === "browse" && presets?.length > 0 && (
             <div className="db-presets">
-              <span className="db-presets__caption">
-                {t("discover.presets.title")}
-              </span>
+              <span className="db-presets__caption">{t("discover.presets.title")}</span>
               {presets.map((preset) => (
                 <button
                   type="button"
@@ -629,6 +604,61 @@ export default function DiscoverBuilder({
           )}
         </>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Sort control for the results line ("54 results · Sort: Popularity ↓").
+ * It lives beside the result count so the toolbar keeps no dead gap.
+ */
+export function DiscoverSort({ model, onChange, onApply, sortOptions, sortHint }) {
+  const { t } = useTranslation();
+  const orderLabel = t(
+    model.order === "asc"
+      ? "discover.builder.ascending"
+      : "discover.builder.descending",
+  );
+
+  return (
+    <div className="db-sort db-sort--inline">
+      <span className="db-sort__label">{t("discover.resultsSort")}</span>
+      <select
+        className="db-select"
+        aria-label={t("discover.sortLabel")}
+        value={model.sort}
+        onChange={(event) => {
+          const sort = event.target.value;
+          const next = { ...model, sort, order: sort === "title" ? "asc" : "desc" };
+          onChange(next);
+          onApply(next);
+        }}
+      >
+        {(sortOptions || []).map((option) => (
+          <option key={option.key} value={option.key}>
+            {t(option.labelKey)}
+          </option>
+        ))}
+      </select>
+      {sortHint && <span className="db-hint db-sort__hint">{sortHint}</span>}
+      {!["rank", "random"].includes(model.sort) && (
+        <button
+          type="button"
+          className="db-icon-btn"
+          title={orderLabel}
+          aria-label={orderLabel}
+          onClick={() => {
+            const next = {
+              ...model,
+              order: model.order === "asc" ? "desc" : "asc",
+            };
+            onChange(next);
+            onApply(next);
+          }}
+        >
+          {model.order === "asc" ? "↑" : "↓"}
+        </button>
+      )}
     </div>
   );
 }

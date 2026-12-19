@@ -15,9 +15,40 @@ import {
   BackIcon,
   HelpIcon,
 } from "./Icons";
+import "../styles/sidebar.css";
+
+// The rail is 72px wide: the watchlist strip can only show a few posters, so
+// it reports whether more of the list lies below the fold.
+function useStripOverflow(ref, deps) {
+  const [overflows, setOverflows] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+
+    const update = () => {
+      setOverflows(el.scrollHeight - el.scrollTop - el.clientHeight > 4);
+    };
+
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+
+    return () => {
+      el.removeEventListener("scroll", update);
+      observer.disconnect();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+
+  return overflows;
+}
 
 export default function Sidebar({
-  page,
+  activePage,
+  page, // legacy callers that do not compute activePage yet
   onNavigate,
   onDiscover,
   onSearch,
@@ -31,10 +62,15 @@ export default function Sidebar({
   onShowShortcuts,
 }) {
   const { t } = useTranslation();
+  // App computes the rail section to highlight (a title page keeps the section
+  // it was opened from); `page` only serves callers that predate activePage.
+  const railPage = activePage === undefined ? page : activePage;
   const [dragOver, setDragOver] = useState(null);
   const dragItem = useRef(null);
   const dragNode = useRef(null);
   const seasonalEvent = useSeasonalEvent();
+  const savedRef = useRef(null);
+  const savedOverflows = useStripOverflow(savedRef, [savedList]);
 
   const [tooltip, setTooltip] = useState(null); // { title, y }
   const [contextMenu, setContextMenu] = useState(null); // { item, x, y }
@@ -108,124 +144,153 @@ export default function Sidebar({
   return (
     <div className="sidebar">
       <div
-        className="sidebar-logo"
+        className="sidebar-brand"
         onClick={() => onNavigate("home")}
-        title="Streambert"
-        style={{ position: "relative" }}
+        title={t("sidebar.appName")}
+        role="button"
+        tabIndex={0}
+        aria-label={t("sidebar.appName")}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onNavigate("home");
+          }
+        }}
       >
-        <StreambertLogo />
-        {seasonalEvent && seasonalEvent.render()}
+        <div className="sidebar-logo">
+          <StreambertLogo />
+          {seasonalEvent && seasonalEvent.render()}
+        </div>
+        <span className="sidebar-wordmark">{t("sidebar.appName")}</span>
       </div>
 
       {canGoBack && (
-        <SideBtn onClick={onBack} icon={<BackIcon />} label="Back (Ctrl+Z)" />
+        <SideBtn onClick={onBack} icon={<BackIcon />} label={t("sidebar.back")} />
       )}
 
-      <SideBtn onClick={onSearch} icon={<SearchIcon />} label="Search  (⌘F)" />
+      <SideBtn onClick={onSearch} icon={<SearchIcon />} label={t("sidebar.search")} />
       <SideBtn
-        active={page === "home"}
+        active={railPage === "home"}
         onClick={() => onNavigate("home")}
         icon={<HomeIcon />}
-        label="Home"
+        label={t("sidebar.home")}
       />
       <SideBtn
-        active={page === "discover"}
+        active={railPage === "discover"}
         onClick={onDiscover}
         icon={<FilmIcon />}
         label={t("sidebar.discover")}
       />
       <SideBtn
-        active={page === "iptv"}
+        active={railPage === "iptv"}
         onClick={() => onNavigate("iptv")}
         icon={<TVIcon />}
         label={t("iptv.title")}
       />
       <SideBtn
-        active={page === "history"}
+        active={railPage === "history"}
         onClick={() => onNavigate("history")}
         icon={<HistoryIcon />}
-        label="Library & History"
+        label={t("sidebar.library")}
       />
       <SideBtn
-        active={page === "downloads"}
+        active={railPage === "downloads"}
         onClick={() => onNavigate("downloads")}
         icon={<DownloadsQueueIcon />}
-        label="Downloads"
+        label={t("sidebar.downloads")}
         badge={activeDownloads > 0 ? activeDownloads : null}
       />
 
       <div className="sidebar-sep" />
 
-      <div className="sidebar-saved">
-        {savedList.map((item, index) => {
-          const key = `${item.media_type}_${item.id}`;
-          const title = item.title || item.name;
-          return (
-            <div
-              key={key}
-              className={`saved-thumb${dragOver === index ? " drag-over" : ""}`}
-              draggable
-              onDragStart={(e) => handleDragStart(e, index)}
-              onDragEnd={handleDragEnd}
-              onDragEnter={(e) => handleDragEnter(e, index)}
-              onDragOver={handleDragOver}
-              onDrop={(e) => handleDrop(e, index)}
-              onContextMenu={(e) => handleContextMenu(e, item)}
-              onMouseEnter={(e) => handleMouseEnter(e, title)}
-              onMouseLeave={handleMouseLeave}
-              style={{ cursor: "grab", position: "relative" }}
-            >
-              <button
-                type="button"
-                className="saved-thumb__open"
-                aria-label={title}
-                onClick={() =>
-                  onNavigate(item.media_type === "tv" ? "tv" : "movie", item)
-                }
-              >
-                {item.poster_path ? (
-                  <img
-                    src={imgUrl(item.poster_path, "w200")}
-                    alt=""
-                    draggable={false}
-                  />
-                ) : (
-                  <span className="no-img">
-                    {item.media_type === "tv" ? <TVIcon /> : <FilmIcon />}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                className="saved-thumb__remove"
-                title={t("sidebar.unpin")}
-                aria-label={`${t("sidebar.unpin")}: ${title}`}
-                onMouseEnter={handleMouseLeave}
-                onClick={() => {
-                  setTooltip(null);
-                  onChangeShortcut(item, false);
-                }}
-              >
-                ×
-              </button>
-              {dragOver === index && (
-                <div
-                  style={{
-                    position: "absolute",
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: 3,
-                    background: "var(--red)",
-                    borderRadius: 2,
-                    pointerEvents: "none",
-                  }}
-                />
-              )}
+      {savedList.length > 0 && (
+        <div className="sidebar-saved-section">
+          <div className="sidebar-saved-label">
+            <span className="sidebar-saved-name">{t("sidebar.watchlist")}</span>
+            <span className="sidebar-saved-count">{savedList.length}</span>
+          </div>
+
+          <div className="sidebar-saved" ref={savedRef}>
+            <div className="sidebar-saved-list">
+              {savedList.map((item, index) => {
+                const key = `${item.media_type}_${item.id}`;
+                const title = item.title || item.name;
+                return (
+                  <div
+                    key={key}
+                    className={`saved-thumb${dragOver === index ? " drag-over" : ""}`}
+                    draggable
+                    onDragStart={(e) => handleDragStart(e, index)}
+                    onDragEnd={handleDragEnd}
+                    onDragEnter={(e) => handleDragEnter(e, index)}
+                    onDragOver={handleDragOver}
+                    onDrop={(e) => handleDrop(e, index)}
+                    onContextMenu={(e) => handleContextMenu(e, item)}
+                    onMouseEnter={(e) => handleMouseEnter(e, title)}
+                    onMouseLeave={handleMouseLeave}
+                    style={{ cursor: "grab", position: "relative" }}
+                  >
+                    <button
+                      type="button"
+                      className="saved-thumb__open"
+                      aria-label={title}
+                      onClick={() =>
+                        onNavigate(item.media_type === "tv" ? "tv" : "movie", item, {
+                          fromWatchlist: true,
+                        })
+                      }
+                    >
+                      {item.poster_path ? (
+                        <img
+                          src={imgUrl(item.poster_path, "w200")}
+                          alt=""
+                          draggable={false}
+                        />
+                      ) : (
+                        <span className="no-img">
+                          {item.media_type === "tv" ? <TVIcon /> : <FilmIcon />}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="saved-thumb__remove"
+                      title={t("sidebar.unpin")}
+                      aria-label={`${t("sidebar.unpin")}: ${title}`}
+                      onMouseEnter={handleMouseLeave}
+                      onClick={() => {
+                        setTooltip(null);
+                        onChangeShortcut(item, false);
+                      }}
+                    >
+                      ×
+                    </button>
+                    {dragOver === index && (
+                      <div
+                        style={{
+                          position: "absolute",
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          height: 3,
+                          background: "var(--red)",
+                          borderRadius: 2,
+                          pointerEvents: "none",
+                        }}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </div>
-          );
-        })}
-      </div>
+          </div>
+
+          <div
+            className={`sidebar-saved-fade${savedOverflows ? " is-visible" : ""}`}
+            aria-hidden="true"
+          />
+        </div>
+      )}
 
       {tooltip && (
         <div className="saved-thumb-tooltip" style={{ top: tooltip.y }}>
@@ -260,22 +325,22 @@ export default function Sidebar({
         <SideBtn
           onClick={onShowShortcuts}
           icon={<HelpIcon />}
-          label="Help & Shortcuts (?)"
+          label={t("sidebar.help")}
         />
         <SideBtn
-          active={page === "settings"}
+          active={railPage === "settings"}
           onClick={() => onNavigate("settings")}
           icon={<SettingsIcon />}
-          label="Settings"
+          label={t("sidebar.settings")}
         />
         <button
-          className="sidebar-btn"
+          className="sidebar-btn sidebar-btn--quit"
           onClick={() => window.electron?.quitApp?.()}
-          title="Quit App"
-          style={{ color: "#e53e3e", marginTop: 4 }}
+          title={t("sidebar.quit")}
+          aria-label={t("sidebar.quit")}
         >
           <QuitIcon />
-          <span className="tooltip">Quit App</span>
+          <span className="tooltip">{t("sidebar.quit")}</span>
         </button>
       </div>
     </div>

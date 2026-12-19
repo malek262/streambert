@@ -41,11 +41,12 @@ export default function BrandRow({ item, onOpenCategory }) {
             className="brand-mark"
             onClick={() => open(logo)}
             aria-label={logo.name}
+            title={logo.name}
           >
             <ProviderMark {...logo} />
           </button>
         ) : (
-          <span key={key} className="brand-mark brand-mark--static">
+          <span key={key} className="brand-mark brand-mark--static" title={logo.name}>
             <ProviderMark {...logo} />
           </span>
         );

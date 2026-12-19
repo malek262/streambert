@@ -43,6 +43,7 @@ import {
   FilmIcon,
   DownloadIcon,
   WatchedIcon,
+  EyeIcon,
   TrailerIcon,
   RatingLockIcon,
   SourceIcon,
@@ -58,15 +59,14 @@ import TrailerModal from "../components/TrailerModal";
 import BlockedStatsModal from "../components/BlockedStatsModal";
 import { useBlockedStats } from "../utils/useBlockedStats";
 import MediaCard from "../components/MediaCard";
-import RatingsPanel, {
+import {
   PrimaryRating,
+  RatingChips,
   primaryRatingSource,
 } from "../components/RatingsPanel";
+import "../styles/detail.css";
 import { useMediaRatings } from "../utils/mdblist";
-import {
-  storage,
-  STORAGE_KEYS,
-} from "../utils/storage";
+import { storage, STORAGE_KEYS } from "../utils/storage";
 import {
   isSourceUnavailable,
   recordSourceFailure,
@@ -118,10 +118,7 @@ import {
   parseQualitySignal,
   samePlaybackLocation,
 } from "../utils/embedwaveSelection.mjs";
-import {
-  resolveSourceFlow,
-  resolveWebviewStream,
-} from "../utils/arabicSourceFlow";
+import { resolveSourceFlow, resolveWebviewStream } from "../utils/arabicSourceFlow";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
 import { isFutureDate } from "../utils/dates.mjs";
@@ -297,10 +294,7 @@ export default function MoviePage({
   });
 
   // Derived: detect anime before any effects so effects can use it
-  const isAnime = useMemo(
-    () => isAnimeContent(item, details),
-    [item.id, details],
-  );
+  const isAnime = useMemo(() => isAnimeContent(item, details), [item.id, details]);
 
   // Providers that expose several audio tracks open on the title's original
   // language, so a Korean film does not start on an English dub.
@@ -426,9 +420,7 @@ export default function MoviePage({
   }, [progressKey, pct, d?.runtime]);
 
   // Read threshold from settings (default 20s), stable across renders
-  const [watchedThreshold] = useState(
-    () => storage.get("watchedThreshold") ?? 20,
-  );
+  const [watchedThreshold] = useState(() => storage.get("watchedThreshold") ?? 20);
 
   // Resume where the user stopped, and skip ±90 s, on every embed provider.
   // The app's own overlay (resume toast, ±90 s) follows the pointer: it appears
@@ -496,10 +488,7 @@ export default function MoviePage({
     // Videos and images ride along with the details, so the trailer button and
     // the backdrop are ready with the first response instead of a second
     // round-trip.
-    tmdbFetch(
-      `/movie/${item.id}?append_to_response=videos,images`,
-      apiKey,
-    )
+    tmdbFetch(`/movie/${item.id}?append_to_response=videos,images`, apiKey)
       .then((d) => {
         if (mounted) setDetails(d);
       })
@@ -563,9 +552,7 @@ export default function MoviePage({
         if (!mounted) return;
         const parts = (data.parts || [])
           .map((p) => ({ ...p, media_type: "movie" }))
-          .sort((a, b) =>
-            (a.release_date || "").localeCompare(b.release_date || ""),
-          );
+          .sort((a, b) => (a.release_date || "").localeCompare(b.release_date || ""));
         if (parts.length > 1) {
           setCollection({ name: data.name, parts });
         }
@@ -606,19 +593,15 @@ export default function MoviePage({
   useEffect(() => {
     let mounted = true;
     if (isAnime) {
-      fetchAnilistData(item.title || item.name, "ANIME", item.id).then(
-        (data) => {
-          if (mounted && data) setAnilistData(data);
-        },
-      );
+      fetchAnilistData(item.title || item.name, "ANIME", item.id).then((data) => {
+        if (mounted && data) setAnilistData(data);
+      });
       // Switch to anime source if current source is not an anime source
       // (anime-only tagged sources and anime-capable ones like Vidnest are fine).
       // Title-resolved sources stay: they serve anime with Arabic subs too.
       if (!sourceIsAnimeCapable(playerSource) && !sourceIsTitleResolved(playerSource)) {
         const saved = storage.get("playerSource");
-        setPlayerSource(
-          sourceIsAnimeCapable(saved) ? saved : ANIME_DEFAULT_SOURCE,
-        );
+        setPlayerSource(sourceIsAnimeCapable(saved) ? saved : ANIME_DEFAULT_SOURCE);
       }
     } else {
       // Switch back to non-anime source if current source is anime-only
@@ -648,8 +631,7 @@ export default function MoviePage({
     resolveEpochRef.current = epoch;
     const requestId = isEmbedwave ? createAutoRequestId() : null;
     if (requestId) embedwaveRequestIdRef.current = requestId;
-    const isCurrent = () =>
-      resolveEpochRef.current === epoch && playingRef.current;
+    const isCurrent = () => resolveEpochRef.current === epoch && playingRef.current;
     resolvingUrlRef.current = true;
     setResolvingUrl(true);
     setResolveError(null);
@@ -718,8 +700,7 @@ export default function MoviePage({
                     providerId: res.provider,
                     providerName: res.providerName || res.provider,
                     sourceUrl: res.source?.url || null,
-                    sourceLabel:
-                      sourceSummary(res.source) || res.source?.label || null,
+                    sourceLabel: sourceSummary(res.source) || res.source?.label || null,
                     release: res.source?.label || "",
                   }
                 : null,
@@ -978,9 +959,7 @@ export default function MoviePage({
           providerName: provider.name,
         }),
       );
-      return (
-        res || { ok: false, error: i18n.t("sources.embedwave.loadFailed") }
-      );
+      return res || { ok: false, error: i18n.t("sources.embedwave.loadFailed") };
     },
     [embedwaveArgs],
   );
@@ -993,8 +972,7 @@ export default function MoviePage({
       resolveEpochRef.current = epoch;
       embedwaveRequestIdRef.current = null;
       embedwaveQualitiesRef.current = null;
-      const isCurrent = () =>
-        resolveEpochRef.current === epoch && playingRef.current;
+      const isCurrent = () => resolveEpochRef.current === epoch && playingRef.current;
       // The guest drops to about:blank while the main process verifies the
       // stream; without this the player area would be a black rectangle. The
       // pick is pending, not current: it must not be marked as playing until
@@ -1035,9 +1013,7 @@ export default function MoviePage({
             audio: source.audio?.[0] ?? null,
           });
         }
-        setMatchedSource(
-          res.matched ? { ...res.matched, source: playerSource } : null,
-        );
+        setMatchedSource(res.matched ? { ...res.matched, source: playerSource } : null);
         embedwaveQualitiesRef.current = Array.isArray(res.qualities)
           ? res.qualities
           : null;
@@ -1068,13 +1044,7 @@ export default function MoviePage({
         }
       }
     },
-    [
-      embedwaveArgs,
-      mediaKeyForServer,
-      playerSource,
-      progressKey,
-      resetPlayerState,
-    ],
+    [embedwaveArgs, mediaKeyForServer, playerSource, progressKey, resetPlayerState],
   );
 
   const handleForgetEmbedwavePin = useCallback(() => {
@@ -1180,10 +1150,7 @@ export default function MoviePage({
       setGamepadEnabled(storage.get(STORAGE_KEYS.GAMEPAD_ENABLED) !== false);
     window.addEventListener("streambert:gamepad-settings-changed", handler);
     return () =>
-      window.removeEventListener(
-        "streambert:gamepad-settings-changed",
-        handler,
-      );
+      window.removeEventListener("streambert:gamepad-settings-changed", handler);
   }, []);
 
   useEffect(() => {
@@ -1259,7 +1226,12 @@ export default function MoviePage({
           return prev;
         }
         // The variant that is playing now is the release subtitles are matched to.
-        return { ...prev, sourceUrl: next.url, sourceLabel, release: next.label || prev.release };
+        return {
+          ...prev,
+          sourceUrl: next.url,
+          sourceLabel,
+          release: next.label || prev.release,
+        };
       });
     };
 
@@ -1296,9 +1268,7 @@ export default function MoviePage({
         sourceResolver(playerSource) === "embedwave" &&
         isLocalPlaybackUrl(resolvedPlayerUrlRef.current)
       ) {
-        setResolveError(
-          event?.errorDescription || `ERR ${event?.errorCode ?? "?"}`,
-        );
+        setResolveError(event?.errorDescription || `ERR ${event?.errorCode ?? "?"}`);
         done();
         return;
       }
@@ -1382,9 +1352,7 @@ export default function MoviePage({
             // Documented provider postMessage events (fresh data only)
             result = eventResult;
           } else if (progressViaFrames && window.electron?.queryVideoProgress) {
-            result = await window.electron.queryVideoProgress(
-              wv.getWebContentsId(),
-            );
+            result = await window.electron.queryVideoProgress(wv.getWebContentsId());
           } else {
             result = await wv.executeJavaScript(`
               (() => {
@@ -1457,12 +1425,17 @@ export default function MoviePage({
             const watchedPct = (ct / result.duration) * 100;
             if (
               !autoMarkedRef.current &&
-              (watchedPct >= WATCHED_PERCENT || (remaining <= watchedThreshold && remaining >= 0))
+              (watchedPct >= WATCHED_PERCENT ||
+                (remaining <= watchedThreshold && remaining >= 0))
             ) {
               autoMarkedRef.current = true;
-              onMarkWatchedRef.current?.(progressKey, { ...d, media_type: "movie" }, {
-                source: "auto",
-              });
+              onMarkWatchedRef.current?.(
+                progressKey,
+                { ...d, media_type: "movie" },
+                {
+                  source: "auto",
+                },
+              );
             }
           }
         } catch {}
@@ -1472,7 +1445,14 @@ export default function MoviePage({
       clearTimeout(timer);
       clearInterval(interval);
     };
-  }, [playing, progressKey, watchedThreshold, playerSource, progressViaFrames, readPlayerEvents]);
+  }, [
+    playing,
+    progressKey,
+    watchedThreshold,
+    playerSource,
+    progressViaFrames,
+    readPlayerEvents,
+  ]);
 
   const handlePlay = useCallback(() => {
     setM3u8Url(null);
@@ -1586,8 +1566,7 @@ export default function MoviePage({
     const onChange = () => {
       const active = !!document.fullscreenElement;
       setPlayerFullscreen(active);
-      if (active)
-        document.documentElement.setAttribute("data-player-fullscreen", "1");
+      if (active) document.documentElement.setAttribute("data-player-fullscreen", "1");
       else document.documentElement.removeAttribute("data-player-fullscreen");
       const id = webviewRef.current?.getWebContentsId?.() ?? null;
       if (id != null)
@@ -1654,14 +1633,41 @@ export default function MoviePage({
         dl.status === "downloading"),
   );
 
+  // The compact sticky bar appears once the hero has scrolled away.
+  const heroRef = useRef(null);
+  const [heroGone, setHeroGone] = useState(false);
+  useEffect(() => {
+    const hero = heroRef.current;
+    if (!hero || typeof IntersectionObserver === "undefined") return undefined;
+    const observer = new IntersectionObserver(
+      ([entry]) => setHeroGone(!entry.isIntersecting),
+      { threshold: 0 },
+    );
+    observer.observe(hero);
+    return () => observer.disconnect();
+  }, []);
+
   return (
-    <div className="fade-in">
-      <div className="detail-hero">
-        <DetailBackdrop
-          path={d.backdrop_path}
-          backdrops={d.images?.backdrops}
-        />
+    <div className="fade-in detail-page">
+      <div
+        className={`detail-sticky${heroGone ? " detail-sticky--on" : ""}`}
+        aria-hidden={!heroGone}
+      >
+        <button
+          className="detail-sticky__back"
+          onClick={onBack}
+          tabIndex={heroGone ? 0 : -1}
+        >
+          <BackIcon /> {t("detail.stickyBack", { defaultValue: "Back" })}
+        </button>
+        <div className="detail-sticky__title" title={title}>
+          {title}
+        </div>
+      </div>
+      <div className="detail-hero" ref={heroRef}>
+        <DetailBackdrop path={d.backdrop_path} backdrops={d.images?.backdrops} />
         <div className="detail-gradient" />
+        <div className="detail-text-scrim" />
         <button className="detail-back" onClick={onBack}>
           <BackIcon /> {t("movie.back")}
         </button>
@@ -1691,21 +1697,37 @@ export default function MoviePage({
           </div>
           <div className="detail-info">
             <h1 className="detail-title">{title}</h1>
-            <div className="detail-meta">
-              <PrimaryRating ratings={mdblistRatings} fallback={displayScore} />
+            <div className="detail-facts">
               {year && <span>{year}</span>}
-              {d.runtime && <span>{t("movie.runtimeMin", { runtime: d.runtime })}</span>}
-              {d.original_language && (
-                <span>{d.original_language?.toUpperCase()}</span>
+              {d.runtime && (
+                <span>{t("movie.runtimeMin", { runtime: d.runtime })}</span>
               )}
+              {d.original_language && <span>{d.original_language?.toUpperCase()}</span>}
+            </div>
+            <div className="detail-badges">
               {rating.cert && (
                 <span
-                  className={`detail-cert${restricted ? " detail-cert--restricted" : ""}`}
+                  className={`detail-badge detail-cert${restricted ? " detail-cert--restricted" : ""}`}
                   title={restricted ? t("movie.inappropriateAge") : undefined}
                 >
                   {restricted && <RatingLockIcon size={11} />}
                   {rating.cert}
                 </span>
+              )}
+            </div>
+            <div className="detail-ratings">
+              <PrimaryRating ratings={mdblistRatings} fallback={displayScore} />
+              {mdblistRatingsLoading && !mdblistRatings ? (
+                <span className="detail-ratings__loading">{t("ratings.loading")}</span>
+              ) : (
+                <RatingChips
+                  ratings={mdblistRatings}
+                  score={mdblistScore}
+                  exclude={
+                    primaryRatingSource(mdblistRatings) ||
+                    (displayScore ? "tmdb" : null)
+                  }
+                />
               )}
             </div>
             {!isWatched && displayPct > 0 && (
@@ -1769,27 +1791,35 @@ export default function MoviePage({
                   <DownloadIcon /> {t("movie.download")}
                 </button>
               )}
-              <button className="btn btn-secondary" onClick={onSave}>
+              <button
+                className={`btn detail-toggle${isSaved ? " detail-toggle--on" : ""}`}
+                onClick={onSave}
+                aria-pressed={isSaved}
+              >
                 {isSaved ? <BookmarkFillIcon /> : <BookmarkIcon />}
                 {isSaved ? t("movie.saved") : t("movie.save")}
               </button>
               {!isUnreleased &&
                 (isWatched ? (
                   <button
-                    className="btn btn-ghost watched-btn"
+                    className="btn detail-toggle detail-toggle--watched detail-toggle--on"
                     onClick={() => onMarkUnwatched?.(progressKey)}
+                    aria-pressed
                   >
-                    <WatchedIcon size={16} /> {t("movie.watched")}
+                    <WatchedIcon size={16} />{" "}
+                    {t("movie.watchedVerb", { defaultValue: "Watched" })}
                   </button>
                 ) : (
                   <>
                     <button
-                      className="btn btn-ghost"
+                      className="btn detail-toggle detail-toggle--watched"
                       onClick={() =>
                         onMarkWatched?.(progressKey, { ...d, media_type: "movie" })
                       }
+                      aria-pressed={false}
                     >
-                      {t("movie.markWatched")}
+                      <EyeIcon />{" "}
+                      {t("movie.markWatchedVerb", { defaultValue: "Mark watched" })}
                     </button>
                     {hasProgress && (
                       <button
@@ -1807,14 +1837,6 @@ export default function MoviePage({
                 ))}
             </div>
             <p className="detail-overview">{displayOverview}</p>
-            <RatingsPanel
-              ratings={mdblistRatings}
-              score={mdblistScore}
-              loading={mdblistRatingsLoading}
-              exclude={
-                primaryRatingSource(mdblistRatings) || (displayScore ? "tmdb" : null)
-              }
-            />
             <div className="genres">
               {displayGenres.map((g) => (
                 <button
@@ -1836,8 +1858,17 @@ export default function MoviePage({
                 </button>
               ))}
             </div>
-            <BrandRow item={{ ...item, media_type: "movie" }} onOpenCategory={onOpenCategory} />
-            <ImdbFacts certificate={rating.cert} type="movie" id={item.id} apiKey={apiKey} ratings={mdblistRatings} />
+            <BrandRow
+              item={{ ...item, media_type: "movie" }}
+              onOpenCategory={onOpenCategory}
+            />
+            <ImdbFacts
+              certificate={rating.cert}
+              type="movie"
+              id={item.id}
+              apiKey={apiKey}
+              ratings={mdblistRatings}
+            />
           </div>
         </div>
       </div>
@@ -1847,11 +1878,14 @@ export default function MoviePage({
           <div
             className={`player-wrap${playerFullscreen ? " player-wrap--fullscreen" : ""}`}
             ref={playerWrapRef}
-           onMouseMove={showControls}>
+            onMouseMove={showControls}
+          >
             {playerToast && controlsVisible && (
               <div className="player-toast">{playerToast}</div>
             )}
-            <div className={`player-skip${controlsVisible ? " player-skip--visible" : ""}`}>
+            <div
+              className={`player-skip${controlsVisible ? " player-skip--visible" : ""}`}
+            >
               <button
                 type="button"
                 onClick={() => seekPlayer(-90, { relative: true })}
@@ -1892,9 +1926,7 @@ export default function MoviePage({
                     pending={embedwavePending}
                     playerStarting={!resolvingUrl && !!resolvedPlayerUrl}
                     title={title}
-                    backdrop={
-                      d.backdrop_path ? imgUrl(d.backdrop_path, "w780") : null
-                    }
+                    backdrop={d.backdrop_path ? imgUrl(d.backdrop_path, "w780") : null}
                   />
                 ) : sourceResolver(playerSource) === "arabic" ? (
                   <ArabicSourceLoader
@@ -1911,8 +1943,8 @@ export default function MoviePage({
                     <span style={{ fontSize: 14, color: "var(--text2)" }}>
                       {t("movie.loadingSource", {
                         source:
-                          PLAYER_SOURCES.find((s) => s.id === playerSource)
-                            ?.label ?? t("movie.sourceLower"),
+                          PLAYER_SOURCES.find((s) => s.id === playerSource)?.label ??
+                          t("movie.sourceLower"),
                       })}
                     </span>
                   </>
@@ -2026,9 +2058,7 @@ export default function MoviePage({
               // A fresh guest per UA mode: loadURL's userAgent override sticks
               // to the WebContents, so it can't be unset on a reused webview.
               key={sourceUsesCleanUa(playerSource) ? "ua-clean" : "ua-default"}
-              useragent={
-                sourceUsesCleanUa(playerSource) ? CLEAN_USER_AGENT : undefined
-              }
+              useragent={sourceUsesCleanUa(playerSource) ? CLEAN_USER_AGENT : undefined}
               src={
                 pipOpen
                   ? "about:blank"
@@ -2053,8 +2083,7 @@ export default function MoviePage({
                 height: "100%",
                 border: "none",
                 visibility:
-                  webviewLoading ||
-                  (sourceIsAsync(playerSource) && !resolvedPlayerUrl)
+                  webviewLoading || (sourceIsAsync(playerSource) && !resolvedPlayerUrl)
                     ? "hidden"
                     : "visible",
               }}
@@ -2081,8 +2110,7 @@ export default function MoviePage({
                 className="player-overlay-btn"
                 onClick={() => {
                   const rect = sourceRef.current?.getBoundingClientRect();
-                  if (rect)
-                    setMenuPos({ top: rect.bottom + 6, left: rect.left });
+                  if (rect) setMenuPos({ top: rect.bottom + 6, left: rect.left });
                   setShowSubMenu(false);
                   setShowSourceMenu((v) => !v);
                 }}
@@ -2100,10 +2128,7 @@ export default function MoviePage({
                   if (rect)
                     setSubMenuPos({
                       top: rect.bottom + 6,
-                      left: Math.max(
-                        12,
-                        Math.min(rect.left, window.innerWidth - 372),
-                      ),
+                      left: Math.max(12, Math.min(rect.left, window.innerWidth - 372)),
                     });
                   setShowSourceMenu(false);
                   setShowSubMenu((v) => !v);
@@ -2114,8 +2139,7 @@ export default function MoviePage({
                 {appSubs.active && <span className="player-overlay-dot" />}
               </button>
               {/* Sub/Dub toggle: HiAnime, and anime-capable sources (Vidnest) on anime titles */}
-              {((sourceIsAsync(playerSource) &&
-                !sourceIsTitleResolved(playerSource)) ||
+              {((sourceIsAsync(playerSource) && !sourceIsTitleResolved(playerSource)) ||
                 (isAnime && sourceSupportsAnime(playerSource))) && (
                 <button
                   className="player-overlay-btn"
@@ -2146,10 +2170,7 @@ export default function MoviePage({
                 </button>
               )}
               {matchedSource?.title && (
-                <span
-                  className="player-overlay-matched"
-                  title={matchedSource.title}
-                >
+                <span className="player-overlay-matched" title={matchedSource.title}>
                   {matchedSource.title}
                 </span>
               )}
@@ -2212,8 +2233,7 @@ export default function MoviePage({
                       // A source that keeps failing (or one that cannot be
                       // resolved at all today) stays visible but cannot be
                       // picked: no silent swap to another server.
-                      const unavailable =
-                        src.disabled || isSourceUnavailable(src.id);
+                      const unavailable = src.disabled || isSourceUnavailable(src.id);
                       return (
                         <button
                           key={src.id}
@@ -2225,9 +2245,7 @@ export default function MoviePage({
                             (unavailable ? " source-dropdown__item--disabled" : "")
                           }
                           disabled={unavailable}
-                          title={
-                            unavailable ? t("sources.unavailable") : undefined
-                          }
+                          title={unavailable ? t("sources.unavailable") : undefined}
                           onClick={() => {
                             setShowSourceMenu(false);
                             if (src.id === playerSource || unavailable) return;
@@ -2243,9 +2261,7 @@ export default function MoviePage({
                             <span className="source-dropdown__tag">{src.tag}</span>
                           )}
                           {src.note && (
-                            <span className="source-dropdown__note">
-                              {src.note}
-                            </span>
+                            <span className="source-dropdown__note">{src.note}</span>
                           )}
                         </button>
                       );
@@ -2284,9 +2300,7 @@ export default function MoviePage({
                   className="player-downloaded-icon"
                   style={{
                     color:
-                      movieDownload.status === "downloading"
-                        ? "var(--red)"
-                        : "#4caf50",
+                      movieDownload.status === "downloading" ? "var(--red)" : "#4caf50",
                   }}
                 >
                   {movieDownload.status === "downloading" ? "↓" : "✓"}
@@ -2294,9 +2308,7 @@ export default function MoviePage({
               ) : (
                 <DownloadIcon />
               )}
-              {!movieDownload && m3u8Url && (
-                <span className="player-overlay-dot" />
-              )}
+              {!movieDownload && m3u8Url && <span className="player-overlay-dot" />}
               {!sourceSupportsProgress(playerSource) && (
                 <span
                   className="player-no-progress-hint"
@@ -2329,9 +2341,7 @@ export default function MoviePage({
             </div>
           )}
           <div className="progress-mark-row">
-            <span
-              style={{ fontSize: 12, color: "var(--text3)", marginRight: 4 }}
-            >
+            <span style={{ fontSize: 12, color: "var(--text3)", marginRight: 4 }}>
               {t("movie.markProgress")}
             </span>
             {[25, 50, 75, 100].map((p) => (
@@ -2349,7 +2359,7 @@ export default function MoviePage({
       )}
 
       {collection && onSelect && (
-        <div className="section">
+        <div className="section detail-row">
           <div className="section-title">{collection.name}</div>
           <Rail label={collection.name}>
             {collection.parts.map((part) => {
@@ -2398,9 +2408,7 @@ export default function MoviePage({
       {sourcePicker && (
         <ArabicSourcePicker
           candidates={sourcePicker}
-          sourceLabel={
-            PLAYER_SOURCES.find((s) => s.id === playerSource)?.label ?? ""
-          }
+          sourceLabel={PLAYER_SOURCES.find((s) => s.id === playerSource)?.label ?? ""}
           onPick={handlePickCandidate}
           onClose={() => setSourcePicker(null)}
         />
@@ -2433,7 +2441,9 @@ export default function MoviePage({
           onClose={() => setShowDownload(false)}
           m3u8Url={m3u8Url}
           streamHeaders={
-            streamHeadersRef.current.url === m3u8Url ? streamHeadersRef.current.headers : {}
+            streamHeadersRef.current.url === m3u8Url
+              ? streamHeadersRef.current.headers
+              : {}
           }
           followRedirects={
             streamHeadersRef.current.url === m3u8Url

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { tmdbFetch } from "../../utils/api";
 import ProviderMark from "../ProviderMark";
@@ -14,6 +14,57 @@ import {
 
 // ── Shared popover shell ─────────────────────────────────────────────────────
 
+/**
+ * A scrolling option list that fades at its bottom edge while there is more to
+ * scroll, so a list never ends on a hairline scrollbar mid-row.
+ */
+function OptionsList({ children }) {
+  const list = useRef(null);
+  const [fade, setFade] = useState(false);
+
+  useEffect(() => {
+    const node = list.current;
+    if (!node) return undefined;
+    const update = () => {
+      const more = node.scrollHeight > node.clientHeight + 1;
+      const atEnd = node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
+      setFade(more && !atEnd);
+    };
+    update();
+    node.addEventListener("scroll", update, { passive: true });
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => {
+      node.removeEventListener("scroll", update);
+      observer.disconnect();
+    };
+  });
+
+  return (
+    <div ref={list} className={`db-options${fade ? " db-options--fade" : ""}`}>
+      {children}
+    </div>
+  );
+}
+
+/** One row of a multi-select list: a real 16px checkbox plus a clamped label. */
+function CheckOption({ checked, onToggle, label, children }) {
+  return (
+    <label className={`db-option db-option--check${checked ? " active" : ""}`}>
+      <input
+        type="checkbox"
+        className="db-option__box"
+        checked={checked}
+        onChange={onToggle}
+      />
+      {children}
+      <span className="db-option__label" title={label}>
+        {label}
+      </span>
+    </label>
+  );
+}
+
 function PopoverShell({ title, kind, onRemove, onDone, invalid, children }) {
   const { t } = useTranslation();
   return (
@@ -23,7 +74,11 @@ function PopoverShell({ title, kind, onRemove, onDone, invalid, children }) {
         {kind && <span className="db-popover__kind">{kind}</span>}
       </div>
       <div className="db-popover__body">{children}</div>
-      {invalid && <div role="alert" className="db-range-error">{t("discover.invalidRange")}</div>}
+      {invalid && (
+        <div role="alert" className="db-range-error">
+          {t("discover.invalidRange")}
+        </div>
+      )}
       <div className="db-popover__foot">
         <button type="button" className="db-link db-link--danger" onClick={onRemove}>
           {t("discover.builder.clear")}
@@ -39,7 +94,7 @@ function PopoverShell({ title, kind, onRemove, onDone, invalid, children }) {
 
 // ── Genre ────────────────────────────────────────────────────────────────────
 
-export function GenrePopover({ model, genres, onChange, onRemove, onDone }) {
+export function GenrePopover({ model, genres, kind, onChange, onRemove, onDone }) {
   const { t } = useTranslation();
   const [mode, setMode] = useState(
     model.genresExclude.length && !model.genresInclude.length ? "exclude" : "include",
@@ -52,9 +107,7 @@ export function GenrePopover({ model, genres, onChange, onRemove, onDone }) {
   const visible = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     if (!needle) return genres;
-    return genres.filter((genre) =>
-      String(genre.name).toLowerCase().includes(needle),
-    );
+    return genres.filter((genre) => String(genre.name).toLowerCase().includes(needle));
   }, [genres, filter]);
 
   const toggle = (id) => {
@@ -68,7 +121,7 @@ export function GenrePopover({ model, genres, onChange, onRemove, onDone }) {
   return (
     <PopoverShell
       title={t("discover.builder.genre")}
-      kind={t("discover.builder.content")}
+      kind={kind}
       onRemove={onRemove}
       onDone={onDone}
     >
@@ -96,26 +149,23 @@ export function GenrePopover({ model, genres, onChange, onRemove, onDone }) {
         placeholder={t("discover.builder.filterOptions")}
       />
 
-      <div className="db-options">
+      <OptionsList>
         {visible.map((genre) => {
           const id = String(genre.id);
           const checked = selected.includes(id);
           return (
-            <button
-              type="button"
+            <CheckOption
               key={id}
-              className={`db-option${checked ? " active" : ""}`}
-              onClick={() => toggle(id)}
-            >
-              <span className="db-option__check">{checked ? "✓" : ""}</span>
-              {genre.name}
-            </button>
+              checked={checked}
+              onToggle={() => toggle(id)}
+              label={genre.name}
+            />
           );
         })}
         {visible.length === 0 && (
           <span className="db-empty">{t("discover.builder.noOptions")}</span>
         )}
-      </div>
+      </OptionsList>
 
       <label className="db-check">
         <input
@@ -158,8 +208,10 @@ export function RangePopover({
       title={unit ? `${title} (${unit.trim()})` : title}
       kind={kind}
       onRemove={onRemove}
-      invalid={(low !== "" && high !== "" && Number(low) > Number(high)) ||
-        [low, high].some(value => value !== "" && (value < min || value > max))}
+      invalid={
+        (low !== "" && high !== "" && Number(low) > Number(high)) ||
+        [low, high].some((value) => value !== "" && (value < min || value > max))
+      }
       onDone={onDone}
     >
       <div className="db-range-grid">
@@ -235,9 +287,12 @@ const DATE_SHORTCUTS = [
 
 export function ReleaseDatePopover({ model, onChange, onRemove, onDone }) {
   const { t } = useTranslation();
-  const from = model.releaseFrom.length === 4 ? `${model.releaseFrom}-01-01` : model.releaseFrom;
-  const to = model.releaseTo.length === 4 ? `${model.releaseTo}-12-31` : model.releaseTo;
-  const changeDates = (releaseFrom, releaseTo) => onChange({ ...model, releaseFrom, releaseTo });
+  const from =
+    model.releaseFrom.length === 4 ? `${model.releaseFrom}-01-01` : model.releaseFrom;
+  const to =
+    model.releaseTo.length === 4 ? `${model.releaseTo}-12-31` : model.releaseTo;
+  const changeDates = (releaseFrom, releaseTo) =>
+    onChange({ ...model, releaseFrom, releaseTo });
 
   return (
     <PopoverShell
@@ -289,9 +344,11 @@ export function ChoicePopover({
     const fetchLogos = async () => {
       for (const { value } of queue) {
         if (signal.aborted) return;
-        const network = await tmdbFetch(`/network/${value}`, apiKey, { signal }).catch(() => null);
+        const network = await tmdbFetch(`/network/${value}`, apiKey, { signal }).catch(
+          () => null,
+        );
         if (network?.logo_path && !signal.aborted) {
-          setLogos(previous => ({ ...previous, [value]: network.logo_path }));
+          setLogos((previous) => ({ ...previous, [value]: network.logo_path }));
         }
       }
     };
@@ -310,19 +367,14 @@ export function ChoicePopover({
   const current = model[valueKey];
 
   return (
-    <PopoverShell
-      title={title}
-      kind={kind}
-      onRemove={onRemove}
-      onDone={onDone}
-    >
+    <PopoverShell title={title} kind={kind} onRemove={onRemove} onDone={onDone}>
       <input
         className="db-input"
         value={filter}
         onChange={(event) => setFilter(event.target.value)}
         placeholder={t("discover.builder.filterOptions")}
       />
-      <div className="db-options">
+      <OptionsList>
         <button
           type="button"
           className={`db-option${!current ? " active" : ""}`}
@@ -350,13 +402,15 @@ export function ChoicePopover({
                 />
               </span>
             )}
-            {option.label}
+            <span className="db-option__label" title={option.label}>
+              {option.label}
+            </span>
           </button>
         ))}
         {visible.length === 0 && (
           <span className="db-empty">{t("discover.builder.noOptions")}</span>
         )}
-      </div>
+      </OptionsList>
     </PopoverShell>
   );
 }
@@ -449,7 +503,8 @@ export function ProvidersPopover({
       { signal: controller.signal },
     )
       .then((data) => {
-        if (!controller.signal.aborted) setProviders(Array.isArray(data?.results) ? data.results : []);
+        if (!controller.signal.aborted)
+          setProviders(Array.isArray(data?.results) ? data.results : []);
       })
       .catch(() => {});
     return () => controller.abort();
@@ -496,7 +551,9 @@ export function ProvidersPopover({
         <select
           className="db-select"
           value={model.watchRegion}
-          onChange={(event) => onChange({ ...model, watchRegion: event.target.value, providers: [] })}
+          onChange={(event) =>
+            onChange({ ...model, watchRegion: event.target.value, providers: [] })
+          }
         >
           {WATCH_REGIONS.map((region) => (
             <option key={region} value={region}>
@@ -523,18 +580,17 @@ export function ProvidersPopover({
         onChange={(event) => setFilter(event.target.value)}
         placeholder={t("discover.searchProviders")}
       />
-      <div className="db-options">
+      <OptionsList>
         {visible.map((provider) => {
           const id = String(provider.provider_id);
           const checked = model.providers.includes(id);
           return (
-            <button
-              type="button"
+            <CheckOption
               key={id}
-              className={`db-option${checked ? " active" : ""}`}
-              onClick={() => toggle(id)}
+              checked={checked}
+              onToggle={() => toggle(id)}
+              label={provider.provider_name}
             >
-              <span className="db-option__check">{checked ? "✓" : ""}</span>
               <span className="db-option__mark">
                 <ProviderMark
                   kind="provider"
@@ -542,14 +598,13 @@ export function ProvidersPopover({
                   logo={provider.logo_path}
                 />
               </span>
-              {provider.provider_name}
-            </button>
+            </CheckOption>
           );
         })}
         {visible.length === 0 && (
           <span className="db-empty">{t("discover.noProviders")}</span>
         )}
-      </div>
+      </OptionsList>
       <p className="db-hint">{t("discover.tmdbAvailabilityHint")}</p>
     </PopoverShell>
   );
@@ -557,22 +612,24 @@ export function ProvidersPopover({
 
 // ── Flags ────────────────────────────────────────────────────────────────────
 
-export function FlagPopover({ title, kind, label, valueKey, model, onChange, onRemove, onDone }) {
+export function FlagPopover({
+  title,
+  kind,
+  label,
+  valueKey,
+  model,
+  onChange,
+  onRemove,
+  onDone,
+}) {
   const { t } = useTranslation();
   return (
-    <PopoverShell
-      title={title}
-      kind={kind}
-      onRemove={onRemove}
-      onDone={onDone}
-    >
+    <PopoverShell title={title} kind={kind} onRemove={onRemove} onDone={onDone}>
       <label className="db-check">
         <input
           type="checkbox"
           checked={model[valueKey] === true}
-          onChange={(event) =>
-            onChange({ ...model, [valueKey]: event.target.checked })
-          }
+          onChange={(event) => onChange({ ...model, [valueKey]: event.target.checked })}
         />
         {label}
       </label>
@@ -608,7 +665,7 @@ export function ReleaseStatusPopover({ model, onChange, onRemove, onDone }) {
  * Keyword filter: TMDB keywords are the most precise way to describe a mood
  * ("time loop", "heist") and were missing from the builder.
  */
-export function KeywordPopover({ model, onChange, onRemove, onDone, apiKey }) {
+export function KeywordPopover({ model, onChange, onRemove, onDone, apiKey, kind }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
@@ -654,7 +711,9 @@ export function KeywordPopover({ model, onChange, onRemove, onDone, apiKey }) {
     const key = String(id);
     const next = { ...model };
     const list = next[bucket] || [];
-    next[bucket] = list.includes(key) ? list.filter((entry) => entry !== key) : [...list, key];
+    next[bucket] = list.includes(key)
+      ? list.filter((entry) => entry !== key)
+      : [...list, key];
     // A keyword cannot be included and excluded at the same time.
     const other = bucket === "keywordsInclude" ? "keywordsExclude" : "keywordsInclude";
     next[other] = (next[other] || []).filter((entry) => entry !== key);
@@ -664,7 +723,7 @@ export function KeywordPopover({ model, onChange, onRemove, onDone, apiKey }) {
   return (
     <PopoverShell
       title={t("discover.builder.keyword")}
-      kind={t("discover.builder.content")}
+      kind={kind}
       onRemove={onRemove}
       onDone={onDone}
     >

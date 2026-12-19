@@ -86,6 +86,16 @@ import {
 // Backoff between automatic retries of the trending fetch.
 const TRENDING_RETRY_DELAYS = [1500, 4000, 9000];
 
+// Pages that have a rail item in the sidebar
+const RAIL_PAGES = [
+  "home",
+  "discover",
+  "iptv",
+  "history",
+  "downloads",
+  "settings",
+];
+
 export default function App() {
   const { t } = useTranslation();
   // apiKey loaded async from secure storage (OS keychain)
@@ -110,6 +120,8 @@ export default function App() {
 
   // Navigation history stack for Ctrl+Z back navigation
   const [navStack, setNavStack] = useState([]);
+  // A title opened from a watchlist thumbnail keeps no rail section active
+  const [openedFromWatchlist, setOpenedFromWatchlist] = useState(false);
 
   const [saved, setSaved] = useState(() => storage.get("saved") || {});
   // Separate order array for drag-and-drop reordering
@@ -833,7 +845,20 @@ export default function App() {
     selectedRef.current = selected;
   }, [selected]);
 
+  // Rail sections the sidebar can highlight. A movie/series page keeps the
+  // nearest rail section of the navigation stack active; other pages map 1:1.
+  const activePage = useMemo(() => {
+    if (page !== "movie" && page !== "tv") return page;
+    if (openedFromWatchlist) return null;
+    for (let index = navStack.length - 1; index >= 0; index -= 1) {
+      const previous = navStack[index].page;
+      if (RAIL_PAGES.includes(previous)) return previous;
+    }
+    return null;
+  }, [page, navStack, openedFromWatchlist]);
+
   const navigateBack = useCallback(() => {
+    setOpenedFromWatchlist(false);
     setNavStack((prev) => {
       if (prev.length === 0) return prev;
       const last = prev[prev.length - 1];
@@ -846,7 +871,8 @@ export default function App() {
     });
   }, []);
 
-  const navigate = useCallback((pg, data = null) => {
+  const navigate = useCallback((pg, data = null, options = {}) => {
+    setOpenedFromWatchlist(Boolean(options.fromWatchlist));
     if (pg === pageRef.current && data === selectedRef.current) {
       mainRef.current?.scrollTo({ top: 0, behavior: "instant" });
       setShowSearch(false);
@@ -1367,7 +1393,7 @@ export default function App() {
       {hasCustomTitlebar && <WindowTitlebar />}
       <div>
         <Sidebar
-          page={page}
+          activePage={activePage}
           onNavigate={navigate}
           onDiscover={() =>
             navigate("discover", {

@@ -53,8 +53,14 @@ function PersonAvatar({ person, onOpen }) {
           <span className="cast-avatar__initial">{person.name?.[0] ?? "?"}</span>
         )}
       </span>
-      <span className="cast-avatar__name">{person.name}</span>
-      {subtitle && <span className="cast-avatar__role">{subtitle}</span>}
+      <span className="cast-avatar__name" title={person.name}>
+        {person.name}
+      </span>
+      {/* Always rendered, even empty, so the character line sits on one
+          baseline across the row. */}
+      <span className="cast-avatar__role" title={subtitle || undefined}>
+        {subtitle}
+      </span>
     </button>
   );
 }
@@ -105,9 +111,7 @@ export default function CastSection({ cast = [], crew = [], creators = [] }) {
   );
 
   const openPerson = useCallback((person) => {
-    window.electron?.openExternal?.(
-      `https://www.themoviedb.org/person/${person.id}`,
-    );
+    window.electron?.openExternal?.(`https://www.themoviedb.org/person/${person.id}`);
   }, []);
 
   if (!people.length && !directors.length && !writers.length && !creators.length) {

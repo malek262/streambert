@@ -19,11 +19,12 @@ import { ImdbIcon, TmdbIcon } from "./BrandIcons";
 /**
  * Poster card.
  *
- * Anatomy: poster, title, one meta line. At most three persistent overlays, in
- * fixed corners — rating bottom-left on a scrim, progress on the bottom edge,
- * watched top-left — plus the menu trigger, which only exists on hover or
- * focus. Type, anime and age information live in the meta line, never on the
- * artwork.
+ * Anatomy, identical for every item: poster with a bottom scrim, rating chip
+ * bottom-left, one genre line, title (two-line clamp, fixed height), one meta
+ * line, and at most one state mark — watched top-right, in-progress bar on the
+ * bottom edge — plus the saved mark bottom-right. The menu trigger only exists
+ * on hover or focus. Type, anime and age information live in the meta line,
+ * never on the artwork.
  */
 const MediaCard = memo(function MediaCard({
   item,
@@ -43,6 +44,7 @@ const MediaCard = memo(function MediaCard({
   onToggleSave,
   isSaved = false,
   watchedTitles = null,
+  showType = true,
 }) {
   const { t } = useTranslation();
   const title = item.title || item.name;
@@ -52,13 +54,20 @@ const MediaCard = memo(function MediaCard({
   const isUnreleased = isUnreleasedItem(item);
 
   // IMDb first (MDBList, inline on list items or from the ratings store), TMDB
-  // only as a fallback when no MDBList data exists.
+  // when there is no IMDb value. The chip is always rendered so every card has
+  // the same anatomy, even for a title nobody has rated yet.
   const imdb = Number(imdbRating ?? item?._ratings?.imdb?.value);
   const hasImdb = Number.isFinite(imdb) && imdb > 0;
   const tmdb = Number(item.vote_average);
   const hasTmdb = Number.isFinite(tmdb) && tmdb > 0;
-  const ratingSource = hasImdb ? "imdb" : hasTmdb ? "tmdb" : null;
+  const ratingSource = hasImdb ? "imdb" : "tmdb";
   const ratingValue = hasImdb ? imdb : hasTmdb ? tmdb : null;
+  const ratingLabel =
+    ratingValue == null
+      ? t("mediaCard.noRating", { defaultValue: "No rating yet" })
+      : ratingSource === "imdb"
+        ? t("mediaCard.imdbRating", { rating: ratingValue.toFixed(1) })
+        : t("mediaCard.tmdbRating", { rating: ratingValue.toFixed(1) });
 
   const watchedKey = isTV
     ? item.season != null && item.episode != null
@@ -103,11 +112,13 @@ const MediaCard = memo(function MediaCard({
     meta ||
     [
       year,
-      isTV ? t("common.series") : t("common.movie"),
+      showType ? (isTV ? t("common.series") : t("common.movie")) : null,
       isAnime ? t("mediaCard.anime") : null,
     ]
       .filter(Boolean)
       .join(" · ");
+
+  const metaText = isStarted ? `${metaLine} · ${t("mediaCard.started")}` : metaLine;
 
   return (
     <>
@@ -149,13 +160,22 @@ const MediaCard = memo(function MediaCard({
           )}
 
           {!isUnreleased && isWatched && (
-            <div className="card-watched-badge">
-              <WatchedIcon size={22} />
+            <div
+              className="card-watched-badge"
+              title={t("mediaCard.watchedTitle", { defaultValue: "Watched" })}
+            >
+              <WatchedIcon size={18} />
             </div>
           )}
 
           {!isUnreleased && progress > 0 && !isWatched && (
-            <div className="card-progress">
+            <div
+              className="card-progress"
+              title={t("mediaCard.inProgressTitle", {
+                percent: Math.round(Math.min(progress, 100)),
+                defaultValue: "In progress — {{percent}}% watched",
+              })}
+            >
               <div
                 className="card-progress-fill"
                 style={{ width: `${Math.min(progress, 100)}%` }}
@@ -164,25 +184,21 @@ const MediaCard = memo(function MediaCard({
           )}
 
           <div className="poster-caption">
-            {ratingSource && (
-              <div
-                className={`card-rating card-rating--${ratingSource}`}
-                title={
-                  ratingSource === "imdb"
-                    ? t("mediaCard.imdbRating", { rating: ratingValue.toFixed(1) })
-                    : t("mediaCard.tmdbRating", { rating: ratingValue.toFixed(1) })
-                }
-              >
-                {ratingSource === "imdb" ? (
-                  <ImdbIcon height={13} />
-                ) : (
-                  <TmdbIcon height={13} />
-                )}
-                <span className="card-rating__value">{ratingValue.toFixed(1)}</span>
-              </div>
-            )}
+            <div
+              className={`card-rating card-rating--${ratingSource}`}
+              title={ratingLabel}
+            >
+              {ratingSource === "imdb" ? (
+                <ImdbIcon height={13} />
+              ) : (
+                <TmdbIcon height={13} />
+              )}
+              <span className="card-rating__value">
+                {ratingValue == null ? "–" : ratingValue.toFixed(1)}
+              </span>
+            </div>
 
-            {!isUnreleased && <PosterGenres item={item} />}
+            <PosterGenres item={item} />
           </div>
           {onToggleSave && !isUnreleased && (
             <button
@@ -218,9 +234,8 @@ const MediaCard = memo(function MediaCard({
           <div className="card-title" title={title}>
             {title}
           </div>
-          <div className="card-year">
-            {metaLine}
-            {isStarted ? ` · ${t("mediaCard.started")}` : null}
+          <div className="card-year" title={metaText}>
+            {metaText}
           </div>
           {reason && (
             <div className="card-reason" title={reason}>

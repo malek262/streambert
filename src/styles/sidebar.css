@@ -1,0 +1,163 @@
+/* ── Sidebar: review round 1 ──────────────────────────────────────────────
+   Overrides of the sidebar block in global.css. Every selector is prefixed
+   with `.sidebar` so it wins on specificity whatever the stylesheet order. */
+
+/* Brand: the logo keeps its own slot on every page and carries the app name. */
+.sidebar .sidebar-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-3);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.sidebar .sidebar-brand .sidebar-logo {
+  width: 40px;
+  height: 40px;
+  margin-bottom: 0;
+}
+
+.sidebar .sidebar-wordmark {
+  max-width: 100%;
+  font-family: var(--font-display);
+  font-size: var(--fs-micro);
+  line-height: 1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text2);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* Rail buttons: readable idle contrast, red only for the active item. */
+.sidebar .sidebar-btn {
+  color: var(--text2);
+}
+
+.sidebar .sidebar-btn:hover {
+  color: var(--text);
+  background: var(--surface2);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.sidebar .sidebar-btn.active,
+.sidebar .sidebar-btn.active:hover {
+  color: var(--red);
+  background: var(--red-dim);
+  box-shadow: 0 0 0 1px var(--red);
+}
+
+/* Left bar on the rail edge, so the active section is unmistakable. */
+.sidebar .sidebar-btn.active::before {
+  content: "";
+  position: absolute;
+  left: calc((var(--sidebar) - 44px) / -2);
+  top: 50%;
+  width: 3px;
+  height: 24px;
+  transform: translateY(-50%);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--red);
+}
+
+/* Quit is destructive only while it is pointed at: a permanently red icon
+   would compete with the red that marks the active section. */
+.sidebar .sidebar-btn--quit {
+  margin-top: var(--space-1);
+  color: var(--text3);
+}
+
+.sidebar .sidebar-btn--quit:hover {
+  color: var(--red);
+  background: var(--red-dim);
+  box-shadow: 0 0 0 1px var(--red);
+}
+
+/* ── Watchlist strip ─────────────────────────────────────────────────── */
+.sidebar .sidebar-saved-section {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.sidebar .sidebar-saved-label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+  flex-shrink: 0;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text3);
+  white-space: nowrap;
+}
+
+.sidebar .sidebar-saved-count {
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar .sidebar-saved {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 0 0 var(--space-4);
+}
+
+.sidebar .sidebar-saved-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* 56px wide, 2:3, no caption: the title lives in the tooltip and the label. */
+.sidebar .saved-thumb {
+  width: 56px;
+  height: 84px;
+  border-radius: var(--radius-md);
+}
+
+.sidebar .saved-thumb img,
+.sidebar .saved-thumb .no-img,
+.sidebar .saved-thumb__open {
+  border-radius: var(--radius-md);
+}
+
+/* A dark poster must not disappear into the rail: subtle inner border. */
+.sidebar .saved-thumb__open {
+  position: relative;
+}
+
+.sidebar .saved-thumb__open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent);
+  pointer-events: none;
+}
+
+/* Overflow indicator: fades the last visible poster into the rail. */
+.sidebar .sidebar-saved-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 36px;
+  background: linear-gradient(to bottom, transparent, var(--surface));
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-base);
+}
+
+.sidebar .sidebar-saved-fade.is-visible {
+  opacity: 1;
+}

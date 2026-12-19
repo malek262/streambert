@@ -2,9 +2,11 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { tmdbFetch, imgUrl } from "../utils/api";
 import { imdbCall, resolveImdbItems } from "../utils/imdbClient";
 import { SearchIcon, CloseIcon } from "./Icons";
+import { ImdbIcon, TmdbIcon } from "./BrandIcons";
 import { storage } from "../utils/storage";
 import { useTranslation, Trans } from "react-i18next";
 import { filterRowItems } from "../utils/watchedFilter.mjs";
+import "../styles/discover.css";
 
 const HISTORY_KEY = "searchHistory";
 const MAX_HISTORY = 12;
@@ -27,6 +29,15 @@ function loadHistory() {
 
 function saveHistory(history) {
   storage.set(HISTORY_KEY, history);
+}
+
+/** The rating a result carries, with the source that produced it. */
+function ratingOf(item) {
+  const imdb = Number(item?._ratings?.imdb?.value ?? item?.imdbRating);
+  if (Number.isFinite(imdb) && imdb > 0) return { source: "imdb", value: imdb };
+  const tmdb = Number(item?.vote_average);
+  if (Number.isFinite(tmdb) && tmdb > 0) return { source: "tmdb", value: tmdb };
+  return null;
 }
 
 export default function SearchModal({
@@ -77,7 +88,11 @@ export default function SearchModal({
 
         // Reach: only on the first page, and only when TMDB came back thin.
         let extra = [];
-        if (page === 1 && all.filter((item) => item.media_type !== "person").length < IMDB_REACH_THRESHOLD) {
+        if (
+          page === 1 &&
+          all.filter((item) => item.media_type !== "person").length <
+            IMDB_REACH_THRESHOLD
+        ) {
           extra = await fetchImdbReach(query, apiKey);
           if (!mounted) return;
         }
@@ -174,16 +189,54 @@ export default function SearchModal({
     inputRef.current?.focus();
   }, []);
 
-  const handleKey = (e) => {
-    if (e.key === "Escape") onClose();
-    if (e.key === "Enter" && query.trim()) addToHistory(query);
-  };
-
   const showHistory = !query && history.length > 0;
   // Watched titles are dropped from search results too, so a finished movie
   // does not come back as a "new" result.
   const visibleResults = filterRowItems(results, rowFilterSets, hideWatchedMode);
+  const mediaRows = visibleResults.slice(0, page * PAGE_SIZE);
+  const personRows = people.slice(0, 8);
+  const rowCount = mediaRows.length + personRows.length;
+  const [active, setActive] = useState(-1);
+  const rowRefs = useRef([]);
 
+  useEffect(() => {
+    setActive(-1);
+  }, [query, rowCount]);
+
+  useEffect(() => {
+    if (active < 0) return;
+    rowRefs.current[active]?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+
+  const openRow = (index) => {
+    if (index < mediaRows.length) handleSelect(mediaRows[index]);
+    else handleSelectPerson(personRows[index - mediaRows.length]);
+  };
+
+  const handleKey = (e) => {
+    if (e.key === "Escape") {
+      onClose();
+      return;
+    }
+    if (e.key === "ArrowDown" && rowCount > 0) {
+      e.preventDefault();
+      setActive((current) => (current + 1) % rowCount);
+      return;
+    }
+    if (e.key === "ArrowUp" && rowCount > 0) {
+      e.preventDefault();
+      setActive((current) => (current <= 0 ? rowCount - 1 : current - 1));
+      return;
+    }
+    if (e.key === "Enter") {
+      if (active >= 0 && active < rowCount) {
+        e.preventDefault();
+        openRow(active);
+        return;
+      }
+      if (query.trim()) addToHistory(query);
+    }
+  };
   return (
     <div
       className="modal-overlay"
@@ -205,16 +258,19 @@ export default function SearchModal({
           />
           {query ? (
             <button
-              className="btn btn-ghost btn-icon"
-              onClick={() => setQuery("")}
+              type="button"
+              className="search-clear-btn"
+              aria-label={t("search.clearQuery")}
+              title={t("search.clearQuery")}
+              onClick={() => {
+                setQuery("");
+                setPage(1);
+                inputRef.current?.focus();
+              }}
             >
               <CloseIcon />
             </button>
-          ) : (
-            <button className="btn btn-ghost btn-icon" onClick={onClose}>
-              <CloseIcon />
-            </button>
-          )}
+          ) : null}
         </div>
 
         <div className="search-results">
@@ -241,9 +297,7 @@ export default function SearchModal({
             </div>
           )}
 
-          {!loading && error && (
-            <div className="search-empty">{t("search.error")}</div>
-          )}
+          {!loading && error && <div className="search-empty">{t("search.error")}</div>}
 
           {!loading &&
             !error &&
@@ -254,63 +308,94 @@ export default function SearchModal({
             )}
 
           {!loading &&
-            visibleResults.slice(0, page * PAGE_SIZE).map((r) => (
-              <div
-                key={`${r.media_type}_${r.id}`}
-                className="search-result"
-                onClick={() => handleSelect(r)}
-              >
-                <img
-                  src={
-                    r.poster_path
-                      ? imgUrl(r.poster_path, "w92")
-                      : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='58'%3E%3Crect fill='%23222' width='40' height='58'/%3E%3C/svg%3E"
-                  }
-                  alt=""
-                />
-                <div className="search-result-info">
-                  <div className="search-result-title">{r.title || r.name}</div>
-                  <div className="search-result-meta">
-                    {(r.release_date || r.first_air_date || "").slice(0, 4)}
-                    {r.vote_average ? ` · ★ ${r.vote_average.toFixed(1)}` : ""}
-                  </div>
-                </div>
-                <span
-                  className={`search-result-type ${r.media_type === "tv" ? "type-tv" : "type-movie"}`}
-                >
-                  {r.media_type === "tv" ? t("search.series") : t("search.movie")}
-                </span>
-              </div>
-            ))}
-
-          {!loading && people.length > 0 && (
-            <>
-              <div className="search-section-label">{t("search.people")}</div>
-              {people.slice(0, 8).map((person) => (
+            mediaRows.map((r, index) => {
+              const rating = ratingOf(r);
+              return (
                 <div
-                  key={`person_${person.id}`}
-                  className="search-result"
-                  onClick={() => handleSelectPerson(person)}
+                  key={`${r.media_type}_${r.id}`}
+                  ref={(node) => {
+                    rowRefs.current[index] = node;
+                  }}
+                  className={`search-result${active === index ? " search-result--active" : ""}`}
+                  onClick={() => handleSelect(r)}
                 >
                   <img
                     src={
-                      person.profile_path
-                        ? imgUrl(person.profile_path, "w92")
+                      r.poster_path
+                        ? imgUrl(r.poster_path, "w92")
                         : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='58'%3E%3Crect fill='%23222' width='40' height='58'/%3E%3C/svg%3E"
                     }
                     alt=""
                   />
                   <div className="search-result-info">
-                    <div className="search-result-title">{person.name}</div>
+                    <div className="search-result-title" title={r.title || r.name}>
+                      {r.title || r.name}
+                    </div>
                     <div className="search-result-meta">
-                      {person.known_for_department || ""}
+                      <span>
+                        {(r.release_date || r.first_air_date || "").slice(0, 4)}
+                      </span>
+                      <span className="search-result-kind">
+                        {r.media_type === "tv" ? t("search.series") : t("search.movie")}
+                      </span>
+                      {rating && (
+                        <span
+                          className="search-result-rating"
+                          title={t(
+                            rating.source === "imdb"
+                              ? "mediaCard.imdbRating"
+                              : "mediaCard.tmdbRating",
+                            { rating: rating.value.toFixed(1) },
+                          )}
+                        >
+                          {rating.source === "imdb" ? (
+                            <ImdbIcon height={11} />
+                          ) : (
+                            <TmdbIcon height={11} />
+                          )}
+                          {rating.value.toFixed(1)}
+                        </span>
+                      )}
                     </div>
                   </div>
-                  <span className="search-result-type type-person">
-                    {t("search.person")}
-                  </span>
                 </div>
-              ))}
+              );
+            })}
+
+          {!loading && personRows.length > 0 && (
+            <>
+              <div className="search-section-label">{t("search.people")}</div>
+              {personRows.map((person, index) => {
+                const rowIndex = mediaRows.length + index;
+                return (
+                  <div
+                    key={`person_${person.id}`}
+                    ref={(node) => {
+                      rowRefs.current[rowIndex] = node;
+                    }}
+                    className={`search-result${active === rowIndex ? " search-result--active" : ""}`}
+                    onClick={() => handleSelectPerson(person)}
+                  >
+                    <img
+                      src={
+                        person.profile_path
+                          ? imgUrl(person.profile_path, "w92")
+                          : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='58'%3E%3Crect fill='%23222' width='40' height='58'/%3E%3C/svg%3E"
+                      }
+                      alt=""
+                    />
+                    <div className="search-result-info">
+                      <div className="search-result-title" title={person.name}>
+                        {person.name}
+                      </div>
+                      <div className="search-result-meta">
+                        <span>{person.known_for_department || ""}</span>
+                        <span className="search-result-kind">{t("search.person")}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </>
           )}
 
@@ -357,6 +442,15 @@ export default function SearchModal({
             <div className="search-hint">
               <Trans i18nKey="search.hint" components={{ kbd: <kbd /> }} />
             </div>
+          )}
+        </div>
+
+        <div className="search-footer">
+          <span className="search-footer__keys">{t("search.keys")}</span>
+          {query && !loading && !error && (
+            <span className="search-footer__count">
+              {t("search.resultCount", { count: rowCount })}
+            </span>
           )}
         </div>
       </div>

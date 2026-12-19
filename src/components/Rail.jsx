@@ -98,7 +98,7 @@ export default function Rail({ children, className = "", label }) {
         </button>
       )}
       <div
-        className="rail-track"
+        className={`rail-track${canRight ? " rail-track--more" : ""}`}
         ref={trackRef}
         role="group"
         aria-label={label}

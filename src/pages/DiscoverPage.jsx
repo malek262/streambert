@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import MediaCard from "../components/MediaCard";
-import DiscoverBuilder from "../components/discover/DiscoverBuilder";
+import DiscoverBuilder, { DiscoverSort } from "../components/discover/DiscoverBuilder";
+import "../styles/discover.css";
 import { BackIcon, ChevronRightIcon } from "../components/Icons";
 import { fetchDiscover, tmdbFetch } from "../utils/api";
 import { dedupeMediaItems, MOVIE_GENRES, TV_GENRES } from "../utils/discovery.mjs";
-import { fetchBatch, catalogCursor, collectionView, searchPath } from "../utils/discoveryFlow.mjs";
+import {
+  fetchBatch,
+  catalogCursor,
+  collectionView,
+  searchPath,
+} from "../utils/discoveryFlow.mjs";
 import { loadRow } from "../utils/useHomeRows";
 import {
   applyPreset,
@@ -24,10 +30,7 @@ import {
   toMdblistParams,
   toTmdbFilters,
 } from "../utils/discoveryModel.mjs";
-import {
-  availableSorts,
-  sortItems,
-} from "../utils/mediaSort.mjs";
+import { availableSorts, sortItems } from "../utils/mediaSort.mjs";
 import { applyLocalFilters } from "../utils/localFilters.mjs";
 import { localDate } from "../utils/dates.mjs";
 import {
@@ -46,6 +49,7 @@ import {
 } from "../utils/mdblist";
 import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { isRestricted } from "../utils/ageRating";
+import { progressKeyOf } from "../utils/historyGroup.mjs";
 import { filterRowItems } from "../utils/watchedFilter.mjs";
 import useDiscoverTaxonomy from "../utils/useDiscoverTaxonomy";
 
@@ -98,7 +102,14 @@ const initialListType = (category) => {
   return "all";
 };
 
-const shelfKinds = new Set(["recommended", "trending", "topRated", "imdbchart", "imdblist", "imdbsearch"]);
+const shelfKinds = new Set([
+  "recommended",
+  "trending",
+  "topRated",
+  "imdbchart",
+  "imdblist",
+  "imdbsearch",
+]);
 
 export default function DiscoverPage({
   category,
@@ -231,11 +242,22 @@ export default function DiscoverPage({
   const genres = useMemo(() => {
     // Search results are TMDB-shaped whichever backend answered.
     if (isList) return listGenres;
-    if (mediaType === "all") return [...new Map([...MOVIE_GENRES, ...TV_GENRES].map(g => [g.id, g])).values()];
+    if (mediaType === "all")
+      return [
+        ...new Map([...MOVIE_GENRES, ...TV_GENRES].map((g) => [g.id, g])).values(),
+      ];
     if (mode === "search") return taxonomy.genres;
     if (applied.backend === "mdblist") return mdblistGenres;
     return taxonomy.genres;
-  }, [applied.backend, isList, listGenres, mdblistGenres, taxonomy.genres, mode, mediaType]);
+  }, [
+    applied.backend,
+    isList,
+    listGenres,
+    mdblistGenres,
+    taxonomy.genres,
+    mode,
+    mediaType,
+  ]);
 
   const presets = useMemo(
     () => getPresets(applied.backend, mediaType === "tv" ? "tv" : "movie"),
@@ -332,18 +354,29 @@ export default function DiscoverPage({
       if (year) {
         list = list.filter(
           (item) =>
-            String(item.release_date || item.first_air_date || "").slice(0, 4) ===
-            year,
+            String(item.release_date || item.first_air_date || "").slice(0, 4) === year,
         );
       }
     }
-    return filterRowItems(applyLocalFilters(list, applied), rowFilterSets, hideWatchedMode);
-  }, [applied, listItems, mediaType, mode, query, searchYear, rowFilterSets, hideWatchedMode]);
+    return filterRowItems(
+      applyLocalFilters(list, applied),
+      rowFilterSets,
+      hideWatchedMode,
+    );
+  }, [
+    applied,
+    listItems,
+    mediaType,
+    mode,
+    query,
+    searchYear,
+    rowFilterSets,
+    hideWatchedMode,
+  ]);
 
   const listSortKey = toListSort(applied).client;
   const sortedList = useMemo(
-    () =>
-      sortItems(filteredList, listSortKey, applied.order),
+    () => sortItems(filteredList, listSortKey, applied.order),
     [applied.order, filteredList, listSortKey],
   );
   const visibleList = useMemo(
@@ -360,7 +393,10 @@ export default function DiscoverPage({
     if (shelf) {
       const allowed = ["popularity", "rating", "votes", "release", "title"];
       if (hasKey) allowed.push("imdbRating", "imdbVotes");
-      return [LIST_SORT_OPTIONS[0], ...SORT_OPTIONS.filter(option => allowed.includes(option.key))];
+      return [
+        LIST_SORT_OPTIONS[0],
+        ...SORT_OPTIONS.filter((option) => allowed.includes(option.key)),
+      ];
     }
     if (!isList) {
       return sortOptionsFor(draft.backend, mediaType === "tv" ? "tv" : "movie", {
@@ -408,16 +444,31 @@ export default function DiscoverPage({
   // ── Server driven fetchers ────────────────────────────────────────────────
 
   const fetchShelf = async (page, signal) => {
-    const id = category.kind === "trending"
-      ? category.mediaType === "tv" ? "trendingTV" : "trendingMovies"
-      : category.kind;
+    const id =
+      category.kind === "trending"
+        ? category.mediaType === "tv"
+          ? "trendingTV"
+          : "trendingMovies"
+        : category.kind;
     let next = null;
     const rows = await loadRow(category.row || { id }, {
-      apiKey, history, progress, watched, rowFilterSets, signal, page,
+      apiKey,
+      history,
+      progress,
+      watched,
+      rowFilterSets,
+      signal,
+      page,
       needed: category.kind === "recommended" ? 200 : 60,
-      onNext: cursor => { next = cursor; },
+      onNext: (cursor) => {
+        next = cursor;
+      },
     });
-    return { items: rows, hasMore: next != null, pager: { kind: "page", value: page, next } };
+    return {
+      items: rows,
+      hasMore: next != null,
+      pager: { kind: "page", value: page, next },
+    };
   };
 
   const fetchCatalog = useCallback(
@@ -457,10 +508,7 @@ export default function DiscoverPage({
           onItem: (item, index) => onItem?.(item, baseOffset + index),
         });
         baseOffset += entries.length;
-        collected = dedupeMediaItems([
-          ...collected,
-          ...releasedOnly(hydrated, model),
-        ]);
+        collected = dedupeMediaItems([...collected, ...releasedOnly(hydrated, model)]);
 
         const pagination = result.data?.pagination || {};
         nextCursor = catalogCursor(pagination, nextCursor);
@@ -497,7 +545,9 @@ export default function DiscoverPage({
         }
         const entries = (response.data?.search || []).map((row, index) => {
           const tmdbId = toTmdbId(row?.ids?.tmdbid ?? row?.ids?.tmdb ?? row?.id);
-          const imdbId = /^tt\d{6,10}$/.test(String(row?.ids?.imdbid ?? row?.ids?.imdb ?? ""))
+          const imdbId = /^tt\d{6,10}$/.test(
+            String(row?.ids?.imdbid ?? row?.ids?.imdb ?? ""),
+          )
             ? String(row?.ids?.imdbid ?? row?.ids?.imdb)
             : null;
           return {
@@ -519,111 +569,138 @@ export default function DiscoverPage({
         return { items: hydrated, hasMore: false, pager: null };
       }
 
-      return fetchBatch(async page => {
-        const data = await tmdbFetch(searchPath(type, text, submitted.year, page), apiKey, { signal });
-        return { ...data, results: withType(data.results, type) };
-      }, start, visible);
+      return fetchBatch(
+        async (page) => {
+          const data = await tmdbFetch(
+            searchPath(type, text, submitted.year, page),
+            apiKey,
+            { signal },
+          );
+          return { ...data, results: withType(data.results, type) };
+        },
+        start,
+        visible,
+      );
     },
     [apiKey, applied.backend, hasKey, mediaType, submitted],
   );
 
   const load = async ({ append = false, signal }) => {
-      if (!apiKey || offline) {
+    if (!apiKey || offline) {
+      setLoading(false);
+      setLoadingMore(false);
+      return;
+    }
+    const id = ++activeIdRef.current;
+    if (append) setLoadingMore(true);
+    else setLoading(true);
+    setError(null);
+
+    // An MDBList model must never reach TMDB: the score filter has no TMDB
+    // equivalent and would silently wipe the results. Without a key the model
+    // is converted, exactly as the backend switch does.
+    const effective =
+      applied.backend === "mdblist" && !hasKey
+        ? switchBackend(applied, "tmdb")
+        : applied;
+    // Server-driven modes already applied every filter; only search results
+    // (which come back unfiltered) are filtered here.
+    const localModel = mode === "search" ? effective : null;
+    // The catalog API has no rating or vote filter, so those two are applied
+    // to the rows it returns. Nothing else is re-filtered: the server already
+    // applied genres, dates and score, and its genre slugs are not TMDB ids.
+    const hasRatingFilter =
+      effective.ratingMin !== "" ||
+      effective.ratingMax !== "" ||
+      effective.votesMin !== "";
+    const ratingModel =
+      mode !== "search" && effective.backend === "mdblist" && hasRatingFilter
+        ? {
+            ratingMin: effective.ratingMin,
+            ratingMax: effective.ratingMax,
+            votesMin: effective.votesMin,
+            releasedOnly: false,
+          }
+        : null;
+    const visibleItems = (list) => {
+      const base = localModel
+        ? applyLocalFilters(releasedOnly(list, effective), localModel)
+        : releasedOnly(list, effective);
+      return ratingModel ? applyLocalFilters(base, ratingModel) : base;
+    };
+
+    // Items are painted as they resolve instead of after the whole page.
+    const buffer = [];
+    const onItem = (item, index) => {
+      buffer[index] = item;
+      if (append || signal.aborted || !mountedRef.current || id !== activeIdRef.current)
+        return;
+      if (index > 0 && index % 12 !== 0) return;
+      const visible = visibleItems(buffer.filter(Boolean));
+      setItems(dedupeMediaItems(visible));
+    };
+
+    try {
+      const type = mediaType === "tv" ? "tv" : "movie";
+      const page = append && pager.kind === "page" ? pager.next : 1;
+      const cursor = append && pager.kind === "cursor" ? pager.next : undefined;
+      const visible = (list) =>
+        filterRowItems(visibleItems(list), rowFilterSets, hideWatchedMode);
+      let result;
+      if (shelf) {
+        result = await fetchShelf(page, signal);
+      } else if (mode === "search") {
+        result = await fetchSearch(signal, onItem, page, visible);
+      } else if (effective.backend === "mdblist" && hasKey) {
+        result = await fetchCatalog(effective, type, cursor, signal, onItem, visible);
+      } else {
+        result = await fetchBatch(
+          async (current) => {
+            const data = await fetchDiscover(
+              type,
+              toTmdbFilters(effective, type, current),
+              apiKey,
+              { signal },
+            );
+            return { ...data, results: withType(data.results, type) };
+          },
+          page,
+          visible,
+        );
+      }
+
+      if (signal.aborted || !mountedRef.current || id !== activeIdRef.current) return;
+      const nextItems = shelf ? result.items : visibleItems(result.items);
+      setItems((previous) =>
+        dedupeMediaItems([
+          ...(append ? previous : category.preview || []),
+          ...nextItems,
+        ]),
+      );
+      setPager(result.pager || { kind: "none", value: 0, next: null });
+      setHasMore(result.hasMore === true);
+    } catch (err) {
+      if (!mountedRef.current || id !== activeIdRef.current) return;
+      if (err?.name !== "AbortError") setError(err);
+    } finally {
+      // The newest request always clears the spinner, even when it was
+      // aborted: a superseded request must never leave the page loading.
+      if (mountedRef.current && id === activeIdRef.current) {
         setLoading(false);
         setLoadingMore(false);
-        return;
       }
-      const id = ++activeIdRef.current;
-      if (append) setLoadingMore(true);
-      else setLoading(true);
-      setError(null);
-
-      // An MDBList model must never reach TMDB: the score filter has no TMDB
-      // equivalent and would silently wipe the results. Without a key the model
-      // is converted, exactly as the backend switch does.
-      const effective =
-        applied.backend === "mdblist" && !hasKey
-          ? switchBackend(applied, "tmdb")
-          : applied;
-      // Server-driven modes already applied every filter; only search results
-      // (which come back unfiltered) are filtered here.
-      const localModel = mode === "search" ? effective : null;
-      // The catalog API has no rating or vote filter, so those two are applied
-      // to the rows it returns. Nothing else is re-filtered: the server already
-      // applied genres, dates and score, and its genre slugs are not TMDB ids.
-      const hasRatingFilter =
-        effective.ratingMin !== "" ||
-        effective.ratingMax !== "" ||
-        effective.votesMin !== "";
-      const ratingModel =
-        mode !== "search" && effective.backend === "mdblist" && hasRatingFilter
-          ? {
-              ratingMin: effective.ratingMin,
-              ratingMax: effective.ratingMax,
-              votesMin: effective.votesMin,
-              releasedOnly: false,
-            }
-          : null;
-      const visibleItems = (list) => {
-        const base = localModel
-          ? applyLocalFilters(releasedOnly(list, effective), localModel)
-          : releasedOnly(list, effective);
-        return ratingModel ? applyLocalFilters(base, ratingModel) : base;
-      };
-
-      // Items are painted as they resolve instead of after the whole page.
-      const buffer = [];
-      const onItem = (item, index) => {
-        buffer[index] = item;
-        if (append || signal.aborted || !mountedRef.current || id !== activeIdRef.current) return;
-        if (index > 0 && index % 12 !== 0) return;
-        const visible = visibleItems(buffer.filter(Boolean));
-        setItems(dedupeMediaItems(visible));
-      };
-
-      try {
-        const type = mediaType === "tv" ? "tv" : "movie";
-        const page = append && pager.kind === "page" ? pager.next : 1;
-        const cursor = append && pager.kind === "cursor" ? pager.next : undefined;
-        const visible = list => filterRowItems(visibleItems(list), rowFilterSets, hideWatchedMode);
-        let result;
-        if (shelf) {
-          result = await fetchShelf(page, signal);
-        } else if (mode === "search") {
-          result = await fetchSearch(signal, onItem, page, visible);
-        } else if (effective.backend === "mdblist" && hasKey) {
-          result = await fetchCatalog(effective, type, cursor, signal, onItem, visible);
-        } else {
-          result = await fetchBatch(async current => {
-            const data = await fetchDiscover(type, toTmdbFilters(effective, type, current), apiKey, { signal });
-            return { ...data, results: withType(data.results, type) };
-          }, page, visible);
-        }
-
-        if (signal.aborted || !mountedRef.current || id !== activeIdRef.current) return;
-        const nextItems = shelf ? result.items : visibleItems(result.items);
-        setItems(previous => dedupeMediaItems([
-          ...(append ? previous : category.preview || []), ...nextItems,
-        ]));
-        setPager(result.pager || { kind: "none", value: 0, next: null });
-        setHasMore(result.hasMore === true);
-      } catch (err) {
-        if (!mountedRef.current || id !== activeIdRef.current) return;
-        if (err?.name !== "AbortError") setError(err);
-      } finally {
-        // The newest request always clears the spinner, even when it was
-        // aborted: a superseded request must never leave the page loading.
-        if (mountedRef.current && id === activeIdRef.current) {
-          setLoading(false);
-          setLoadingMore(false);
-        }
-      }
+    }
   };
 
   // A shelf owns its candidate set. Changing the local sort must not request
   // another catalog, discard appended pages or reset provider ordering.
-  const remoteModel = shelf ? null : JSON.stringify(clientSortFieldOf(applied.sort)
-    ? { ...applied, sort: "popularity", order: "desc" } : applied);
+  const remoteModel = shelf
+    ? null
+    : JSON.stringify(
+        clientSortFieldOf(applied.sort)
+          ? { ...applied, sort: "popularity", order: "desc" }
+          : applied,
+      );
   const remoteType = shelf ? null : mediaType;
   const remoteMode = shelf ? null : mode;
   useEffect(() => {
@@ -639,7 +716,16 @@ export default function DiscoverPage({
       activeIdRef.current += 1;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [remoteModel, remoteType, remoteMode, isList, searchToken, keyLoaded, offline, apiKey]);
+  }, [
+    remoteModel,
+    remoteType,
+    remoteMode,
+    isList,
+    searchToken,
+    keyLoaded,
+    offline,
+    apiKey,
+  ]);
 
   // A list pages in memory: any change to the view starts from the first page.
   useEffect(() => {
@@ -742,18 +828,42 @@ export default function DiscoverPage({
   const catalogSortField = isList ? null : clientSortFieldOf(applied.sort);
   const shownItems = useMemo(() => {
     if (isList) return renderedList;
-    const visible = filterRowItems(items, rowFilterSets,
-      category.kind === "recommended" ? "started" : hideWatchedMode);
-    const rated = visible.map(item => {
+    const visible = filterRowItems(
+      items,
+      rowFilterSets,
+      category.kind === "recommended" ? "started" : hideWatchedMode,
+    );
+    const rated = visible.map((item) => {
       const imdb = item._ratings?.imdb ?? catalogRatings[itemKey(item)]?.imdb;
       return imdb ? { ...item, _ratings: { ...item._ratings, imdb } } : item;
     });
-    if (shelf) return collectionView(rated, applied, mediaType,
-      mode === "search" ? query : "", mode === "search" ? searchYear : "");
+    if (shelf)
+      return collectionView(
+        rated,
+        applied,
+        mediaType,
+        mode === "search" ? query : "",
+        mode === "search" ? searchYear : "",
+      );
     return catalogSortField && mode === "browse"
-      ? sortItems(rated, catalogSortField, applied.order) : rated;
-  }, [isList, renderedList, items, rowFilterSets, category.kind, hideWatchedMode,
-    catalogRatings, shelf, applied, mediaType, mode, query, searchYear, catalogSortField]);
+      ? sortItems(rated, catalogSortField, applied.order)
+      : rated;
+  }, [
+    isList,
+    renderedList,
+    items,
+    rowFilterSets,
+    category.kind,
+    hideWatchedMode,
+    catalogRatings,
+    shelf,
+    applied,
+    mediaType,
+    mode,
+    query,
+    searchYear,
+    catalogSortField,
+  ]);
   const { ratingsMap, ageLimitSetting } = useRatings(shownItems, apiKey);
   const shownLoading = isList ? listLoading : loading;
   const shownError = isList ? listError : error;
@@ -779,14 +889,49 @@ export default function DiscoverPage({
   if (!isList && keyLoaded && applied.backend === "mdblist" && !hasKey) {
     notices.push(t("discover.builder.mdblistKeyMissing"));
   }
-  const sourceName = category.kind?.startsWith("imdb") ? "IMDb"
-    : applied.backend === "mdblist" ? "MDBList" : hasKey ? "TMDB + MDBList" : "TMDB";
+  const sourceName = category.kind?.startsWith("imdb")
+    ? "IMDb"
+    : applied.backend === "mdblist"
+      ? "MDBList"
+      : hasKey
+        ? "TMDB + MDBList"
+        : "TMDB";
 
   const availableFilters = isList
     ? LIST_FILTER_KEYS
     : shelf || mode === "search"
       ? SEARCH_FILTER_KEYS
       : null;
+
+  // The sort control sits next to the result count, so the toolbar keeps no
+  // dead gap; it stays reachable while a query returns nothing.
+  const sortHint =
+    isList && listSource === "public-json" ? t("discover.builder.sortNeedsKey") : null;
+  const resultsMeta = (
+    <div className="discover-results-meta">
+      {shownItems.length > 0 && (
+        <span className="discover-results-meta__count">
+          {t("discover.results", { count: shownItems.length })}
+        </span>
+      )}
+      {mode === "browse" && sortOptions.length > 0 && (
+        <DiscoverSort
+          model={draft}
+          onChange={setDraft}
+          onApply={apply}
+          sortOptions={sortOptions}
+          sortHint={sortHint}
+        />
+      )}
+      {isList && shownItems.length > 0 && (
+        <span>{t("discover.listTotal", { count: sortedList.length })}</span>
+      )}
+      {shownLoading && <span>{t("discover.loadingMore")}</span>}
+      {applied.backend === "mdblist" && !isList && (
+        <span>{t("discover.builder.mdblistSource")}</span>
+      )}
+    </div>
+  );
 
   return (
     <div
@@ -800,8 +945,14 @@ export default function DiscoverPage({
         <div>
           <h1 className="discover-title">{title}</h1>
           <div className="discover-subtitle">
-            {sourceName} · {t(isList ? "discover.scopeList" : shelf || catalogSortField || mode === "search"
-              ? "discover.scopeLoaded" : "discover.scopeCatalog")}
+            {sourceName} ·{" "}
+            {t(
+              isList
+                ? "discover.scopeList"
+                : shelf || catalogSortField || mode === "search"
+                  ? "discover.scopeLoaded"
+                  : "discover.scopeCatalog",
+            )}
           </div>
         </div>
       </div>
@@ -829,12 +980,17 @@ export default function DiscoverPage({
           onBackendChange={changeBackend}
           showBackendSwitch={!isList && !shelf}
           availableFilters={availableFilters}
-          filterLabels={isList || (draft.backend === "mdblist" && mode === "browse") ? { rating: "discover.sorts.imdbrating", votes: "discover.sorts.imdbvotes" } : null}
-          ratingHint={isList || (draft.backend === "mdblist" && mode === "browse") ? "discover.builder.imdbRatingHint" : null}
-          sortOptions={sortOptions}
-          sortHint={
-            isList && listSource === "public-json"
-              ? t("discover.builder.sortNeedsKey")
+          filterLabels={
+            isList || (draft.backend === "mdblist" && mode === "browse")
+              ? {
+                  rating: "discover.sorts.imdbrating",
+                  votes: "discover.sorts.imdbvotes",
+                }
+              : null
+          }
+          ratingHint={
+            isList || (draft.backend === "mdblist" && mode === "browse")
+              ? "discover.builder.imdbRatingHint"
               : null
           }
           presets={isList || shelf ? [] : presets}
@@ -845,8 +1001,11 @@ export default function DiscoverPage({
           onSearchYearChange={setSearchYear}
           onSearchSubmit={(clear = false) => {
             if (shelf || isList) return;
-            setSubmitted({ text: clear ? "" : query.trim(), year: clear ? "" : searchYear });
-            setSearchToken(token => token + 1);
+            setSubmitted({
+              text: clear ? "" : query.trim(),
+              year: clear ? "" : searchYear,
+            });
+            setSearchToken((token) => token + 1);
           }}
           loading={shownLoading}
         />
@@ -907,44 +1066,41 @@ export default function DiscoverPage({
           <span>{t(offline ? "discover.offline" : "discover.apiKeyRequired")}</span>
         </div>
       ) : shownItems.length === 0 && !errorText ? (
-        <div className="discover-state">
-          <span>
-            {mode === "search" && !shelf && !isList && !submitted.text
-              ? t("discover.builder.searchPrompt")
-              : t("discover.noResults")}
-          </span>
-          {shownHasMore && <button className="btn btn-secondary" disabled={loadingMore} onClick={loadMore}>
-            {t(loadingMore ? "discover.loadingMore" : "discover.loadMore")}
-          </button>}
-        </div>
-      ) : shownItems.length === 0 ? null : (
         <>
-          <div className="discover-results-meta">
-            <span>{t("discover.results", { count: shownItems.length })}</span>
-            {isList && (
-              <span>
-                {t("discover.listTotal", { count: sortedList.length })}
-              </span>
-            )}
-            {shownLoading && <span>{t("discover.loadingMore")}</span>}
-            {applied.backend === "mdblist" && !isList && (
-              <span>{t("discover.builder.mdblistSource")}</span>
+          {resultsMeta}
+          <div className="discover-state">
+            <span>
+              {mode === "search" && !shelf && !isList && !submitted.text
+                ? t("discover.builder.searchPrompt")
+                : t("discover.noResults")}
+            </span>
+            {shownHasMore && (
+              <button
+                className="btn btn-secondary"
+                disabled={loadingMore}
+                onClick={loadMore}
+              >
+                {t(loadingMore ? "discover.loadingMore" : "discover.loadMore")}
+              </button>
             )}
           </div>
+        </>
+      ) : shownItems.length === 0 ? null : (
+        <>
+          {resultsMeta}
           <div className="cards-grid discover-grid">
             {shownItems.map((item) => {
               const key = `${item.media_type === "tv" ? "tv" : "movie"}_${item.id}`;
               const rating = getRatingForItem(item, ratingsMap);
               const imdb =
-                item._ratings?.imdb?.value ??
-                catalogRatings[key]?.imdb?.value ??
-                null;
+                item._ratings?.imdb?.value ?? catalogRatings[key]?.imdb?.value ?? null;
               return (
                 <MediaCard
                   key={key}
                   item={item}
                   onClick={() => onSelect(item)}
-                  progress={0}
+                  showType={false}
+                  progress={progress?.[progressKeyOf(item)] || 0}
                   watched={watched}
                   onMarkWatched={onMarkWatched}
                   onMarkUnwatched={onMarkUnwatched}

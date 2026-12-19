@@ -24,7 +24,7 @@ export default function SimilarSection({
   if (!loading && !items.length) return null;
 
   return (
-    <section className="section">
+    <section className="section detail-row">
       <div className="section-title">{t("detail.moreLikeThis")}</div>
       {loading && !items.length ? (
         <div className="rail">

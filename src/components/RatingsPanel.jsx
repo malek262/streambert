@@ -1,139 +1,146 @@
 import { useTranslation } from "react-i18next";
-import RatingSourceIcon, { ImdbIcon, TmdbIcon } from "./BrandIcons";
+import RatingSourceIcon, { MdblistIcon, ImdbIcon, TmdbIcon } from "./BrandIcons";
 
-// Only sources that actually carry a value are rendered; MDBList returns a row
-// per source even when it has nothing for a title.
-// Ordered by how much weight a score carries, so the strip always opens with
-// the sources a viewer actually trusts.
+// Raw MDBList scales: imdb 0–10, metacritic 0–100, trakt 0–100, tomatoes %,
+// audience (popcorn) %, tmdb 0–100, letterboxd 0–5, rogerebert 0–4,
+// myanimelist 0–10. `max` is the top of the raw value, `scale` divides it
+// before printing (TMDB publishes 0–10 while MDBList stores 0–100), `suffix`
+// annotates the denominator of the smaller scales.
 const SOURCES = [
-  { key: "tomatoes", label: "Rotten Tomatoes", max: 100, suffix: "%", tone: "tomatoes" },
-  { key: "imdb", label: "IMDb", max: 10, suffix: "", tone: "imdb" },
-  { key: "metacritic", label: "Metacritic", max: 100, suffix: "", tone: "metacritic" },
-  { key: "letterboxd", label: "Letterboxd", max: 10, suffix: "", tone: "letterboxd" },
-  { key: "trakt", label: "Trakt", max: 100, suffix: "", tone: "trakt" },
-  { key: "audience", label: "RT Audience", max: 100, suffix: "%", tone: "audience" },
-  { key: "rogerebert", label: "RogerEbert", max: 4, suffix: "", tone: "rogerebert" },
-  { key: "myanimelist", label: "MyAnimeList", max: 10, suffix: "", tone: "mal" },
-  { key: "tmdb", label: "TMDB", max: 100, suffix: "", tone: "tmdb" },
+  { key: "tomatoes", short: "RT", name: "Rotten Tomatoes", max: 100, unit: "%" },
+  { key: "audience", short: "AUDIENCE", name: "Audience", max: 100, unit: "%" },
+  { key: "imdb", short: "IMDb", name: "IMDb", max: 10 },
+  { key: "metacritic", short: "MC", name: "Metacritic", max: 100 },
+  { key: "letterboxd", short: "LB", name: "Letterboxd", max: 5, suffix: "/5" },
+  { key: "trakt", short: "TRAKT", name: "Trakt", max: 100 },
+  { key: "rogerebert", short: "RE", name: "RogerEbert", max: 4, suffix: "/4" },
+  { key: "myanimelist", short: "MAL", name: "MyAnimeList", max: 10 },
+  { key: "tmdb", short: "TMDB", name: "TMDB", max: 100, scale: 10 },
 ];
 
 const formatVotes = (votes) => {
-  const number = Number(votes);
-  if (!Number.isFinite(number) || number <= 0) return null;
-  if (number >= 1_000_000) return `${(number / 1_000_000).toFixed(1)}M`;
-  if (number >= 1_000) return `${(number / 1_000).toFixed(number >= 10_000 ? 0 : 1)}K`;
-  return String(number);
+  const n = Number(votes);
+  if (!Number.isFinite(n)) return null;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
+  return String(n);
 };
 
-const formatValue = (value, max, suffix) => {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return null;
-  const text = max === 10 || max === 4 ? number.toFixed(1) : String(Math.round(number));
-  return `${text}${suffix || ""}`;
+// The value in the source's own scale. The raw value is authoritative; the
+// normalised 0–100 score is only a fallback, mapped back onto the raw scale.
+const formatValue = (source, rating) => {
+  const raw = Number(rating?.value);
+  const score = Number(rating?.score);
+  const value = Number.isFinite(raw)
+    ? raw
+    : Number.isFinite(score)
+      ? (score / 100) * source.max
+      : null;
+  if (value == null || !Number.isFinite(value)) return null;
+  const clamped = Math.min(Math.max(value, 0), source.max);
+  if (source.unit) return `${Math.round(clamped)}${source.unit}`;
+  if (source.max === 100 && !source.scale) return String(Math.round(clamped));
+  const scaled = source.scale ? clamped / source.scale : clamped;
+  const text = scaled.toFixed(1);
+  return source.suffix ? `${text}${source.suffix}` : text;
 };
 
-/** The source shown as the headline rating, or null when nothing is known. */
+/** Source a headline rating would come from, or null when there is none. */
 export function primaryRatingSource(ratings) {
-  const imdb = Number(ratings?.imdb?.value);
-  return Number.isFinite(imdb) && imdb > 0 ? "imdb" : null;
+  if (Number.isFinite(Number(ratings?.imdb?.value))) return "imdb";
+  if (Number.isFinite(Number(ratings?.tmdb?.value))) return "tmdb";
+  return null;
 }
 
-/**
- * Headline rating: IMDb with its vote count when MDBList has it, otherwise the
- * fallback the page already computed (TMDB / AniList). Exactly one rating is
- * shown here, so the breakdown below never repeats it.
- */
-export function PrimaryRating({ ratings, fallback = null, fallbackLabel = "TMDB" }) {
+/** The headline rating: IMDb when MDBList has it, TMDB otherwise. */
+export function PrimaryRating({ ratings, fallback = null }) {
   const { t } = useTranslation();
-  const imdb = Number(ratings?.imdb?.value);
-  if (Number.isFinite(imdb) && imdb > 0) {
-    const votes = formatVotes(ratings?.imdb?.votes);
-    return (
-      <span className="detail-rating detail-rating--imdb" title={t("ratings.imdb")}>
-        <ImdbIcon height={22} />
-        <span className="detail-rating__value">{imdb.toFixed(1)}</span>
-        <span className="detail-rating__max">/10</span>
-        {votes && <span className="detail-rating__votes" title={Number(ratings.imdb.votes).toLocaleString()}>
-          {t("ratings.votesShort", { count: votes })}
-        </span>}
-      </span>
-    );
-  }
-  if (!fallback) return null;
+  const source = primaryRatingSource(ratings);
+  const value = source ? Number(ratings[source].value) : Number(fallback);
+  if (!Number.isFinite(value)) return null;
+  const votes = source ? formatVotes(ratings[source].votes) : null;
+  const tooltip = [
+    source === "imdb" ? "IMDb" : "TMDB",
+    votes ? t("ratings.votes", { count: votes }) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <span className="detail-rating" title={fallbackLabel}>
-      <TmdbIcon height={18} />
-      <span className="detail-rating__value">{fallback}</span>
+    <span className="detail-rating" title={tooltip}>
+      {source === "imdb" ? <ImdbIcon height={20} /> : <TmdbIcon height={20} />}
+      <span className="detail-rating__value">
+        {(source === "tmdb" && value > 10 ? value / 10 : value).toFixed(1)}
+      </span>
       <span className="detail-rating__max">/10</span>
+      {votes && <span className="detail-rating__votes">{votes}</span>}
     </span>
   );
 }
 
 /**
- * Every other rating source for a title, as a compact strip: source mark and
- * value, no boxes. `exclude` drops the source already shown as the headline.
+ * Neutral rating chips: source mark, source name in small caps, value in that
+ * source's own scale. Full source name and vote count stay in the tooltip.
  */
-export default function RatingsPanel({ ratings, score, loading = false, exclude = null }) {
+export function RatingChips({ ratings, exclude = null, limit = null, score = null }) {
   const { t } = useTranslation();
+  const chips = [];
 
-  const tiles = SOURCES.map((source) => {
-    if (exclude && source.key === exclude) return null;
-    const entry = ratings?.[source.key];
-    if (!entry) return null;
-    const value = Number(entry.value);
-    const fallback = Number(entry.score);
-    const shown = Number.isFinite(value) && value > 0 ? value : null;
-    const scoreValue = Number.isFinite(fallback) && fallback > 0 ? fallback : null;
-    if (shown == null && scoreValue == null) return null;
-    // Some sources only expose the normalised 0-100 score.
-    const display =
-      shown != null
-        ? formatValue(shown, source.max, source.suffix)
-        : formatValue(scoreValue, 100, source.suffix === "%" ? "%" : "");
-    return {
-      ...source,
-      display,
-      votes: formatVotes(entry.votes),
-    };
-  }).filter(Boolean);
-
-  const mdblistScore = Number(score);
-  if (Number.isFinite(mdblistScore) && mdblistScore > 0 && exclude !== "mdblist") {
-    tiles.push({
-      key: "mdblist",
-      label: "MDBList",
-      tone: "mdblist",
-      display: String(Math.round(mdblistScore)),
-      votes: null,
+  for (const source of SOURCES) {
+    if (source.key === exclude) continue;
+    const rating = ratings?.[source.key];
+    const value = formatValue(source, rating);
+    if (!value) continue;
+    const votes = formatVotes(rating?.votes);
+    chips.push({
+      key: source.key,
+      mark: source.key,
+      label: source.short,
+      value,
+      tooltip: [source.name, votes ? t("ratings.votes", { count: votes }) : null]
+        .filter(Boolean)
+        .join(" · "),
     });
   }
 
-  if (!tiles.length) {
-    if (loading) {
-      return (
-        <div className="ratings-strip ratings-strip--loading">
-          <span className="ratings-strip__hint">{t("ratings.loading")}</span>
-        </div>
-      );
-    }
-    return null;
+  const mdblistScore = Number(score);
+  if (exclude !== "mdblist" && Number.isFinite(mdblistScore)) {
+    chips.push({
+      key: "mdblist",
+      mark: "mdblist",
+      label: "MDBLIST",
+      value: String(Math.round(Math.min(Math.max(mdblistScore, 0), 100))),
+      tooltip: "MDBList",
+    });
   }
 
-  // Every source that carries a value is shown: a collapsed "+3" hid ratings
-  // the user wanted to see.
+  const shown = limit ? chips.slice(0, limit) : chips;
+  if (!shown.length) return null;
+
   return (
-    <div className="ratings-strip">
-      {tiles.map((tile) => (
-        <div
-          className={`rating-chip rating-chip--${tile.tone}`}
-          key={tile.key}
-          title={tile.votes ? `${tile.label} · ${t("ratings.votesShort", { count: tile.votes })}` : tile.label}
-          aria-label={tile.label}
-        >
-          <RatingSourceIcon source={tile.tone} height={15} />
-          <span className="rating-chip__value">{tile.display}</span>
-        </div>
+    <div className="rating-chips">
+      {shown.map((chip) => (
+        <span className="rating-chip" key={chip.key} title={chip.tooltip}>
+          {chip.mark === "mdblist" ? (
+            <MdblistIcon height={13} />
+          ) : (
+            <RatingSourceIcon source={chip.mark} height={13} />
+          )}
+          <span className="rating-chip__label">{chip.label}</span>
+          <span className="rating-chip__value">{chip.value}</span>
+        </span>
       ))}
     </div>
   );
+}
+
+/** The ratings row of a detail page: every source except the headline one. */
+export default function RatingsPanel({ ratings, score, loading, exclude = null }) {
+  const { t } = useTranslation();
+  if (loading && !ratings) {
+    return (
+      <div className="ratings-strip ratings-strip--loading">{t("ratings.loading")}</div>
+    );
+  }
+  if (!ratings) return null;
+  return <RatingChips ratings={ratings} score={score} exclude={exclude} />;
 }
