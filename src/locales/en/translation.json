@@ -764,7 +764,8 @@
       "downloading": "Downloading",
       "completed": "Completed",
       "error": "Error",
-      "interrupted": "Interrupted"
+      "interrupted": "Interrupted",
+      "queued": "Queued"
     },
     "timeAgo": {
       "justNow": "just now",
@@ -1631,6 +1632,39 @@
     "pickFolderFirst": "Choose a download folder first.",
     "noSource": "No server can be queued.",
     "noEpisodes": "Select at least one episode.",
-    "note": "Episodes are downloaded one after the other into a folder for this season."
+    "note": "Episodes are downloaded one after the other into a folder for this season.",
+    "park": "Add to the queue",
+    "parkTitle": "Queue the season without starting it",
+    "parked": "✓ {{count}} episodes added to the queue"
+  },
+  "seasonQueue": {
+    "title": "Season queue",
+    "failed": "The queue could not be changed",
+    "pickTime": "Pick a time",
+    "missed": "The scheduled download of {{title}} · season {{season}} ({{count}} episodes) was missed while the app was closed.",
+    "startNow": "Start now",
+    "reschedule": "Reschedule",
+    "schedule": "Schedule",
+    "confirm": "Set",
+    "cancel": "Cancel",
+    "remove": "Remove",
+    "meta": "{{count}} episodes · {{done}} done · {{failed}} failed · {{source}}",
+    "startsAt": "starts {{time}}",
+    "status": {
+      "queued": "waiting",
+      "running": "downloading",
+      "done": "finished",
+      "cancelled": "cancelled"
+    }
+  },
+  "seriesCards": {
+    "title": "Series",
+    "summary": "{{episodes}} episodes · {{size}} GB",
+    "noMetadata": "The episode list of this season could not be read.",
+    "addEpisodes": "Add episodes",
+    "nothingMissing": "Every episode of this season is on disk.",
+    "queue": "Add to the queue",
+    "queueFailed": "The episodes could not be queued",
+    "episode": "Episode {{number}}"
   }
 }

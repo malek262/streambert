@@ -1595,6 +1595,7 @@ export default function App() {
             {page === "downloads" && (
               <DownloadsPage
                 downloads={downloads}
+                apiKey={apiKey}
                 onDeleteDownload={handleDeleteDownload}
                 onHistory={addHistory}
                 onSaveProgress={saveProgress}

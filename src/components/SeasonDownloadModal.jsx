@@ -128,7 +128,7 @@ export default function SeasonDownloadModal({
     });
   };
 
-  const start = async () => {
+  const start = async (paused = false) => {
     if (!downloadPath) {
       setStatus(t("seasonDownload.pickFolderFirst"));
       return;
@@ -167,13 +167,18 @@ export default function SeasonDownloadModal({
         subtitleLang: "ar",
         originalAudioOnly: isForeign ? originalAudioOnly : false,
         posterPath: item?.poster_path || null,
+        paused,
       });
       if (!res?.ok) {
         setStatus(res?.error || t("seasonDownload.failed"));
         return;
       }
       onStarted?.(res);
-      onNotify?.(t("seasonDownload.queued", { count: chosen.length }));
+      onNotify?.(
+        paused
+          ? t("seasonDownload.parked", { count: chosen.length })
+          : t("seasonDownload.queued", { count: chosen.length }),
+      );
       onClose();
       onViewDownloads?.();
     } catch (error) {
@@ -334,17 +339,28 @@ export default function SeasonDownloadModal({
 
           {status && status !== "starting" && <div className="download-error">{status}</div>}
 
-          <button
-            className="btn btn-primary"
-            style={{ width: "100%", justifyContent: "center" }}
-            onClick={start}
-            disabled={status === "starting"}
-          >
-            <DownloadIcon />
-            {status === "starting"
-              ? t("downloadModal.ready.startingEllipsis")
-              : t("seasonDownload.start")}
-          </button>
+          <div style={{ display: "flex", gap: 10 }}>
+            <button
+              className="btn btn-primary"
+              style={{ flex: 1, justifyContent: "center" }}
+              onClick={() => start(false)}
+              disabled={status === "starting"}
+            >
+              <DownloadIcon />
+              {status === "starting"
+                ? t("downloadModal.ready.startingEllipsis")
+                : t("seasonDownload.start")}
+            </button>
+            <button
+              className="btn btn-secondary"
+              style={{ justifyContent: "center" }}
+              onClick={() => start(true)}
+              disabled={status === "starting"}
+              title={t("seasonDownload.parkTitle")}
+            >
+              {t("seasonDownload.park")}
+            </button>
+          </div>
         </div>
       </div>
     </div>

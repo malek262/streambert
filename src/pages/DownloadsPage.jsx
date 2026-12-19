@@ -13,6 +13,8 @@ import {
 } from "../components/Icons";
 import { storage, isElectron, STORAGE_KEYS } from "../utils/storage";
 import SubtitleDownloaderModal from "../components/SubtitleDownloaderModal";
+import SeasonQueue from "../components/SeasonQueue";
+import SeriesCards from "../components/SeriesCards";
 import { imgUrl } from "../utils/api";
 
 const STATUS_CLASS = {
@@ -86,6 +88,7 @@ const SORT_OPTIONS = [
 
 export default function DownloadsPage({
   downloads,
+  apiKey,
   onDeleteDownload,
   onHistory,
   onSaveProgress,
@@ -171,7 +174,8 @@ export default function DownloadsPage({
   const finished = useMemo(
     () =>
       downloads
-        .filter((d) => d.status !== "downloading")
+        // A series episode is shown by its series card, not in the flat list.
+        .filter((d) => d.status !== "downloading" && !(d.mediaType === "tv" && d.season != null))
         .sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0)),
     [downloads],
   );
@@ -385,6 +389,14 @@ export default function DownloadsPage({
           }}
         />
       )}
+      <SeasonQueue />
+      <SeriesCards
+        downloads={downloads}
+        apiKey={apiKey}
+        downloadPath={scanFolder}
+        onQueued={() => {}}
+      />
+
       <div className="dl-page__title">{t("downloads.title")}</div>
       <div className="dl-page__subtitle">
         {active.length > 0

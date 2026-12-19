@@ -3610,6 +3610,137 @@ kbd {
     margin-bottom: 6px;
 }
 
+/* ── Downloads: season queue and series cards ─────────────────────────────── */
+.dl-queue,
+.dl-series {
+    display: grid;
+    gap: 10px;
+    margin: 0 0 var(--space-6);
+}
+
+.dl-queue__card,
+.dl-series__card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    padding: 10px 14px;
+}
+
+.dl-queue__head,
+.dl-series__season-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.dl-queue__name,
+.dl-series__name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--text);
+}
+
+.dl-queue__meta,
+.dl-series__meta {
+    font-size: 12px;
+    color: var(--text3);
+    margin-top: 4px;
+}
+
+.dl-queue__status {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .5px;
+    color: var(--text3);
+}
+
+.dl-queue__status--running { color: var(--red2); }
+.dl-queue__status--done { color: #4caf50; }
+
+.dl-queue__actions,
+.dl-queue__schedule {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.dl-queue__schedule input {
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    color: var(--text);
+    font-size: 12px;
+}
+
+.dl-queue__missed {
+    border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--red) 8%, transparent);
+    padding: 10px 14px;
+    font-size: 13px;
+    color: var(--text);
+}
+
+.dl-series__head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    border: none;
+    background: none;
+    padding: 0;
+    color: inherit;
+    cursor: pointer;
+    text-align: left;
+}
+
+.dl-series__poster {
+    width: 40px;
+    height: 60px;
+    object-fit: cover;
+    border-radius: var(--radius-sm);
+    background: var(--surface3);
+}
+
+.dl-series__season {
+    border-top: 1px solid var(--border);
+    margin-top: 10px;
+    padding-top: 8px;
+}
+
+.dl-series__episode {
+    display: grid;
+    grid-template-columns: 90px 90px 24px 1fr;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text2);
+    padding: 3px 0;
+}
+
+.dl-series__episode-sub { color: #4caf50; }
+.dl-series__episode-status { color: var(--text3); }
+
+.dl-series__picker {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.dl-series__picker-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
 .dl-page__subtitle {
     color: var(--text3);
     font-size: 14px;

@@ -32,7 +32,21 @@ contextBridge.exposeInMainWorld("electron", {
   // Download actions
   startDownload: (args) => ipcRenderer.invoke("start-download", args),
   startSeasonDownload: (args) => ipcRenderer.invoke("start-season-download", args),
-  cancelSeasonDownload: (args) => ipcRenderer.invoke("cancel-season-download", args),
+  startSeasonJob: (args) => ipcRenderer.invoke("start-season-job", args),
+  scheduleSeasonJob: (args) => ipcRenderer.invoke("schedule-season-job", args),
+  cancelSeasonJob: (args) => ipcRenderer.invoke("cancel-season-job", args),
+  removeSeasonJob: (args) => ipcRenderer.invoke("remove-season-job", args),
+  listSeasonJobs: () => ipcRenderer.invoke("list-season-jobs"),
+  onSeasonJobsChanged: (cb) => {
+    const h = () => cb();
+    ipcRenderer.on("season-jobs-changed", h);
+    return () => ipcRenderer.removeListener("season-jobs-changed", h);
+  },
+  onSeasonJobMissed: (cb) => {
+    const h = (_, d) => cb(d);
+    ipcRenderer.on("season-job-missed", h);
+    return () => ipcRenderer.removeListener("season-job-missed", h);
+  },
   cancelDownload: (args) => ipcRenderer.invoke("cancel-download", args),
   getDownloads: () => ipcRenderer.invoke("get-downloads"),
   deleteDownload: (args) => ipcRenderer.invoke("delete-download", args),

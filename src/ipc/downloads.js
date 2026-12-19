@@ -370,6 +370,44 @@ function beginDownload(entry, url, headers, { followRedirects = true } = {}) {
 // One entry per episode, resolved and downloaded one after the other. A
 // provider asked for two episodes at once answers with a challenge, and one
 // download at a time keeps memory flat; the engine parallelises inside it.
+//
+// A job outlives the session: it can wait in the queue, start at a chosen
+// time, and be started later by hand.
+
+let seasonJobs = [];
+let _jobsFile = null;
+const jobsFile = () =>
+  _jobsFile || (_jobsFile = path.join(app.getPath("userData"), "season-jobs.json"));
+
+function loadJobs() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(jobsFile(), "utf8"));
+    seasonJobs = Array.isArray(parsed) ? parsed : [];
+  } catch {
+    seasonJobs = [];
+  }
+  // Nothing survives a restart in flight: the entries of a running job are
+  // not persisted, so the job waits in the queue again.
+  for (const job of seasonJobs) {
+    if (job.status === "running") {
+      job.status = "queued";
+      job.entryIds = [];
+    }
+  }
+}
+
+function saveJobs() {
+  try {
+    fs.writeFileSync(jobsFile(), JSON.stringify(seasonJobs, null, 2));
+  } catch {
+    // a read-only profile must not break the queue
+  }
+}
+
+function notifyJobs() {
+  const mw = _getMainWindow();
+  if (mw && !mw.isDestroyed()) mw.webContents.send("season-jobs-changed");
+}
 
 let _resolvers = null;
 
@@ -467,7 +505,11 @@ async function resolveFromSource(job, source, episode) {
  */
 async function resolveEpisode(job, episode) {
   const reasons = [];
-  for (const source of job.sources) {
+  const sources = [
+    { sourceId: job.sourceId, resolver: job.resolver },
+    ...(job.fallbacks || []),
+  ];
+  for (const source of sources) {
     if (job.cancelled) break;
     let result;
     try {
@@ -481,8 +523,8 @@ async function resolveEpisode(job, episode) {
   return { ok: false, reason: reasons.join(" · ") || "No stream" };
 }
 
-async function runSeasonJob(job) {
-  for (const item of job.items) {
+async function runSeasonJob(job, items) {
+  for (const item of items) {
     const entry = item.entry;
     if (job.cancelled) {
       entry.status = "error";
@@ -518,6 +560,9 @@ async function runSeasonJob(job) {
       followRedirects: resolved.followRedirects,
     });
   }
+  job.status = job.cancelled ? "cancelled" : "done";
+  saveJobs();
+  notifyJobs();
 }
 
 // ── IPC registration ──────────────────────────────────────────────────────────
@@ -650,6 +695,7 @@ function register(getMainWindow, options = {}) {
           completedAt: null,
           mediaId: mediaId || null,
           mediaType: mediaType || null,
+          seriesName: seriesName || null,
           season: season || null,
           episode: episode || null,
           posterPath: posterPath || null,
@@ -692,54 +738,90 @@ function register(getMainWindow, options = {}) {
   );
 
   // ── season queue ───────────────────────────────────────────────────────────
-  const seasonJobs = new Map();
+  loadJobs();
+  const running = new Map(); // job id → the entries it is working on
 
-  ipcMain.handle("start-season-download", (_event, args = {}) => {
+  const findJob = (id) => seasonJobs.find((job) => job.id === id) || null;
+
+  const describeJob = (job) => {
+    const entries = (job.entryIds || [])
+      .map((id) => downloads.find((entry) => entry.id === id))
+      .filter(Boolean);
+    return {
+      ...job,
+      progress: {
+        total: job.episodes.length,
+        completed: entries.filter((entry) => entry.status === "completed").length,
+        failed: entries.filter((entry) => entry.status === "error").length,
+        active: entries.filter((entry) => entry.status === "downloading").length,
+      },
+      entries: entries.map((entry) => ({
+        id: entry.id,
+        episode: entry.episode,
+        status: entry.status,
+        size: entry.size,
+        lastMessage: entry.lastMessage,
+        filePath: entry.filePath,
+        sourceId: entry.sourceId || null,
+        subtitlePaths: entry.subtitlePaths || [],
+      })),
+    };
+  };
+
+  /** Validate a payload and return the job it describes. */
+  const buildSeasonJob = (args = {}) => {
+    const sourceId = String(args.sourceId || "").slice(0, 40);
+    const resolver =
+      args.resolver === "arabic" || args.resolver === "embedwave" ? args.resolver : null;
+    if (!sourceId || !resolver) return { ok: false, error: "Unknown source" };
+    const downloadPath = String(args.downloadPath || "");
+    if (!downloadPath) return { ok: false, error: "Missing download folder" };
     try {
-      const sourceId = String(args.sourceId || "").slice(0, 40);
-      const resolver =
-        args.resolver === "arabic" || args.resolver === "embedwave" ? args.resolver : null;
-      if (!sourceId || !resolver) return { ok: false, error: "Unknown source" };
-      const downloadPath = String(args.downloadPath || "");
-      if (!downloadPath) return { ok: false, error: "Missing download folder" };
-      try {
-        if (!fs.statSync(downloadPath).isDirectory()) throw new Error("not a folder");
-      } catch {
-        return { ok: false, error: "The download folder is not available" };
-      }
-      const season = Number(args.season ?? 1);
-      if (!Number.isInteger(season) || season < 0 || season > 100) {
-        return { ok: false, error: "Unknown season" };
-      }
-      const episodes = [
-        ...new Set((Array.isArray(args.episodes) ? args.episodes : []).map(Number)),
-      ]
-        .filter((n) => Number.isInteger(n) && n > 0 && n < 1000)
-        .sort((a, b) => a - b);
-      if (!episodes.length) return { ok: false, error: "No episodes selected" };
+      if (!fs.statSync(downloadPath).isDirectory()) throw new Error("not a folder");
+    } catch {
+      return { ok: false, error: "The download folder is not available" };
+    }
+    const season = Number(args.season ?? 1);
+    if (!Number.isInteger(season) || season < 0 || season > 100) {
+      return { ok: false, error: "Unknown season" };
+    }
+    const episodes = [
+      ...new Set((Array.isArray(args.episodes) ? args.episodes : []).map(Number)),
+    ]
+      .filter((n) => Number.isInteger(n) && n > 0 && n < 1000)
+      .sort((a, b) => a - b);
+    if (!episodes.length) return { ok: false, error: "No episodes selected" };
 
-      const seriesName = sanitizeName(args.seriesName || args.title || "Series");
-      const dir = mediaFolder(downloadPath, { mediaType: "tv", seriesName, season });
-      try {
-        fs.mkdirSync(dir, { recursive: true });
-      } catch {
-        return { ok: false, error: "The download folder could not be created" };
-      }
-
-      const fallbacks = (Array.isArray(args.fallbacks) ? args.fallbacks : [])
-        .map((item) => ({
-          sourceId: String(item?.sourceId || "").slice(0, 40),
-          resolver: item?.resolver === "arabic" || item?.resolver === "embedwave" ? item.resolver : null,
-        }))
-        .filter((item) => item.sourceId && item.resolver && item.sourceId !== sourceId)
-        .slice(0, 8);
-
-      const job = {
+    const seriesName = sanitizeName(args.seriesName || args.title || "Series");
+    const fallbacks = (Array.isArray(args.fallbacks) ? args.fallbacks : [])
+      .map((item) => ({
+        sourceId: String(item?.sourceId || "").slice(0, 40),
+        resolver:
+          item?.resolver === "arabic" || item?.resolver === "embedwave" ? item.resolver : null,
+      }))
+      .filter((item) => item.sourceId && item.resolver && item.sourceId !== sourceId)
+      .slice(0, 8);
+    const startAt = Number(args.startAt);
+    return {
+      ok: true,
+      job: {
         id: crypto.randomUUID(),
+        createdAt: Date.now(),
+        status: "queued",
+        startAt: Number.isFinite(startAt) && startAt > Date.now() ? startAt : null,
+        missedNotified: false,
         cancelled: false,
+        sourceId,
         resolver,
-        // The chosen server first, then the others in the order they were given.
-        sources: [{ sourceId, resolver }, ...fallbacks],
+        fallbacks,
+        seriesName,
+        season,
+        episodes,
+        downloadPath,
+        mediaId: args.mediaId || null,
+        tmdbId: args.tmdbId || args.mediaId || null,
+        posterPath: args.posterPath || null,
+        entryIds: [],
         args: {
           sourceId,
           tmdbId: String(args.tmdbId ?? "").replace(/\D/g, "").slice(0, 12),
@@ -754,68 +836,196 @@ function register(getMainWindow, options = {}) {
           subtitleLang: args.subtitleLang || "ar",
           originalAudioOnly: args.originalAudioOnly !== false,
         },
-        items: [],
-      };
+      },
+    };
+  };
 
-      for (const episode of episodes) {
-        const name = `${seriesName} S${String(season).padStart(2, "0")} E${String(episode).padStart(2, "0")}`;
-        const entry = {
-          id: crypto.randomUUID(),
-          name,
-          baseName: sanitizeName(name),
-          m3u8Url: null,
-          downloadPath: dir,
-          rootPath: downloadPath,
-          filePath: null,
-          status: "queued",
-          progress: 0,
-          speed: "",
-          size: "",
-          totalFragments: 0,
-          completedFragments: 0,
-          lastMessage: "Queued",
-          startedAt: Date.now(),
-          completedAt: null,
-          mediaId: args.mediaId || null,
-          mediaType: "tv",
-          season,
-          episode,
-          posterPath: args.posterPath || null,
-          tmdbId: args.tmdbId || args.mediaId || null,
-          subtitles: [],
-          subtitlePaths: [],
-          logPath: null,
-          jobId: job.id,
-        };
-        downloads.unshift(entry);
-        job.items.push({ episode, entry });
+  /** Create the entries of a job and start working through them. */
+  const launchSeasonJob = (job) => {
+    if (running.has(job.id)) return { ok: true, ids: job.entryIds };
+    const dir = mediaFolder(job.downloadPath, {
+      mediaType: "tv",
+      seriesName: job.seriesName,
+      season: job.season,
+    });
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+    } catch {
+      return { ok: false, error: "The download folder could not be created" };
+    }
+
+    const items = [];
+    const ids = [];
+    for (const episode of job.episodes) {
+      // An episode already on disk is not fetched twice.
+      const done = downloads.find(
+        (entry) =>
+          entry.status === "completed" &&
+          entry.mediaId === job.mediaId &&
+          Number(entry.season) === Number(job.season) &&
+          Number(entry.episode) === Number(episode),
+      );
+      if (done) {
+        ids.push(done.id);
+        continue;
       }
-      saveDownloads();
-      for (const { entry } of job.items) {
-        sendProgress({
-          id: entry.id,
-          name: entry.name,
-          status: "queued",
-          progress: 0,
-          lastMessage: "Queued",
-        });
+      const name = `${job.seriesName} S${String(job.season).padStart(2, "0")} E${String(episode).padStart(2, "0")}`;
+      const entry = {
+        id: crypto.randomUUID(),
+        name,
+        baseName: sanitizeName(name),
+        m3u8Url: null,
+        downloadPath: dir,
+        rootPath: job.downloadPath,
+        filePath: null,
+        status: "queued",
+        progress: 0,
+        speed: "",
+        size: "",
+        totalFragments: 0,
+        completedFragments: 0,
+        lastMessage: "Queued",
+        startedAt: Date.now(),
+        completedAt: null,
+        mediaId: job.mediaId || null,
+        mediaType: "tv",
+        seriesName: job.seriesName,
+        season: job.season,
+        episode,
+        posterPath: job.posterPath || null,
+        tmdbId: job.tmdbId || job.mediaId || null,
+        subtitles: [],
+        subtitlePaths: [],
+        logPath: null,
+        jobId: job.id,
+      };
+      downloads.unshift(entry);
+      items.push({ episode, entry });
+      ids.push(entry.id);
+    }
+
+    job.status = items.length ? "running" : "done";
+    job.startAt = null;
+    job.cancelled = false;
+    job.entryIds = ids;
+    saveJobs();
+    saveDownloads();
+    for (const { entry } of items) {
+      sendProgress({
+        id: entry.id,
+        name: entry.name,
+        status: "queued",
+        progress: 0,
+        lastMessage: "Queued",
+      });
+    }
+    notifyJobs();
+    if (!items.length) return { ok: true, ids };
+
+    running.set(job.id, items);
+    runSeasonJob(job, items)
+      .catch(() => {})
+      .finally(() => {
+        running.delete(job.id);
+        notifyJobs();
+      });
+    return { ok: true, ids };
+  };
+
+  ipcMain.handle("start-season-download", (_event, args = {}) => {
+    try {
+      const built = buildSeasonJob(args);
+      if (!built.ok) return built;
+      seasonJobs.unshift(built.job);
+      saveJobs();
+      notifyJobs();
+      // A job can be parked in the queue, or told to start at a time.
+      if (args.paused === true || built.job.startAt) {
+        return { ok: true, id: built.job.id, ids: [] };
       }
-      seasonJobs.set(job.id, job);
-      runSeasonJob(job)
-        .catch(() => {})
-        .finally(() => seasonJobs.delete(job.id));
-      return { ok: true, id: job.id, ids: job.items.map((item) => item.entry.id) };
+      const launched = launchSeasonJob(built.job);
+      if (!launched.ok) return launched;
+      return { ok: true, id: built.job.id, ids: launched.ids };
     } catch (e) {
       return { ok: false, error: e.message };
     }
   });
 
-  ipcMain.handle("cancel-season-download", (_, { id }) => {
-    const job = seasonJobs.get(id);
-    if (!job) return { ok: false, error: "not running" };
-    job.cancelled = true;
+  ipcMain.handle("start-season-job", (_event, { id } = {}) => {
+    const job = findJob(id);
+    if (!job) return { ok: false, error: "Unknown job" };
+    return launchSeasonJob(job);
+  });
+
+  ipcMain.handle("schedule-season-job", (_event, { id, startAt } = {}) => {
+    const job = findJob(id);
+    if (!job) return { ok: false, error: "Unknown job" };
+    const when = Number(startAt);
+    if (!Number.isFinite(when) || when <= Date.now()) {
+      return { ok: false, error: "Pick a time in the future" };
+    }
+    job.startAt = when;
+    job.missedNotified = false;
+    job.status = "queued";
+    saveJobs();
+    notifyJobs();
     return { ok: true };
   });
+
+  ipcMain.handle("cancel-season-job", (_event, { id } = {}) => {
+    const job = findJob(id);
+    if (!job) return { ok: false, error: "Unknown job" };
+    job.cancelled = true;
+    job.startAt = null;
+    if (job.status === "queued") {
+      job.status = "cancelled";
+      saveJobs();
+      notifyJobs();
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle("remove-season-job", (_event, { id } = {}) => {
+    const job = findJob(id);
+    if (!job) return { ok: false, error: "Unknown job" };
+    job.cancelled = true;
+    seasonJobs = seasonJobs.filter((item) => item.id !== id);
+    saveJobs();
+    notifyJobs();
+    return { ok: true };
+  });
+
+  ipcMain.handle("list-season-jobs", () => seasonJobs.map(describeJob));
+
+  // A job that came due while the app was open starts; one whose time passed
+  // while it was closed is reported instead, so nothing downloads behind the
+  // viewer's back hours late.
+  const tickJobs = () => {
+    const now = Date.now();
+    for (const job of seasonJobs) {
+      if (job.status !== "queued" || !job.startAt) continue;
+      if (now < job.startAt) continue;
+      if (now - job.startAt < 90_000) {
+        launchSeasonJob(job);
+        continue;
+      }
+      if (job.missedNotified) continue;
+      job.missedNotified = true;
+      saveJobs();
+      const mw = _getMainWindow();
+      if (mw && !mw.isDestroyed()) {
+        mw.webContents.send("season-job-missed", {
+          id: job.id,
+          title: job.seriesName,
+          season: job.season,
+          episodes: job.episodes.length,
+        });
+      }
+    }
+  };
+  const jobTimer = setInterval(tickJobs, 30_000);
+  if (typeof jobTimer.unref === "function") jobTimer.unref();
+  tickJobs();
 
   ipcMain.handle("cancel-download", (_, { id }) => {
     const controller = activeControllers.get(id);

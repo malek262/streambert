@@ -266,7 +266,48 @@ async function main() {
     return fail(`The dubbed episode ended as ${foreignByEpisode.get(2).status}: ${foreignByEpisode.get(2).lastMessage}`);
   }
 
-  console.log("season smoke: 3 episodes in Smoke Series/Season 01, one refused, one dubbed skipped");
+  // A job can wait in the queue and be started later.
+  const parked = await win.webContents.executeJavaScript(`(async () => {
+    const created = await window.electron.startSeasonDownload({
+      sourceId: "mycima",
+      resolver: "arabic",
+      tmdbId: 99,
+      title: "Parked Show",
+      season: 2,
+      episodes: [1],
+      downloadPath: ${JSON.stringify(dir)},
+      paused: true,
+    });
+    if (!created.ok) return { created };
+    const before = (await window.electron.listSeasonJobs()).find((job) => job.id === created.id);
+    const scheduled = await window.electron.scheduleSeasonJob({
+      id: created.id,
+      startAt: Date.now() + 3600000,
+    });
+    const afterSchedule = (await window.electron.listSeasonJobs()).find((job) => job.id === created.id);
+    const started = await window.electron.startSeasonJob({ id: created.id });
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      const job = (await window.electron.listSeasonJobs()).find((item) => item.id === created.id);
+      if (job && job.status === "done") return { created, before, scheduled, afterSchedule, started, job };
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    return { created, before, scheduled, afterSchedule, started, timeout: true };
+  })()`);
+
+  if (!parked.created?.ok) return fail("The parked job was not created");
+  if (parked.before?.status !== "queued" || parked.before?.progress?.total !== 1) {
+    return fail(`The parked job is ${parked.before?.status}`);
+  }
+  if (!parked.scheduled?.ok || !parked.afterSchedule?.startAt) {
+    return fail("The job could not be scheduled");
+  }
+  if (!parked.started?.ok) return fail("The parked job did not start");
+  if (parked.timeout || parked.job?.progress?.completed !== 1) {
+    return fail("The parked job never finished");
+  }
+
+  console.log("season smoke: 3 episodes in Smoke Series/Season 01, one refused, one dubbed skipped, one parked job");
   app.exit(0);
 }
 
