@@ -741,15 +741,20 @@
       "startDownload": "Start Download",
       "started": "✓ Download started!",
       "closeTrack": "Close — track progress in Downloads",
-      "saveTo": "Save to: <code>{{path}}</code>"
+      "saveTo": "Save to: <code>{{path}}</code>",
+      "viewInDownloads": "View in Downloads"
     },
     "engine": {
       "builtin": "✓ Built-in downloader ready",
       "externalHint": "Prefer the external Download Helper?",
       "useExternal": "Use external",
       "builtinHint": "The built-in downloader needs no setup.",
-      "useBuiltin": "Use built-in"
-    }
+      "useBuiltin": "Use built-in",
+      "fellBackToBuiltin": "The external helper is not available, so the built-in downloader was used."
+    },
+    "pickFolderFirst": "Choose a download folder first.",
+    "noStreamYet": "No stream to download yet — start the video first.",
+    "noStream": "This server did not hand out a stream URL, so there is nothing to download. Try another server."
   },
   "downloads": {
     "status": {

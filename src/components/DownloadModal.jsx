@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslation, Trans } from "react-i18next";
 import { CloseIcon, DownloadIcon, SettingsIcon, SubtitlesIcon } from "./Icons";
 import {
@@ -390,6 +390,10 @@ export default function DownloadModal({
   setDownloaderFolder,
   onOpenSettings,
   onDownloadStarted,
+  onNotify,
+  onViewDownloads,
+  onRetryResolve,
+  resolveError = null,
   mediaId,
   mediaType,
   season,
@@ -410,11 +414,27 @@ export default function DownloadModal({
   const [useExternal, setUseExternal] = useState(
     () => storage.get("downloadEngine") === "external",
   );
+  const choseExternalRef = useRef(false);
   const chooseEngine = (external) => {
+    choseExternalRef.current = external;
     setUseExternal(external);
     storage.set("downloadEngine", external ? "external" : "builtin");
     setDownloadStatus(null);
+    setEngineNote(null);
   };
+  const [engineNote, setEngineNote] = useState(null);
+  // The stream can still be resolving when the modal opens; after a few
+  // seconds of nothing the waiting spinner is replaced by an explanation and
+  // a way to resolve again.
+  const [streamTimedOut, setStreamTimedOut] = useState(false);
+  useEffect(() => {
+    if (m3u8Url) {
+      setStreamTimedOut(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setStreamTimedOut(true), 6000);
+    return () => clearTimeout(timer);
+  }, [m3u8Url]);
 
   const [subEnabled, setSubEnabled] = useState(
     () =>
@@ -471,6 +491,18 @@ export default function DownloadModal({
       mounted = false;
     };
   }, [downloaderFolder]);
+
+  // A stored preference for the external helper must never leave the modal
+  // without a way to download: when the helper is missing the built-in engine
+  // takes over, unless the viewer asked for the external one just now.
+  useEffect(() => {
+    if (!useExternal || choseExternalRef.current || checking) return;
+    if (downloaderFolder && downloader?.exists) return;
+    if (downloaderFolder && !downloader) return; // the check is still running
+    setUseExternal(false);
+    storage.set("downloadEngine", "builtin");
+    setEngineNote(t("downloadModal.engine.fellBackToBuiltin"));
+  }, [useExternal, checking, downloaderFolder, downloader, t]);
 
   const searchSubtitles = useCallback(
     async (lang) => {
@@ -566,8 +598,25 @@ export default function DownloadModal({
   };
 
   const handleDownload = async () => {
-    if (!downloadPath || !m3u8Url) return;
-    if (useExternal && !downloader?.token) return;
+    // Nothing here may fail silently: every way out says why.
+    if (!downloadPath) {
+      setSettingPath(true);
+      setDownloadStatus(t("downloadModal.pickFolderFirst"));
+      return;
+    }
+    if (!m3u8Url) {
+      setDownloadStatus(t("downloadModal.noStreamYet"));
+      return;
+    }
+    let external = useExternal && !!downloader?.token;
+    if (useExternal && !downloader?.token) {
+      // The external helper was never set up, or its folder is gone. The
+      // built-in engine downloads the same stream, so it takes over.
+      setUseExternal(false);
+      storage.set("downloadEngine", "builtin");
+      setEngineNote(t("downloadModal.engine.fellBackToBuiltin"));
+      external = false;
+    }
     setDownloadStatus("starting");
 
     let resolvedSubs = [...subtitles];
@@ -610,12 +659,17 @@ export default function DownloadModal({
       posterPath: posterPath || null,
       tmdbId: tmdbId || mediaId || null,
     };
-    const result =
-      useExternal && downloader?.token
+    let result;
+    try {
+      result = external
         ? await window.electron.runDownload({ token: downloader.token, ...payload })
         : await window.electron.startDownload(payload);
+    } catch (error) {
+      setDownloadStatus(error?.message || t("downloadModal.failedToStart"));
+      return;
+    }
 
-    if (result.ok) {
+    if (result?.ok) {
       onDownloadStarted?.({
         id: result.id,
         name: mediaName,
@@ -640,8 +694,9 @@ export default function DownloadModal({
         subtitlePaths: [],
       });
       setDownloadStatus("ok");
+      onNotify?.(t("downloadModal.ready.started"));
     } else {
-      setDownloadStatus(result.error || t("downloadModal.failedToStart"));
+      setDownloadStatus(result?.error || t("downloadModal.failedToStart"));
     }
   };
 
@@ -667,9 +722,28 @@ export default function DownloadModal({
           <div className="download-success" style={{ fontSize: 15, marginBottom: 8 }}>
             {t("downloadModal.ready.started")}
           </div>
-          <button className="btn btn-ghost" style={{ fontSize: 13 }} onClick={onClose}>
-            {t("downloadModal.ready.closeTrack")}
-          </button>
+          <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
+            {onViewDownloads && (
+              <button
+                className="btn btn-secondary"
+                style={{ fontSize: 13 }}
+                onClick={() => {
+                  onClose();
+                  onViewDownloads();
+                }}
+              >
+                {t("downloadModal.ready.viewInDownloads")}
+              </button>
+            )}
+            <button className="btn btn-ghost" style={{ fontSize: 13 }} onClick={onClose}>
+              {t("downloadModal.ready.closeTrack")}
+            </button>
+          </div>
+        </div>
+      )}
+      {engineNote && (
+        <div style={{ fontSize: 12, color: "var(--text3)", marginTop: 8 }}>
+          {engineNote}
         </div>
       )}
       {downloadStatus &&
@@ -818,13 +892,31 @@ export default function DownloadModal({
             </button>
           </div>
 
-          {!m3u8Url && (
+          {!m3u8Url && !streamTimedOut && (
             <div className="download-waiting">
               <div
                 className="spinner"
                 style={{ width: 24, height: 24, borderWidth: 2 }}
               />
               {t("downloadModal.waitingForStream")}
+            </div>
+          )}
+
+          {!m3u8Url && streamTimedOut && (
+            <div className="download-waiting">
+              <div>{resolveError || t("downloadModal.noStream")}</div>
+              {onRetryResolve && (
+                <button
+                  className="btn btn-secondary"
+                  style={{ fontSize: 13 }}
+                  onClick={() => {
+                    setStreamTimedOut(false);
+                    onRetryResolve();
+                  }}
+                >
+                  {t("downloadModal.retry")}
+                </button>
+              )}
             </div>
           )}
 

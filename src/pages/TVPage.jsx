@@ -348,6 +348,7 @@ export default function TVPage({
   onBack,
   onSettings,
   onDownloadStarted,
+  onNotify,
   watched,
   onMarkWatched,
   onMarkUnwatched,
@@ -3220,9 +3221,17 @@ export default function TVPage({
                   hidden={sourceNoDownload(playerSource)}
                   onClick={() => {
                     if (sourceNoDownload(playerSource)) return;
-                    currentEpDownload
-                      ? onGoToDownloads?.(currentEpDownload.id)
-                      : (setShowSourceMenu(false), setShowDownload(true));
+                    if (currentEpDownload) {
+                      onGoToDownloads?.(currentEpDownload.id);
+                      return;
+                    }
+                    setShowSourceMenu(false);
+                    setShowDownload(true);
+                    // Nothing resolved yet: ask for the stream now, so the
+                    // modal has something to download instead of waiting.
+                    if (!m3u8Url && !resolvingUrlRef.current) {
+                      setPickNonce((n) => n + 1);
+                    }
                   }}
                   title={
                     currentEpDownload
@@ -3616,6 +3625,10 @@ export default function TVPage({
           setDownloaderFolder={handleSetDownloaderFolder}
           onOpenSettings={onSettings}
           onDownloadStarted={onDownloadStarted}
+          onNotify={onNotify}
+          onViewDownloads={() => onGoToDownloads?.()}
+          onRetryResolve={() => setPickNonce((n) => n + 1)}
+          resolveError={resolveError}
           mediaId={item.id}
           mediaType="tv"
           season={selectedSeason}

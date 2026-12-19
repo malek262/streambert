@@ -1508,6 +1508,7 @@ export default function App() {
                   navigate("settings", { section: section || null })
                 }
                 onDownloadStarted={handleDownloadStarted}
+                onNotify={showToast}
                 watched={watched}
                 onMarkWatched={markWatched}
                 onMarkUnwatched={markUnwatched}
@@ -1533,6 +1534,7 @@ export default function App() {
                   navigate("settings", { section: section || null })
                 }
                 onDownloadStarted={handleDownloadStarted}
+                onNotify={showToast}
                 watched={watched}
                 onMarkWatched={markWatched}
                 onMarkUnwatched={markUnwatched}

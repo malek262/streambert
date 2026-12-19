@@ -65,6 +65,35 @@ async function main() {
   const dir = path.join(workDir, "downloads");
   fs.mkdirSync(dir, { recursive: true });
 
+  // A refusal must come back as { ok: false, error }: a rejected invoke would
+  // leave the modal without a word to show.
+  const refusals = await win.webContents.executeJavaScript(`(async () => {
+    const base = { name: "Smoke Show S01 E01", downloadPath: ${JSON.stringify(dir)} };
+    const cases = {
+      badUrl: { ...base, m3u8Url: "not-a-url" },
+      noFolder: { ...base, m3u8Url: "https://example.test/x.m3u8", downloadPath: "" },
+      goneFolder: { ...base, m3u8Url: "https://example.test/x.m3u8", downloadPath: ${JSON.stringify(path.join(workDir, "missing"))} },
+      noName: { ...base, name: "", m3u8Url: "https://example.test/x.m3u8" },
+    };
+    const out = {};
+    for (const [key, payload] of Object.entries(cases)) {
+      try {
+        const res = await window.electron.startDownload(payload);
+        out[key] = res?.ok === false && typeof res.error === "string" ? "refused" : "accepted";
+      } catch (error) {
+        out[key] = "threw: " + error.message;
+      }
+    }
+    return out;
+  })()`);
+  for (const [key, value] of Object.entries(refusals)) {
+    if (value !== "refused") {
+      console.error(`A bad request was not refused cleanly (${key}): ${value}`);
+      app.exit(1);
+      return;
+    }
+  }
+
   const outcome = await win.webContents.executeJavaScript(`(async () => {
     const events = [];
     window.electron.onDownloadProgress((update) => events.push(update));

@@ -141,6 +141,7 @@ export default function MoviePage({
   onBack,
   onSettings,
   onDownloadStarted,
+  onNotify,
   watched,
   onMarkWatched,
   onMarkUnwatched,
@@ -2198,9 +2199,17 @@ export default function MoviePage({
               hidden={sourceNoDownload(playerSource)}
               onClick={() => {
                 if (sourceNoDownload(playerSource)) return;
-                movieDownload
-                  ? onGoToDownloads?.(movieDownload.id)
-                  : (setShowSourceMenu(false), setShowDownload(true));
+                if (movieDownload) {
+                  onGoToDownloads?.(movieDownload.id);
+                  return;
+                }
+                setShowSourceMenu(false);
+                setShowDownload(true);
+                // Nothing resolved yet: ask for the stream now, so the modal
+                // has something to download instead of waiting.
+                if (!m3u8Url && !resolvingUrlRef.current) {
+                  setPickNonce((n) => n + 1);
+                }
               }}
               title={
                 movieDownload
@@ -2372,6 +2381,10 @@ export default function MoviePage({
           setDownloaderFolder={handleSetDownloaderFolder}
           onOpenSettings={onSettings}
           onDownloadStarted={onDownloadStarted}
+          onNotify={onNotify}
+          onViewDownloads={() => onGoToDownloads?.()}
+          onRetryResolve={() => setPickNonce((n) => n + 1)}
+          resolveError={resolveError}
           mediaId={item.id}
           mediaType="movie"
           posterPath={d.poster_path}
