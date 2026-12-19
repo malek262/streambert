@@ -3620,26 +3620,7 @@ kbd {
     margin-bottom: 6px;
 }
 
-/* ── Downloads: season queue and the series page ─────────────────────────── */
-.dl-queue__missed {
-    border-color: color-mix(in srgb, var(--red) 45%, transparent);
-    background: color-mix(in srgb, var(--red) 8%, var(--surface));
-}
-
-.dl-queue__schedule {
-    display: grid;
-    gap: 10px;
-    margin-top: 10px;
-    padding-top: 10px;
-    border-top: 1px solid var(--border);
-}
-
-.dl-queue__time {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-}
+/* ── Downloads: the series page ──────────────────────────────────────────── */
 
 /* The hero of the series page is a header, not a billboard. */
 .dl-series-page__hero .detail-content {
@@ -3777,8 +3758,15 @@ kbd {
     background: var(--surface);
 }
 
-.dl-live__title {
-    padding: 8px var(--space-4) 0;
+.dl-live {
+    margin-bottom: var(--space-4);
+}
+
+.dl-live__caption {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
     font-size: var(--fs-micro);
     font-weight: 600;
     letter-spacing: 0.08em;
@@ -3786,12 +3774,45 @@ kbd {
     color: var(--text3);
 }
 
+.dl-live__caption-count {
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+    font-size: var(--fs-micro);
+    font-weight: 700;
+    letter-spacing: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.dl-live__box {
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+}
+
+/* The row of an episode that is still coming sits on the columns of the
+   table under it: same widths, same padding, same edges. */
 .dl-live__row {
     display: grid;
-    grid-template-columns: 72px minmax(0, 1fr) auto 150px 160px 32px;
+    grid-template-columns: 88px minmax(0, 1fr) 140px 280px 168px;
     align-items: center;
-    gap: 12px;
-    padding: 8px var(--space-4);
+    height: 48px;
+}
+
+.dl-live__row + .dl-live__row {
+    border-top: 1px solid var(--border);
+}
+
+.dl-live__row > * {
+    min-width: 0;
+    padding-inline: var(--space-4);
+}
+
+.dl-live__episode {
+    display: flex;
+    align-items: baseline;
+    overflow: hidden;
 }
 
 .dl-live__name {
@@ -3808,18 +3829,40 @@ kbd {
     white-space: nowrap;
 }
 
+.dl-live__progress {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
 .dl-live__bar {
     display: block;
+    flex: 1;
     height: 4px;
-    border-radius: 2px;
-    background: #2a2a2a;
     overflow: hidden;
+    border-radius: 2px;
+    background: var(--surface3);
 }
 
 .dl-live__bar > span {
     display: block;
     height: 100%;
-    background: var(--dl-accent, #4d9fff);
+    background: var(--watched);
+}
+
+.dl-live__pct {
+    min-width: 34px;
+    text-align: end;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text2);
+}
+
+.dl-live__actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
 }
 
 .dl-series-page__tabs {
@@ -3915,11 +3958,12 @@ kbd {
     font-size: var(--fs-label);
 }
 
-.dl-table__col-season { width: 72px; }
-.dl-table__col-episode { width: 300px; }
-.dl-table__col-type { width: 80px; }
-.dl-table__col-size { width: 100px; }
-.dl-table__col-actions { width: 220px; }
+.dl-table { table-layout: fixed; }
+.dl-table__col-season { width: 88px; }
+.dl-table__col-episode { width: auto; }
+.dl-table__col-size { width: 140px; }
+.dl-table__col-subtitle { width: 280px; }
+.dl-table__col-actions { width: 168px; }
 
 .dl-table th {
     position: sticky;
@@ -3941,7 +3985,7 @@ kbd {
 .dl-table th:first-child { border-start-start-radius: var(--radius-lg); }
 .dl-table th:last-child { border-start-end-radius: var(--radius-lg); }
 
-.dl-table th:nth-child(4),
+.dl-table th:nth-child(3),
 .dl-table__size {
     text-align: end;
 }
@@ -3990,11 +4034,12 @@ kbd {
 }
 
 .dl-table__type {
-    color: var(--text3);
+    margin-inline-start: 8px;
     font-size: var(--fs-micro);
     font-weight: 600;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
+    color: var(--text3);
 }
 
 .dl-table__size {
@@ -4116,15 +4161,26 @@ kbd {
 }
 
 /* The selection acts where it is made. */
-.dl-missing__bar {
+/* The selection acts where it is made: the bar and the scheduler above it
+   travel together at the bottom of the section. */
+.dl-missing__dock {
     position: sticky;
     bottom: 12px;
     z-index: 4;
     display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: var(--space-4);
+}
+
+.dl-missing__bar {
+    display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 10px;
-    margin-bottom: var(--space-4);
+    box-sizing: border-box;
+    width: 100%;
     padding: 10px 14px;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -4147,13 +4203,13 @@ kbd {
 .dl-missing__cols,
 .dl-missing__item {
     display: grid;
-    grid-template-columns: 40px 64px minmax(0, 1fr) 120px 116px;
+    grid-template-columns: 72px minmax(0, 1fr) 120px 168px;
     align-items: center;
-    gap: 10px;
+    column-gap: 16px;
 }
 
 .dl-missing__cols {
-    padding: 0 6px 6px;
+    padding: 0 0 6px;
     font-size: var(--fs-micro);
     font-weight: 600;
     letter-spacing: 0.08em;
@@ -4169,8 +4225,23 @@ kbd {
 .dl-missing__item {
     height: 48px;
     min-width: 0;
-    padding: 0 6px;
+    padding: 0;
     border-bottom: 1px solid var(--border);
+    color: var(--text3);
+}
+
+.dl-missing__episode {
+    display: flex;
+    align-items: baseline;
+    min-width: 0;
+}
+
+.dl-missing__queued {
+    justify-self: end;
+}
+
+.dl-missing__item--queued .dl-missing__name,
+.dl-missing__item--queued .dl-missing__air {
     color: var(--text3);
 }
 
@@ -4294,8 +4365,10 @@ kbd {
 }
 
 .dl-missing__num {
+    margin-inline-end: 8px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+    color: var(--text3);
 }
 
 .dl-missing__name {
@@ -4621,12 +4694,22 @@ kbd {
 }
 
 .dl-card__name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     font-weight: 600;
     font-size: 15px;
     margin-bottom: 3px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* An icon in a name is an icon, whatever the svg itself says. */
+.dl-card__name svg {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
 }
 
 .dl-card__meta {
@@ -7749,4 +7832,1987 @@ html[data-win-titlebar][data-maximized] .main {
 
 .dl-table__actions-head {
     text-align: end;
+}
+
+/* ── Schedule: a day strip and a wheel, like the alarm of a phone ─────────── */
+.dl-schedule {
+    --wheel-item: 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    box-sizing: border-box;
+    width: min(920px, 100%);
+    margin-inline: auto;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface2);
+    box-shadow: var(--elev-2);
+}
+
+.dl-schedule--inset {
+    width: 100%;
+    margin-top: 14px;
+    background: var(--surface);
+    box-shadow: none;
+}
+
+.dl-schedule__head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.dl-schedule__title {
+    font-size: var(--fs-micro);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text3);
+}
+
+.dl-schedule__summary {
+    margin-top: 5px;
+    font-size: 13px;
+    color: var(--text2);
+}
+
+.dl-schedule__readout {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    flex-shrink: 0;
+}
+
+.dl-schedule__clock {
+    font-size: 34px;
+    line-height: 1;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+}
+
+.dl-schedule__day {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--text3);
+    white-space: nowrap;
+}
+
+.dl-schedule__days {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.dl-schedule__strip {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+}
+
+.dl-schedule__week {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 58px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text2);
+    cursor: pointer;
+}
+
+.dl-schedule__week:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--text) 35%, var(--border));
+    color: var(--text);
+}
+
+.dl-schedule__week:disabled {
+    opacity: 0.3;
+    cursor: default;
+}
+
+.dl-schedule__daybtn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    height: 58px;
+    padding: 4px 2px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--text2);
+    cursor: pointer;
+}
+
+.dl-schedule__daybtn:hover {
+    border-color: color-mix(in srgb, var(--text) 35%, var(--border));
+    color: var(--text);
+}
+
+.dl-schedule__daybtn--on,
+.dl-schedule__daybtn--on:hover {
+    border-color: var(--red);
+    background: color-mix(in srgb, var(--red) 16%, var(--surface));
+    color: var(--text);
+}
+
+.dl-schedule__weekday,
+.dl-schedule__month {
+    font-size: 10px;
+    letter-spacing: 0.03em;
+    color: var(--text3);
+}
+
+.dl-schedule__weekday {
+    text-transform: uppercase;
+}
+
+.dl-schedule__daybtn--on .dl-schedule__weekday,
+.dl-schedule__daybtn--on .dl-schedule__month {
+    color: var(--text2);
+}
+
+.dl-schedule__daynum {
+    font-size: 15px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.dl-schedule__body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 16px;
+}
+
+.dl-wheel {
+    position: relative;
+    display: grid;
+    grid-template-columns: 84px 18px 84px;
+    align-items: center;
+    flex-shrink: 0;
+    height: calc(var(--wheel-item) * 5);
+    padding: 0 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    overflow: hidden;
+}
+
+.dl-wheel__band {
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    top: 50%;
+    height: var(--wheel-item);
+    transform: translateY(-50%);
+    border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+    pointer-events: none;
+}
+
+.dl-wheel__col {
+    height: 100%;
+    padding-block: calc(var(--wheel-item) * 2);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-snap-type: y mandatory;
+    scrollbar-width: none;
+    outline: none;
+    -webkit-mask-image: linear-gradient(
+        to bottom,
+        transparent,
+        #000 30%,
+        #000 70%,
+        transparent
+    );
+    mask-image: linear-gradient(
+        to bottom,
+        transparent,
+        #000 30%,
+        #000 70%,
+        transparent
+    );
+}
+
+.dl-wheel__col::-webkit-scrollbar {
+    display: none;
+}
+
+.dl-wheel__col:focus-visible {
+    box-shadow: inset 0 0 0 1px var(--dl-accent, #4d9fff);
+}
+
+.dl-wheel__item {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: none;
+    background: none;
+    scroll-snap-align: center;
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text3);
+    cursor: pointer;
+}
+
+.dl-wheel__item:hover {
+    color: var(--text2);
+}
+
+.dl-wheel__item--on,
+.dl-wheel__item--on:hover {
+    font-size: 19px;
+    font-weight: 600;
+    color: var(--text);
+}
+
+.dl-wheel__colon {
+    position: relative;
+    z-index: 1;
+    text-align: center;
+    font-size: 19px;
+    font-weight: 600;
+    color: var(--text);
+}
+
+.dl-schedule__quick {
+    display: flex;
+    flex: 0 0 240px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.dl-schedule__chip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--text2);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.dl-schedule__chip:hover {
+    border-color: color-mix(in srgb, var(--text) 35%, var(--border));
+    color: var(--text);
+}
+
+.dl-schedule__chip--on,
+.dl-schedule__chip--on:hover {
+    border-color: var(--red);
+    background: color-mix(in srgb, var(--red) 14%, var(--surface));
+    color: var(--text);
+}
+
+.dl-schedule__chip-time {
+    font-variant-numeric: tabular-nums;
+    color: var(--text3);
+}
+
+.dl-schedule__hint {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--text3);
+}
+
+.dl-schedule__hint--bad {
+    color: var(--gold);
+}
+
+.dl-schedule__actions {
+    display: flex;
+    align-self: flex-end;
+    gap: 8px;
+    margin-inline-start: auto;
+}
+
+/* ── Season queue: one card per job ──────────────────────────────────────── */
+.dl-queue__list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.dl-queue {
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface2);
+}
+
+.dl-queue__main {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.dl-queue__poster {
+    flex-shrink: 0;
+    width: 44px;
+    height: 66px;
+    border-radius: var(--radius-md);
+    background: var(--surface3);
+    object-fit: cover;
+}
+
+.dl-queue__poster--empty {
+    display: grid;
+    place-items: center;
+    color: var(--text3);
+}
+
+.dl-queue__body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.dl-queue__title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.dl-queue__name {
+    overflow: hidden;
+    font-size: 15px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dl-queue__season {
+    flex-shrink: 0;
+    font-size: 12px;
+    color: var(--text3);
+    white-space: nowrap;
+}
+
+.dl-chip {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+}
+
+.dl-chip--info {
+    background: color-mix(in srgb, var(--dl-accent, #4d9fff) 16%, transparent);
+    color: var(--dl-accent, #4d9fff);
+}
+
+.dl-chip--good {
+    background: color-mix(in srgb, var(--watched) 16%, transparent);
+    color: var(--watched);
+}
+
+.dl-chip--neutral {
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+    color: var(--text2);
+}
+
+.dl-chip--muted {
+    border: 1px solid var(--border);
+    color: var(--text3);
+}
+
+.dl-queue__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--text3);
+}
+
+.dl-queue__meta > span + span::before {
+    content: "·";
+    margin-inline-end: 10px;
+    opacity: 0.5;
+}
+
+.dl-queue__failed {
+    color: var(--red);
+}
+
+.dl-queue__when {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text);
+}
+
+.dl-queue__when svg {
+    flex-shrink: 0;
+    color: var(--dl-accent, #4d9fff);
+}
+
+.dl-queue__rel {
+    color: var(--text3);
+}
+
+.dl-queue__progress {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.dl-queue__bar {
+    flex: 1;
+    height: 4px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: var(--surface3);
+}
+
+.dl-queue__bar-fill {
+    height: 100%;
+    border-radius: 2px;
+    background: var(--dl-accent, #4d9fff);
+    transition: width 0.4s ease;
+}
+
+.dl-queue__count {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text3);
+    white-space: nowrap;
+}
+
+.dl-queue__actions {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+}
+
+.dl-queue__remove:hover:not(:disabled) {
+    color: var(--red);
+}
+
+.dl-queue__missed {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 10px;
+    padding: 12px 16px;
+    border: 1px solid color-mix(in srgb, var(--gold) 40%, var(--border));
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--gold) 8%, var(--surface2));
+    font-size: 13px;
+    color: var(--text);
+}
+
+.dl-queue__missed > svg {
+    flex-shrink: 0;
+    color: var(--gold);
+}
+
+.dl-queue__missed-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.dl-queue__missed-actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: 8px;
+}
+
+/* ── Downloads: what a round of review changed ───────────────────────────── */
+
+/* Blue is what is selected or informational; red is what acts. */
+.dl-page .dl-toolbar__sort-btn--active {
+    background: color-mix(in srgb, var(--dl-accent, #4d9fff) 15%, var(--surface2));
+    border-color: var(--dl-accent, #4d9fff);
+}
+
+.dl-series-page .library-tab--active {
+    box-shadow: inset 0 -3px var(--dl-accent, #4d9fff);
+}
+
+.dl-series-page .library-tab--active .library-tab__count {
+    background: color-mix(in srgb, var(--dl-accent, #4d9fff) 24%, transparent);
+}
+
+.dl-toolbar__dir-arrow {
+    display: inline-flex;
+}
+
+.dl-toolbar__dir-arrow--up {
+    transform: rotate(180deg);
+}
+
+.dl-toolbar__check {
+    margin-inline-end: 2px;
+    display: inline-grid;
+    place-items: center;
+    width: 14px;
+    height: 14px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    color: #06121f;
+}
+
+.dl-toolbar__check--on {
+    border-color: var(--dl-accent, #4d9fff);
+    background: var(--dl-accent, #4d9fff);
+}
+
+/* Every section of the page starts the same distance from the one before. */
+.dl-page__subtitle {
+    margin-bottom: 0;
+}
+
+.dl-page__section {
+    margin-top: 40px;
+    margin-bottom: 0;
+}
+
+/* The state of a job: blue is a time, green is running, grey is idle. */
+.dl-chip--live {
+    background: color-mix(in srgb, var(--watched) 16%, transparent);
+    color: var(--watched);
+}
+
+.dl-chip--done {
+    border: 1px solid color-mix(in srgb, var(--watched) 45%, transparent);
+    background: transparent;
+    color: var(--watched);
+}
+
+.dl-chip__dot {
+    background: currentColor;
+}
+
+.dl-queue__when--idle {
+    color: var(--text3);
+}
+
+.dl-queue__bar-fill--live {
+    background: var(--watched);
+}
+
+/* An active download: the state in a pill, the percentage at the end of the
+   bar, and nothing that moves when the download is paused. */
+.dl-card__bar-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.dl-card__bar-row .dl-card__bar-wrap {
+    flex: 1;
+}
+
+.dl-card__bar-row .dl-card__pct {
+    min-width: 40px;
+    text-align: end;
+    font-family: var(--font-body);
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+}
+
+.dl-card-active--paused .dl-card__pct {
+    color: var(--text3);
+}
+
+.dl-card__code {
+    margin-inline-end: 8px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--text3);
+}
+
+/* A file in the list is a file, whatever it is: one tile for all of them. */
+.dl-file-tile {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 63px;
+    border-radius: var(--radius-md);
+    background: var(--surface3);
+    font-family: var(--font-display);
+    font-size: 14px;
+    letter-spacing: 0.06em;
+    color: var(--text2);
+}
+
+.dl-status--untracked {
+    color: var(--text3);
+}
+
+/* The series grid fills the width of the page, however many cards it has. */
+.dl-series-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+
+.dl-series-card {
+    flex: 1 1 220px;
+    max-width: 320px;
+}
+
+.dl-series-card__state {
+    position: absolute;
+    top: 8px;
+    inset-inline-start: 8px;
+    z-index: 3;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    pointer-events: none;
+}
+
+.dl-series-card__state--live {
+    background: rgba(8, 20, 16, 0.88);
+    color: var(--watched);
+}
+
+.dl-series-card__state--info {
+    background: rgba(8, 14, 24, 0.88);
+    color: var(--dl-accent, #4d9fff);
+}
+
+.dl-series-card__badge {
+    border: 1px solid rgba(245, 165, 36, 0.45);
+    background: rgba(12, 12, 12, 0.88);
+    color: #f5a524;
+}
+
+/* The scheduler: one width, one panel, wherever it opens. */
+.dl-schedule {
+    width: min(560px, 100%);
+}
+
+.dl-schedule--dock {
+    margin-inline: auto;
+}
+
+/* Inside a job card the scheduler is a popover under the button that opened
+   it: its own border and shadow lift it off the card. */
+.dl-schedule--inset {
+    width: min(560px, 100%);
+    margin: 14px 0 0 auto;
+    background: var(--surface);
+}
+
+.dl-schedule__week {
+    border-color: transparent;
+    background: none;
+    color: var(--text3);
+}
+
+.dl-schedule__daybtn--on,
+.dl-schedule__daybtn--on:hover {
+    border-color: var(--dl-accent, #4d9fff);
+    background: color-mix(in srgb, var(--dl-accent, #4d9fff) 16%, var(--surface));
+}
+
+.dl-schedule__chip--on,
+.dl-schedule__chip--on:hover {
+    border-color: var(--dl-accent, #4d9fff);
+    background: color-mix(in srgb, var(--dl-accent, #4d9fff) 14%, var(--surface));
+}
+
+.dl-schedule__foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+/* A button that opens something stays pressed while it is open. */
+.btn.btn--on,
+.btn.btn--on:hover {
+    border-color: color-mix(in srgb, var(--text) 35%, var(--border));
+    background: color-mix(in srgb, var(--text) 10%, transparent);
+    color: var(--text);
+}
+
+/* The selection bar dims while the scheduler is open; its trigger does not. */
+/* The bar dims while the scheduler is open; its trigger and the popover that
+   hangs from it do not. */
+.dl-missing__bar--dim
+    > *:not(.dl-missing__bar-count):not(.btn--on):not(.dl-popover-anchor) {
+    opacity: 0.45;
+}
+
+/* The number and the word of a summary stand apart. */
+.dl-series-page__summary-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+/* Sizes read from the same edge in the table and in the live row. */
+.dl-table th:nth-child(3),
+.dl-table__size,
+.dl-live__size {
+    text-align: start;
+}
+
+/* The header of an active card is as tall as its poster: centre the text. */
+.dl-card-active .dl-card__header {
+    align-items: center;
+}
+
+/* A job's progress is a short bar with its count, not a line across the card. */
+.dl-queue__bar {
+    max-width: 420px;
+}
+
+.dl-series-card__state--neutral {
+    background: rgba(18, 18, 18, 0.88);
+    color: var(--text2);
+}
+
+/* ── Downloads: one colour system ─────────────────────────────────────────── */
+/* Blue is a transfer, amber is a transfer that is held, green is the state
+   "downloading now", violet is the state "waiting for its time", and white is
+   whatever the user has chosen. */
+.dl-page,
+.dl-series-page {
+    --dl-transfer: #4d9fff;
+    --dl-paused: #f5a524;
+    --dl-live: #53d6a0;
+    --dl-scheduled: #a78bfa;
+}
+
+.dl-chip--info {
+    background: color-mix(in srgb, var(--dl-scheduled) 16%, transparent);
+    color: var(--dl-scheduled);
+}
+
+.dl-chip--live {
+    background: color-mix(in srgb, var(--dl-live) 16%, transparent);
+    color: var(--dl-live);
+}
+
+.dl-chip--paused {
+    background: color-mix(in srgb, var(--dl-paused) 16%, transparent);
+    color: var(--dl-paused);
+}
+
+.dl-chip--done {
+    border: 1px solid color-mix(in srgb, var(--text) 30%, transparent);
+    background: transparent;
+    color: var(--text2);
+}
+
+.dl-card__bar-fill--active {
+    background: var(--dl-transfer);
+    box-shadow: none;
+}
+
+.dl-card-active--paused .dl-card__bar-fill {
+    background: var(--dl-paused);
+}
+
+.dl-queue__bar-fill,
+.dl-queue__bar-fill--live {
+    background: var(--dl-transfer);
+}
+
+.dl-live__bar > span {
+    background: var(--dl-transfer);
+}
+
+.dl-live__bar > span.dl-live__bar-fill--paused {
+    background: var(--dl-paused);
+}
+
+.dl-queue__when svg {
+    color: var(--dl-scheduled);
+}
+
+/* What the user chose is white, never a status colour. */
+.dl-page .dl-toolbar__sort-btn--active {
+    border-color: color-mix(in srgb, var(--text) 45%, var(--border));
+    background: color-mix(in srgb, var(--text) 10%, var(--surface2));
+}
+
+.dl-series-page .library-tab--active {
+    box-shadow: inset 0 -3px var(--text);
+}
+
+.dl-series-page .library-tab--active .library-tab__count {
+    background: color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+.dl-schedule__daybtn--on,
+.dl-schedule__daybtn--on:hover,
+.dl-schedule__chip--on,
+.dl-schedule__chip--on:hover {
+    border-color: var(--text);
+    background: color-mix(in srgb, var(--text) 10%, var(--surface));
+}
+
+.dl-wheel__col:focus-visible {
+    box-shadow: inset 0 0 0 1px var(--text);
+}
+
+.dl-series-card:hover .card-poster,
+.dl-series-card:focus-within .card-poster {
+    box-shadow:
+        0 0 0 2px color-mix(in srgb, var(--text) 70%, transparent),
+        var(--elev-1);
+}
+
+.dl-series-card__state,
+.dl-series-card__badge {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.dl-series-card__state--live {
+    background: rgba(8, 20, 16, 0.9);
+    color: var(--dl-live);
+}
+
+.dl-series-card__state--info {
+    background: rgba(16, 12, 28, 0.9);
+    color: var(--dl-scheduled);
+}
+
+.dl-series-card__state--neutral {
+    background: rgba(24, 18, 8, 0.9);
+    color: var(--dl-paused);
+}
+
+.dl-series-card__badge {
+    border: 1px solid color-mix(in srgb, var(--text) 30%, transparent);
+    background: rgba(12, 12, 12, 0.9);
+    color: var(--text);
+}
+
+/* The queue card: three lines on the left, whatever the job is doing. */
+.dl-queue__body {
+    min-height: 70px;
+}
+
+.dl-queue__count {
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+}
+
+.dl-queue__panel {
+    margin-top: 14px;
+}
+
+/* The scheduler fills the width it is given, with one internal grid. */
+.dl-schedule {
+    position: relative;
+    width: 100%;
+}
+
+.dl-schedule--dock {
+    margin: 0;
+}
+
+.dl-schedule--inset {
+    width: 100%;
+    margin: 0;
+    background: var(--surface);
+}
+
+.dl-schedule__caret {
+    position: absolute;
+    top: -6px;
+    width: 12px;
+    height: 12px;
+    transform: translateX(-50%) rotate(45deg);
+    border-top: 1px solid var(--border);
+    border-left: 1px solid var(--border);
+    background: var(--surface2);
+}
+
+.dl-schedule--inset .dl-schedule__caret {
+    background: var(--surface);
+}
+
+.dl-schedule__body {
+    display: grid;
+    grid-template-columns: 194px minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 16px;
+}
+
+.dl-wheel-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.dl-wheel__captions {
+    display: grid;
+    grid-template-columns: 84px 14px 84px;
+    padding: 0 6px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-align: center;
+    text-transform: uppercase;
+    color: var(--text3);
+}
+
+.dl-wheel {
+    grid-template-columns: 84px 14px 84px;
+}
+
+.dl-schedule__quick {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-self: center;
+    gap: 6px;
+}
+
+.dl-schedule__actions {
+    display: flex;
+    gap: 8px;
+    margin: 0;
+}
+
+.dl-schedule__daybtn {
+    box-sizing: border-box;
+    height: 58px;
+}
+
+/* The missing list: one width for whatever stands at the end of a row. */
+.dl-missing__cols,
+.dl-missing__item {
+    grid-template-columns: 72px minmax(0, 1fr) 120px 184px;
+}
+
+.dl-missing__mark {
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    color: var(--dl-scheduled);
+}
+
+.dl-missing__queued {
+    justify-self: end;
+}
+
+.dl-missing__source {
+    align-items: center;
+}
+
+.dl-missing__check {
+    height: 36px;
+}
+
+.dl-missing__panel {
+    width: 100%;
+}
+
+/* The table: the episodes still coming are its first group. */
+.dl-table__group td {
+    height: 32px;
+    padding: 0 var(--space-4);
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--text) 5%, var(--surface));
+}
+
+.dl-table__group-label {
+    margin-inline-end: 8px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text2);
+}
+
+.dl-table__group-count {
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--text2);
+}
+
+.dl-table__row--live {
+    background: color-mix(in srgb, var(--dl-transfer) 7%, transparent);
+}
+
+.dl-table__row--live td:first-child {
+    box-shadow: inset 3px 0 0 var(--dl-transfer);
+}
+
+.dl-table__type {
+    display: inline-block;
+    margin-inline-start: 8px;
+    padding: 1px 6px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text3);
+}
+
+.dl-table__none {
+    font-size: 12px;
+    color: var(--text3);
+}
+
+.dl-table__actions {
+    gap: 4px;
+}
+
+.dl-table__actions .icon-btn svg {
+    width: 16px;
+    height: 16px;
+}
+
+.dl-table__actions .icon-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+/* The tab row carries the state of the series on its right. */
+.dl-series-page__tabs {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.dl-series-page__summary {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 12px;
+    color: var(--text3);
+}
+
+.dl-series-page__summary-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.dl-series-page__summary-num {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+}
+
+/* The toolbar: the order of the sort is a control of its own. */
+.dl-toolbar__label--order {
+    margin-inline-start: 12px;
+    padding-inline-start: 12px;
+    border-inline-start: 1px solid var(--border);
+}
+
+/* The heading of the files and the way to scan them are one row. */
+.dl-page__local-header {
+    align-items: center;
+}
+
+.dl-page__scan-controls {
+    flex: 1;
+    min-width: 0;
+}
+
+.dl-page__scan-input {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+}
+
+.dl-card__code {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--surface3);
+    font-size: 11px;
+}
+
+/* ── Downloads: the scheduler is a popover, the states have one hue ───────── */
+.dl-popover-anchor {
+    position: relative;
+    display: inline-flex;
+}
+
+.dl-popover {
+    position: fixed;
+    z-index: 30;
+    width: 420px;
+    max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+}
+
+.dl-schedule {
+    width: 100%;
+    padding: 14px;
+    gap: 12px;
+}
+
+.dl-schedule__clock {
+    font-size: 28px;
+}
+
+.dl-schedule__title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+}
+
+.dl-schedule__days {
+    gap: 2px;
+}
+
+.dl-schedule__week {
+    width: 20px;
+    height: 52px;
+}
+
+.dl-schedule__strip {
+    gap: 4px;
+}
+
+.dl-schedule__daybtn {
+    height: 52px;
+}
+
+.dl-schedule__weekday,
+.dl-schedule__month {
+    font-size: 9px;
+    letter-spacing: 0.02em;
+}
+
+.dl-schedule__daynum {
+    font-size: 14px;
+}
+
+.dl-schedule__body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.dl-wheel-wrap {
+    align-self: center;
+}
+
+.dl-schedule__quick {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    flex: none;
+    gap: 6px;
+}
+
+.dl-schedule__foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.dl-schedule__caret {
+    top: -6px;
+}
+
+.dl-popover--up .dl-schedule__caret {
+    top: auto;
+    bottom: -8px;
+    transform: translateX(-50%) rotate(225deg);
+    border-top: none;
+    border-left: none;
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+}
+
+/* One hue per state: blue is downloading, amber is paused, violet is a time
+   that has not come yet, and grey is nothing happening. */
+.dl-page,
+.dl-series-page {
+    --dl-live: var(--dl-transfer);
+}
+
+.dl-chip--paused {
+    background: color-mix(in srgb, var(--dl-paused) 16%, transparent);
+    color: var(--dl-paused);
+}
+
+.dl-series-card__state--live {
+    background: rgba(8, 14, 24, 0.9);
+    color: var(--dl-transfer);
+}
+
+.dl-series-card__state--paused {
+    background: rgba(24, 18, 8, 0.9);
+    color: var(--dl-paused);
+}
+
+.dl-series-card__state--idle {
+    background: rgba(18, 18, 18, 0.86);
+    color: var(--text3);
+}
+
+/* A queue card carries the colour of its state on its edge. */
+.dl-queue {
+    border-inline-start: 3px solid var(--border);
+}
+
+.dl-queue--scheduled {
+    border-inline-start-color: var(--dl-scheduled);
+}
+
+.dl-queue--running {
+    border-inline-start-color: var(--dl-transfer);
+}
+
+.dl-queue--queued,
+.dl-queue--done,
+.dl-queue--cancelled {
+    border-inline-start-color: var(--border);
+}
+
+.dl-queue__remove {
+    color: var(--red);
+}
+
+/* The header line: what is happening, then what there is. */
+.dl-page__subtitle {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.dl-page__states {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    padding-inline-end: 14px;
+    border-inline-end: 1px solid var(--border);
+}
+
+.dl-page__state {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text2);
+}
+
+.dl-page__state-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+}
+
+.dl-page__state-dot--live {
+    background: var(--dl-transfer);
+}
+
+.dl-page__state-dot--paused {
+    background: var(--dl-paused);
+}
+
+/* The table: the state of a season, the strip of a download, the words. */
+.dl-series-page__meta-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--text2);
+}
+
+.dl-table__row--strip td {
+    padding: 0 var(--space-4) 8px;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--dl-transfer) 7%, transparent);
+}
+
+.dl-table__strip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.dl-table__strip-bar {
+    display: block;
+    flex: 1;
+    height: 4px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: var(--surface3);
+}
+
+.dl-table__strip-bar > span {
+    display: block;
+    height: 100%;
+    background: var(--dl-transfer);
+}
+
+.dl-table__strip-bar > span.dl-live__bar-fill--paused {
+    background: var(--dl-paused);
+}
+
+.dl-table__strip-pct {
+    min-width: 36px;
+    text-align: end;
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--text2);
+}
+
+.dl-table__col-actions {
+    width: 220px;
+}
+
+.dl-table__sub-btn {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+}
+
+/* The missing list: a heading for the last column, a state in the first. */
+.dl-missing__col-action {
+    text-align: end;
+}
+
+.dl-missing__state {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--dl-scheduled);
+}
+
+/* The toolbar: the divider sits in the middle of the gap. */
+.dl-toolbar__label--order {
+    margin-inline-start: 16px;
+    padding-inline-start: 16px;
+}
+
+/* The heading of the files and the way to scan them. */
+.dl-page__scan-controls {
+    flex: 0 1 auto;
+}
+
+.dl-page__scan-input {
+    flex: 0 1 420px;
+}
+
+/* The poster of the series page is as tall as the words beside it. */
+.dl-series-page__hero .detail-poster {
+    width: 96px;
+}
+
+/* The path of a file uses the room the row has. */
+.dl-card__path {
+    max-width: 640px;
+}
+
+.dl-page__scan-input {
+    flex: 0 0 420px;
+    width: 420px;
+}
+
+/* Every job card is as tall as the others, whatever its third line is. */
+.dl-queue__main {
+    min-height: 84px;
+}
+
+.dl-toolbar__check {
+    margin-inline-end: 6px;
+}
+
+/* ── Downloads: what a fourth round of review changed ─────────────────────── */
+
+/* The scheduler: the wheel beside its picks, one column, no void. */
+.dl-schedule {
+    padding: 16px;
+}
+
+.dl-schedule__body {
+    display: grid;
+    grid-template-columns: 194px minmax(0, 1fr);
+    align-items: center;
+    gap: 16px;
+}
+
+.dl-schedule__quick {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.dl-wheel-wrap {
+    align-self: stretch;
+    justify-content: center;
+}
+
+.dl-wheel {
+    grid-template-columns: 84px 18px 84px;
+}
+
+.dl-wheel__captions {
+    grid-template-columns: 84px 18px 84px;
+    margin-bottom: 8px;
+}
+
+.dl-schedule__summary {
+    font-size: 12px;
+    color: var(--text2);
+}
+
+.dl-schedule__weekday {
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.dl-schedule__caret {
+    width: 16px;
+    height: 16px;
+    top: -8px;
+    border-color: color-mix(in srgb, var(--text) 40%, transparent);
+}
+
+/* The schedule line of a job is what the card is for. */
+.dl-queue__when {
+    font-size: 13px;
+    color: color-mix(in srgb, var(--text) 86%, transparent);
+}
+
+.dl-queue__progress {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+}
+
+.dl-queue__count {
+    text-align: start;
+}
+
+.dl-queue__bar {
+    flex: none;
+    max-width: none;
+    height: 4px;
+}
+
+/* Red is the one primary action; removing something is a quiet control that
+   turns red when it is pointed at, and stands apart from the rest. */
+.dl-queue__remove {
+    margin-inline-start: 4px;
+    padding-inline-start: 12px;
+    border-inline-start: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+    border-radius: 0 var(--radius) var(--radius) 0;
+    color: var(--text3);
+}
+
+.dl-queue__remove:hover:not(:disabled) {
+    color: var(--red);
+}
+
+/* The header of the list of missing episodes, over the blocks it heads. */
+.dl-missing__cols--list {
+    padding: 0 17px 8px;
+}
+
+.dl-missing__clear {
+    margin-inline-start: auto;
+    border: 1px solid var(--border);
+}
+
+/* The file rows: one filled control, the rest quiet. */
+.dl-card__watch {
+    color: var(--text);
+}
+
+.dl-card__tag {
+    padding: 1px 8px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text2);
+}
+
+.dl-page__scan-field {
+    position: relative;
+    display: flex;
+    flex: 0 0 420px;
+    align-items: center;
+}
+
+.dl-page__scan-field svg {
+    position: absolute;
+    inset-inline-start: 10px;
+    width: 14px;
+    height: 14px;
+    color: var(--text3);
+    pointer-events: none;
+}
+
+.dl-page__scan-field .dl-page__scan-input {
+    flex: 1;
+    width: auto;
+    padding-inline-start: 30px;
+}
+
+/* A poster card: one badge system, whatever it says. */
+.dl-series-card__state--idle {
+    border: 1px solid color-mix(in srgb, var(--text) 35%, transparent);
+    background: rgba(12, 12, 12, 0.9);
+    color: var(--text2);
+}
+
+.dl-series-card__badge {
+    border: 1px solid color-mix(in srgb, var(--text) 35%, transparent);
+}
+
+/* The file name of a subtitle is the useful part of its cell. */
+.dl-table__sub-file {
+    color: var(--text2);
+}
+
+.dl-table__none {
+    color: var(--text3);
+}
+
+/* A control that cannot be used says so. */
+.dl-card__actions .btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+/* ── Downloads: what a fifth round of review changed ─────────────────────── */
+
+/* A popover owns the screen while it is open; what is behind it steps back. */
+.dl-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 25;
+    background: rgba(0, 0, 0, 0.34);
+}
+
+.dl-popover {
+    z-index: 30;
+}
+
+/* The subtitle of an episode is one line, like every other cell. */
+.dl-table__sub {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.dl-table__sub-lang {
+    flex-shrink: 0;
+    font-weight: 600;
+    color: var(--text3);
+}
+
+.dl-table__sub-file {
+    color: var(--text);
+}
+
+.dl-missing__state {
+    gap: 6px;
+}
+
+.dl-schedule__hint {
+    font-size: 13px;
+    color: var(--text2);
+}
+
+/* The state of a job that has not started is a state like the others. */
+.dl-queue--queued {
+    border-inline-start-color: var(--text3);
+}
+
+.dl-queue__season {
+    color: var(--text2);
+}
+
+.dl-queue__meta {
+    color: var(--text3);
+}
+
+/* The file rows: every control is a control. */
+.dl-card__actions .btn-ghost {
+    border: 1px solid var(--border);
+}
+
+.dl-card__tag--free {
+    color: var(--text3);
+}
+
+/* A series card is a panel like the cards above and below it. */
+.dl-series-card .card {
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface2);
+}
+
+.dl-series-card .card-poster {
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.dl-series-card .card-info {
+    padding: 10px 12px 12px;
+}
+
+/* ── Downloads: what a sixth round of review changed ─────────────────────── */
+
+/* Red is what removes; the action that starts something is the page's own
+   accent, which is no state colour. */
+.dl-page .btn-primary,
+.dl-series-page .btn-primary,
+.dl-popover .btn-primary {
+    border-color: var(--text);
+    background: var(--text);
+    color: #0b0b0b;
+}
+
+.dl-page .btn-primary:hover:not(:disabled),
+.dl-series-page .btn-primary:hover:not(:disabled),
+.dl-popover .btn-primary:hover:not(:disabled) {
+    border-color: #fff;
+    background: #fff;
+    box-shadow: none;
+}
+
+.dl-queue__remove {
+    color: var(--red);
+}
+
+.dl-card__remove {
+    color: var(--red);
+}
+
+.dl-card__remove:hover:not(:disabled),
+.dl-card__remove--sure {
+    border-color: color-mix(in srgb, var(--red) 60%, transparent);
+    color: var(--red);
+}
+
+/* The card of a job whose time is being chosen stands above its neighbours,
+   so the dimming reaches them. */
+.dl-queue--open {
+    position: relative;
+    z-index: 20;
+}
+
+/* The progress of a job reads like the progress of a download. */
+.dl-queue__bar-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.dl-queue__bar {
+    flex: 1;
+    max-width: none;
+    height: 4px;
+}
+
+.dl-queue__pct {
+    min-width: 40px;
+    text-align: end;
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+}
+
+.dl-queue--queued {
+    border-inline-start-color: var(--text3);
+}
+
+/* The active card: the series, the episode, the facts, the bar under them. */
+.dl-card__episode {
+    font-size: 13px;
+    color: var(--text2);
+}
+
+.dl-card-active .dl-card__bar-row {
+    padding-inline-start: 58px;
+}
+
+.dl-card__subs {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 8px;
+    border: 1px solid rgba(99, 202, 183, 0.3);
+    border-radius: 999px;
+    background: rgba(99, 202, 183, 0.1);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: #63cab7;
+    cursor: pointer;
+}
+
+.dl-section-title__aside {
+    margin-inline-start: 10px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text3);
+}
+
+/* The table: tighter rows, a header over its cluster, an underline of the
+   width of the tab's words. */
+.dl-table td {
+    height: 40px;
+}
+
+.dl-table__actions-head {
+    text-align: end;
+}
+
+.dl-series-page .library-tab--active {
+    position: relative;
+    box-shadow: none;
+}
+
+.dl-series-page .library-tab--active::after {
+    position: absolute;
+    right: var(--space-4);
+    bottom: 0;
+    left: var(--space-4);
+    height: 3px;
+    border-radius: 2px;
+    background: var(--text);
+    content: "";
+}
+
+.dl-series-page__tabs {
+    border-bottom: none;
+}
+
+.dl-series-page__tabs::after {
+    display: block;
+    margin-top: 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    content: "";
+}
+
+/* The title of a series is written the same way everywhere. */
+.dl-series-page__hero .detail-title {
+    font-family: var(--font-body);
+    font-size: 28px;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.dl-series-page__hero .detail-meta {
+    flex-wrap: nowrap;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+/* The toolbar is two controls at the ends of a line, not one box. */
+.dl-toolbar {
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: none;
+}
+
+.dl-page .dl-toolbar__sort-btn--active,
+.dl-toolbar__sort-btn--active {
+    border-color: color-mix(in srgb, var(--text) 30%, var(--border));
+    background: color-mix(in srgb, var(--text) 9%, transparent);
+    color: var(--text);
+}
+
+.dl-wheel {
+    background: transparent;
+}
+
+/* The path of the folder being scanned is a field, and looks like one. */
+.dl-page__scan-field .dl-page__scan-input {
+    border-color: color-mix(in srgb, var(--text) 22%, var(--border));
+    background: var(--surface3);
+}
+
+/* The scrollbar of the app belongs to the app. */
+::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.28);
+    background-clip: content-box;
+}
+
+/* The smallest words of the page are a step lighter and a step larger. */
+.dl-page,
+.dl-series-page {
+    --text3: #9a9a9a;
+}
+
+.dl-table__code--num,
+.dl-queue__meta,
+.dl-card__meta,
+.dl-missing__item {
+    font-size: 12px;
+}
+
+/* ── Downloads: what a seventh round of review changed ────────────────────── */
+
+/* A popover owns the screen: what is behind it is clearly behind it. */
+.dl-scrim {
+    background: rgba(0, 0, 0, 0.5);
+}
+
+/* A control that cannot be used keeps the shape of a control. */
+.dl-card__actions .btn:disabled {
+    opacity: 1;
+    border-color: var(--border);
+    color: color-mix(in srgb, var(--text3) 60%, transparent);
+    cursor: default;
+}
+
+/* The table: the code of an episode carries its season. */
+.dl-table__col-season {
+    width: 0;
+}
+
+.dl-live__size-text {
+    display: block;
+}
+
+.dl-live__bar-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+}
+
+.dl-live__bar-line .dl-live__bar {
+    flex: 1;
+    height: 3px;
+}
+
+.dl-live__bar-line .dl-live__pct {
+    min-width: 30px;
+    font-size: 11px;
+}
+
+.dl-table__actions-sep {
+    width: 1px;
+    height: 16px;
+    margin-inline: 2px;
+    background: var(--border);
+}
+
+/* A row that is chosen is not a row that is pointed at. */
+.dl-missing__item--on {
+    box-shadow: inset 3px 0 0 var(--text);
+    background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+/* One way of showing what is chosen: a ring and a fill. */
+.dl-wheel__band {
+    border-color: var(--text);
+    background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.dl-wheel {
+    grid-template-columns: 84px 24px 84px;
+}
+
+.dl-wheel__captions {
+    grid-template-columns: 84px 24px 84px;
+}
+
+/* The type of a file is a caption, not a block. */
+.dl-file-tile {
+    border: 1px solid var(--border);
+    background: transparent;
+    font-family: var(--font-body);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--text3);
+}
+
+.dl-queue__remove--sure {
+    border-color: color-mix(in srgb, var(--red) 60%, transparent);
+}
+
+.dl-card__delete--sure {
+    color: var(--red);
+}
+
+/* The code of an episode and its name stand apart. */
+.dl-table__code + .dl-table__name {
+    margin-inline-start: 8px;
+}
+
+/* The meta line of a series wraps by spacing, not by bullets that can be
+   left alone at the start of a line. */
+.dl-series-page__hero .detail-meta {
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    overflow: visible;
+    white-space: normal;
+}
+
+.dl-series-page__hero .detail-meta > span + span::before {
+    content: none;
 }

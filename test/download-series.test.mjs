@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  jobState,
+  jobsOfSeries,
+  truncatePath,
   fileExtension,
   fileName,
   formatBytes,
@@ -119,4 +122,41 @@ test("the missing episodes are the ones with no entry at all", () => {
   );
   assert.deepEqual(missingEpisodes([], entries), []);
   assert.deepEqual(missingEpisodes(season, []).map((item) => item.number), [1, 2, 3, 4]);
+});
+
+test("jobState names a job that waits for its time", () => {
+  assert.equal(jobState({ status: "queued", startAt: 5 }), "scheduled");
+  assert.equal(jobState({ status: "queued", startAt: null }), "queued");
+  assert.equal(jobState({ status: "running" }), "running");
+  assert.equal(jobState(null), "queued");
+});
+
+test("jobsOfSeries keeps the unfinished jobs of one series", () => {
+  const jobs = [
+    { id: "a", tmdbId: 1001, status: "queued", startAt: 5 },
+    { id: "b", tmdbId: 1001, status: "done" },
+    { id: "c", tmdbId: 1001, status: "cancelled" },
+    { id: "d", tmdbId: 2002, status: "running" },
+    { id: "e", seriesName: "Harbor Lights", status: "queued" },
+    { id: "f", seriesName: "The Long Night", status: "running" },
+  ];
+  const byId = jobsOfSeries(jobs, { tmdbId: 1001, name: "The Long Night" });
+  assert.deepEqual(byId.map((job) => job.id), ["a", "f"]);
+  const byName = jobsOfSeries(jobs, { name: "The Long Night" });
+  assert.deepEqual(byName.map((job) => job.id), ["f"]);
+  assert.deepEqual(jobsOfSeries(null, { name: "x" }), []);
+});
+
+test("truncatePath keeps whole folders and the file name", () => {
+  const path = "/home/malek/Videos/Streambert/The Long Night/Season 02/The Long Night S02E03 (sample).mkv";
+  assert.equal(truncatePath(path, 200), path);
+  const short = truncatePath(path, 84);
+  assert.equal(
+    short,
+    "/home/malek/Videos/Streambert/The Long Night/…/The Long Night S02E03 (sample).mkv",
+  );
+  assert.ok(short.length <= 84);
+  assert.ok(!/\w…\w/.test(short));
+  assert.equal(truncatePath("/a/b/verylongfilename.mkv", 12), "…/verylongfilename.mkv");
+  assert.equal(truncatePath("", 10), "");
 });

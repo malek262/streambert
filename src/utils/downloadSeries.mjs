@@ -144,3 +144,39 @@ export function missingEpisodes(seasonEpisodes, entries) {
     (episode) => Number.isInteger(episode?.number) && !known.has(episode.number),
   );
 }
+
+/** What a job of the season queue is doing, in the words the queue uses. */
+export function jobState(job) {
+  if (job?.status === "queued" && job.startAt) return "scheduled";
+  return job?.status || "queued";
+}
+
+/** The jobs of the queue that still have work for one series. */
+export function jobsOfSeries(jobs, series) {
+  const id = series?.tmdbId || series?.mediaId || null;
+  return (jobs || []).filter((job) => {
+    if (!job || job.status === "done" || job.status === "cancelled") return false;
+    if (id && job.tmdbId) return String(job.tmdbId) === String(id);
+    return job.seriesName === series?.name;
+  });
+}
+
+/**
+ * A path short enough to read: whole folders at the start, the file at the
+ * end, and never a word cut in half. "/home/me/Videos/…/The Long Night.mp4".
+ */
+export function truncatePath(text, max = 84) {
+  const value = String(text || "");
+  if (value.length <= max) return value;
+  const lead = value.startsWith("/") ? "/" : "";
+  const parts = value.split("/");
+  const file = parts[parts.length - 1];
+  const folders = parts.slice(value.startsWith("/") ? 1 : 0, -1);
+  let head = "";
+  for (const folder of folders) {
+    const next = head ? `${head}/${folder}` : folder;
+    if (next.length + file.length + 3 + lead.length > max) break;
+    head = next;
+  }
+  return head ? `${lead}${head}/…/${file}` : `…/${file}`;
+}

@@ -3,10 +3,10 @@ import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
 import { rangeFill } from "../utils/visualControls.mjs";
 import {
+  ArrowDownIcon,
   DownloadIcon,
-  FilterIcon,
   PauseIcon,
-  SortIcon,
+  SearchIcon,
   TrashIcon,
   FolderIcon,
   PlayIcon,
@@ -19,8 +19,20 @@ import SubtitleDownloaderModal from "../components/SubtitleDownloaderModal";
 import SeasonQueue from "../components/SeasonQueue";
 import SeriesCards from "../components/SeriesCards";
 import SeriesPage from "../components/SeriesPage";
-import { groupSeries, parseSize } from "../utils/downloadSeries.mjs";
-import { imgUrl } from "../utils/api";
+import {
+  fileExtension,
+  groupSeries,
+  parseSize,
+  truncatePath,
+} from "../utils/downloadSeries.mjs";
+import { imgUrl, tmdbFetch } from "../utils/api";
+
+/** The tile of a file in the list: what it is, not whose it is. */
+const FileTile = memo(function FileTile({ filePath }) {
+  return (
+    <div className="dl-file-tile">{fileExtension(filePath) || "—"}</div>
+  );
+});
 
 const STATUS_CLASS = {
   downloading: "dl-status--downloading",
@@ -68,13 +80,65 @@ const Poster = memo(function Poster({ posterPath, size = 48 }) {
   );
 });
 
-/** A long path keeps its head and its tail: "…/Movies/The Long Night.mp4". */
-function middleTruncate(text, max = 56) {
-  const value = String(text || "");
-  if (value.length <= max) return value;
-  const head = Math.ceil((max - 1) / 2);
-  const tail = Math.floor((max - 1) / 2);
-  return `${value.slice(0, head)}…${value.slice(-tail)}`;
+const pad2 = (value) => String(value).padStart(2, "0");
+
+/** The folder of a path, without the file: "Movies" or "The Long Night/Season 02". */
+function folderOf(value) {
+  const parts = String(value || "").split("/");
+  parts.pop();
+  return parts.join("/");
+}
+
+/** A path as the folder it sits in, when it sits in the one being scanned. */
+function relativePath(filePath, root) {
+  const value = String(filePath || "");
+  const base = String(root || "").replace(/\/+$/, "");
+  if (!base || !value.startsWith(`${base}/`)) return value;
+  return value.slice(base.length + 1);
+}
+
+/**
+ * The names of the episodes that are still coming, so an active download
+ * reads as an episode and not as a file name.
+ */
+function useEpisodeTitles(downloads, apiKey) {
+  const [titles, setTitles] = useState({});
+  const wanted = downloads
+    .filter(
+      (item) =>
+        item.mediaType === "tv" &&
+        item.tmdbId &&
+        item.season != null &&
+        item.status !== "completed",
+    )
+    .map((item) => `${item.tmdbId}:${item.season}`);
+  const key = [...new Set(wanted)].sort().join("|");
+
+  useEffect(() => {
+    if (!apiKey || !key) return undefined;
+    let cancelled = false;
+    (async () => {
+      const next = {};
+      for (const pair of key.split("|")) {
+        const [tmdbId, season] = pair.split(":");
+        try {
+          const data = await tmdbFetch(`/tv/${tmdbId}/season/${season}`, apiKey);
+          for (const episode of data?.episodes || []) {
+            next[`${tmdbId}:${season}:${episode.episode_number}`] =
+              episode.name || "";
+          }
+        } catch {
+          // The code alone is enough when the name cannot be read.
+        }
+      }
+      if (!cancelled) setTitles((current) => ({ ...current, ...next }));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiKey, key]);
+
+  return titles;
 }
 
 const SORT_OPTIONS = [
@@ -120,7 +184,7 @@ export default function DownloadsPage({
   const openSeries =
     seriesList.find((item) => item.key === openSeriesKey) || null;
   const episodeCount = seriesList.reduce(
-    (sum, item) => sum + item.episodeCount,
+    (sum, item) => sum + item.onDiskCount,
     0,
   );
 
@@ -183,6 +247,15 @@ export default function DownloadsPage({
     () => downloads.filter((d) => d.status === "downloading" || d.status === "paused"),
     [downloads],
   );
+  const downloadingCount = useMemo(
+    () => downloads.filter((d) => d.status === "downloading").length,
+    [downloads],
+  );
+  const pausedCount = useMemo(
+    () => downloads.filter((d) => d.status === "paused").length,
+    [downloads],
+  );
+  const episodeTitles = useEpisodeTitles(downloads, apiKey);
 
   const finished = useMemo(
     () =>
@@ -420,18 +493,29 @@ export default function DownloadsPage({
         <div className="dl-page">
         <div className="dl-page__title">{t("downloads.title")}</div>
         <div className="dl-page__subtitle">
-          {active.length > 0
-            ? t("downloads.subtitleActive", {
-                active: active.length,
-                episodes: episodeCount,
-                series: seriesList.length,
-                files: allLocalItemsRaw.length,
-              })
-            : t("downloads.subtitleNone", {
-                episodes: episodeCount,
-                series: seriesList.length,
-                files: allLocalItemsRaw.length,
-              })}
+          {(downloadingCount > 0 || pausedCount > 0) && (
+            <span className="dl-page__states">
+              {downloadingCount > 0 && (
+                <span className="dl-page__state">
+                  <span className="dl-page__state-dot dl-page__state-dot--live" />
+                  {t("downloads.subtitleDownloading", { count: downloadingCount })}
+                </span>
+              )}
+              {pausedCount > 0 && (
+                <span className="dl-page__state">
+                  <span className="dl-page__state-dot dl-page__state-dot--paused" />
+                  {t("downloads.subtitlePaused", { count: pausedCount })}
+                </span>
+              )}
+            </span>
+          )}
+          <span className="dl-page__counts">
+            {[
+              t("downloads.subtitleEpisodes", { count: episodeCount }),
+              t("downloads.subtitleSeries", { count: seriesList.length }),
+              t("downloads.subtitleFiles", { count: allLocalItemsRaw.length }),
+            ].join(" · ")}
+          </span>
         </div>
 
         {/* ── Ctrl+K Search bar ─────────────────────────────────────────────── */}
@@ -493,6 +577,9 @@ export default function DownloadsPage({
                   {t(labelKey)}
                 </button>
               ))}
+              <span className="dl-toolbar__label dl-toolbar__label--order">
+                {t("downloads.order")}
+              </span>
               <button
                 className="dl-toolbar__dir-btn"
                 onClick={() => setSortDir((d) => (d === "desc" ? "asc" : "desc"))}
@@ -502,7 +589,11 @@ export default function DownloadsPage({
                     : t("downloads.ascending")
                 }
               >
-                <SortIcon />
+                <span
+                  className={`dl-toolbar__dir-arrow${sortDir === "asc" ? " dl-toolbar__dir-arrow--up" : ""}`}
+                >
+                  <ArrowDownIcon size={13} />
+                </span>
                 <span className="dl-toolbar__dir-label">
                   {sortDir === "desc"
                     ? t("downloads.descending")
@@ -524,7 +615,25 @@ export default function DownloadsPage({
                   : t("downloads.showUntracked")
               }
             >
-              <FilterIcon size={13} />
+              <span
+                className={`dl-toolbar__check${showUntracked ? " dl-toolbar__check--on" : ""}`}
+                aria-hidden="true"
+              >
+                {showUntracked && (
+                  <svg
+                    width="10"
+                    height="10"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                )}
+              </span>
               {t("downloads.untrackedFiles")}
               {untrackedCount > 0 ? ` (${untrackedCount})` : ""}
             </button>
@@ -567,6 +676,9 @@ export default function DownloadsPage({
                 <ActiveCard
                   key={dl.id}
                   dl={dl}
+                  title={
+                    episodeTitles[`${dl.tmdbId}:${dl.season}:${dl.episode}`] || ""
+                  }
                   onDelete={() => handleDelete(dl)}
                   onPause={() => window.electron.pauseDownload({ id: dl.id })}
                   onResume={() => window.electron.resumeDownload({ id: dl.id })}
@@ -600,7 +712,7 @@ export default function DownloadsPage({
             onOpen={setOpenSeriesKey}
           />
 
-        <div>
+        <div className="dl-page__section">
           <div className="dl-page__local-header">
             <div className="settings-section-title dl-section-title--inline">
               {t("downloads.localFiles")}
@@ -609,12 +721,15 @@ export default function DownloadsPage({
             <div className="dl-page__scan-controls">
               {isElectron && (
                 <>
-                  <input
-                    className="dl-page__scan-input"
-                    placeholder={t("downloads.folderToScan")}
-                    value={scanFolder}
-                    onChange={(e) => setScanFolder(e.target.value)}
-                  />
+                  <label className="dl-page__scan-field">
+                    <FolderIcon />
+                    <input
+                      className="dl-page__scan-input"
+                      placeholder={t("downloads.folderToScan")}
+                      value={scanFolder}
+                      onChange={(e) => setScanFolder(e.target.value)}
+                    />
+                  </label>
                   <button
                     className="btn btn-secondary btn--sm"
                     onClick={async () => {
@@ -625,13 +740,14 @@ export default function DownloadsPage({
                       }
                     }}
                   >
-                    {t("downloads.browse")}
+                    <FolderIcon /> {t("downloads.browse")}
                   </button>
                   <button
                     className="btn btn-ghost btn--sm"
                     onClick={handleScanFolder}
                     disabled={scanning || !scanFolder}
                   >
+                    <SearchIcon size={13} />{" "}
                     {scanning ? t("downloads.scanning") : t("downloads.scan")}
                   </button>
                 </>
@@ -670,7 +786,24 @@ export default function DownloadsPage({
                     onShowFolder={() =>
                       window.electron?.showInFolder(dl.filePath)
                     }
-                    onDelete={dl.isLocalOnly ? undefined : () => handleDelete(dl)}
+                    onDelete={
+                      dl.isLocalOnly
+                        ? () =>
+                            setLocalFiles((current) => {
+                              const next = current.filter(
+                                (file) => file.filePath !== dl.filePath,
+                              );
+                              storage.set("localFiles", next);
+                              return next;
+                            })
+                        : () => handleDelete(dl)
+                    }
+                    onDeleteTitle={
+                      dl.isLocalOnly
+                        ? t("downloads.removeFromList")
+                        : t("downloads.delete")
+                    }
+                    root={scanFolder}
                     isHighlighted={isHighlighted}
                     highlightRef={isHighlighted ? highlightRef : null}
                     watchedKey={watchedKey}
@@ -748,11 +881,24 @@ export default function DownloadsPage({
 }
 
 // ── Active download card ───────────────────────────────────────────────────────
-const ActiveCard = memo(function ActiveCard({ dl, onDelete, onSelect, onPause, onResume }) {
+const ActiveCard = memo(function ActiveCard({
+  dl,
+  title,
+  onDelete,
+  onSelect,
+  onPause,
+  onResume,
+}) {
   const { t } = useTranslation();
+  const [sure, setSure] = useState(false);
   const pct = dl.progress || 0;
+  const paused = dl.status === "paused";
+  const code =
+    dl.mediaType === "tv" && dl.season != null && dl.episode != null
+      ? `S${pad2(dl.season)}E${pad2(dl.episode)}`
+      : null;
   const eta = (() => {
-    if (!dl.speed || !dl.size || !dl.size.includes("/")) return null;
+    if (paused || !dl.speed || !dl.size || !dl.size.includes("/")) return null;
     const [done, total] = dl.size.split("/").map(parseSize);
     const speed = parseSize(dl.speed);
     if (!total || !speed || total <= done) return null;
@@ -763,27 +909,57 @@ const ActiveCard = memo(function ActiveCard({ dl, onDelete, onSelect, onPause, o
       ? `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`
       : `${seconds}s`;
   })();
+  // Removing a download that is half way through asks once more.
+  const remove = () => {
+    if (sure) {
+      setSure(false);
+      onDelete();
+      return;
+    }
+    setSure(true);
+    setTimeout(() => setSure(false), 4000);
+  };
+
   return (
-    <div className="dl-card dl-card-active">
+    <div className={`dl-card dl-card-active${paused ? " dl-card-active--paused" : ""}`}>
       <div className="dl-card__header">
-        <Poster posterPath={dl.posterPath} size={42} />
+        <Poster posterPath={dl.posterPath} size={44} />
         <div className="dl-card__info">
           <div
             className={`dl-card__name${onSelect ? " dl-card__title--clickable" : ""}`}
             onClick={onSelect || undefined}
             onMouseEnter={(e) => {
-              if (onSelect) e.currentTarget.style.color = "var(--red)";
+              if (onSelect) e.currentTarget.style.color = "var(--text)";
             }}
             onMouseLeave={(e) => {
               if (onSelect) e.currentTarget.style.color = "";
             }}
             title={onSelect ? t("downloads.openName", { name: dl.name }) : undefined}
           >
-            {dl.name}
+            {dl.seriesName || dl.name}
           </div>
+          {code && (
+            <div className="dl-card__episode">
+              <span className="dl-card__code">{code}</span>
+              {title || dl.name}
+            </div>
+          )}
           <div className="dl-card__meta">
-            {dl.speed && <span>↓ {dl.speed}</span>}
-            {dl.size && <span>{dl.size}</span>}
+            {paused ? (
+              <span>
+                {dl.size?.includes("/")
+                  ? t("downloads.pausedAtOf", {
+                      done: String(dl.size).split("/")[0].trim(),
+                      total: String(dl.size).split("/")[1].trim(),
+                    })
+                  : t("downloads.pausedAt", { size: dl.size || "—" })}
+              </span>
+            ) : (
+              <>
+                {dl.speed && <span>↓ {dl.speed}</span>}
+                {dl.size && <span>{dl.size}</span>}
+              </>
+            )}
             {eta && (
               <span
                 title={t("downloads.fragments", {
@@ -821,28 +997,38 @@ const ActiveCard = memo(function ActiveCard({ dl, onDelete, onSelect, onPause, o
           </div>
         </div>
         <div className="dl-card__right">
-          <div className="dl-card__pct">{Math.round(pct)}%</div>
-          {dl.status === "paused" ? (
-            <button className="icon-btn" onClick={onResume} title={t("downloads.resume")}>
-              <PlayIcon />
-            </button>
-          ) : (
-            <button className="icon-btn" onClick={onPause} title={t("downloads.pause")}>
-              <PauseIcon />
-            </button>
-          )}
-          <button className="icon-btn" onClick={onDelete}
-            title={t("downloads.remove")}
+          <span className={`dl-chip dl-chip--${paused ? "paused" : "live"}`}>
+            {!paused && <span className="dl-chip__dot" />}
+            {paused
+              ? t("downloads.status.paused")
+              : t("downloads.status.downloading")}
+          </span>
+          <button
+            className="btn btn-ghost btn--sm"
+            onClick={paused ? onResume : onPause}
+            title={paused ? t("downloads.resume") : t("downloads.pause")}
           >
-            <TrashIcon />
+            {paused ? <PlayIcon /> : <PauseIcon />}{" "}
+            {paused ? t("downloads.resume") : t("downloads.pause")}
+          </button>
+          <button
+            className={`btn btn-ghost btn--sm dl-card__remove${sure ? " dl-card__remove--sure" : ""}`}
+            onClick={remove}
+            title={sure ? t("downloads.confirmRemove") : t("downloads.remove")}
+          >
+            <TrashIcon />{" "}
+            {sure ? t("downloads.confirmRemove") : t("downloads.remove")}
           </button>
         </div>
       </div>
-      <div className="dl-card__bar-wrap">
-        <div
-          className={`dl-card__bar-fill${pct > 0 ? " dl-card__bar-fill--active" : ""}`}
-          style={{ width: `${Math.min(pct, 100)}%` }}
-        />
+      <div className="dl-card__bar-row">
+        <div className="dl-card__bar-wrap">
+          <div
+            className={`dl-card__bar-fill${pct > 0 && !paused ? " dl-card__bar-fill--active" : ""}`}
+            style={{ width: `${Math.min(pct, 100)}%` }}
+          />
+        </div>
+        <span className="dl-card__pct">{Math.round(pct)}%</span>
       </div>
       {dl.lastMessage && !/^Segment\b/i.test(dl.lastMessage) && (
         <div className="dl-card__log">{dl.lastMessage}</div>
@@ -879,6 +1065,8 @@ const LocalFileCard = memo(function LocalFileCard({
   onWatch,
   onShowFolder,
   onDelete,
+  onDeleteTitle,
+  root = "",
   isHighlighted,
   highlightRef,
   isWatched,
@@ -894,6 +1082,13 @@ const LocalFileCard = memo(function LocalFileCard({
   const isDownload = !dl.isLocalOnly;
   const canWatch = !!fileExists && !!dl.filePath;
   const hasSubs = (dl.subtitlePaths?.length ?? 0) > 0;
+  const subLangs = hasSubs
+    ? dl.subtitlePaths
+        .map((s) =>
+          s.lang ? s.lang.toUpperCase() : t("downloads.subs.unknown"),
+        )
+        .join(" · ")
+    : "";
 
   const storageKey = watchedKey ? PROGRESS_TIME_PREFIX + watchedKey : null;
   const durKey = dl.id ? DURATION_PREFIX + dl.id : null;
@@ -901,6 +1096,7 @@ const LocalFileCard = memo(function LocalFileCard({
     storageKey ? (storage.get(storageKey) ?? null) : null,
   );
   const [showPopover, setShowPopover] = useState(false);
+  const [sure, setSure] = useState(false);
   const [popoverSecs, setPopoverSecs] = useState(0);
   const [popoverHH, setPopoverHH] = useState("00");
   const [popoverMM, setPopoverMM] = useState("00");
@@ -1075,7 +1271,7 @@ const LocalFileCard = memo(function LocalFileCard({
             e.currentTarget.style.opacity = "1";
           }}
         >
-          <Poster posterPath={dl.posterPath} size={40} />
+          <FileTile filePath={dl.filePath} />
         </div>
 
         <div className="dl-card__body">
@@ -1098,85 +1294,35 @@ const LocalFileCard = memo(function LocalFileCard({
                 <WatchedIcon size={14} />
               </span>
             )}
+            {hasSubs && (
+              <span
+                className="dl-card__subs"
+                title={t("downloads.subs.withLangs", { langs: subLangs })}
+                onClick={onOpenSubtitleDownloader || undefined}
+              >
+                <SubtitlesIcon size={11} />
+                {subLangs}
+              </span>
+            )}
           </div>
 
           <span className="dl-card__path" title={dl.filePath}>
-            {middleTruncate(dl.filePath)}
+            {folderOf(relativePath(dl.filePath, root))}
           </span>
 
           <div className="dl-card__meta">
             <span className="dl-card__facts">
-            {isDownload && dl.status !== "completed" && (
-              <span className={`dl-status ${STATUS_CLASS[dl.status] || ""}`}>
-                {STATUS_LABEL_KEY[dl.status] ? t(STATUS_LABEL_KEY[dl.status]) : undefined}
-              </span>
-            )}
-            {!isDownload && (
-              <span className="dl-status dl-status--local">
-                {t("downloads.local")}
-              </span>
-            )}
+            <span className={`dl-card__tag${isDownload ? "" : " dl-card__tag--free"}`}>
+              {!isDownload
+                ? t("downloads.untrackedTag")
+                : STATUS_LABEL_KEY[dl.status]
+                  ? t(STATUS_LABEL_KEY[dl.status])
+                  : dl.status}
+            </span>
             {dl.completedAt && <span>{timeAgo(dl.completedAt)}</span>}
             {dl.size && <span>{dl.size}</span>}
             </span>
             <span className="dl-card__chips">
-            {/* Subtitle info, always visible, clickable to open downloader */}
-<span className="dl-card__slot">            {(() => {
-              const hasSubs = (dl.subtitlePaths?.length ?? 0) > 0;
-              const langs = hasSubs
-                ? dl.subtitlePaths
-                    .map((s) => (s.lang || "?").toUpperCase())
-                    .join(" · ")
-                : null;
-              if (!hasSubs) return null;
-              return (
-                <span
-                  title={
-                    onOpenSubtitleDownloader
-                      ? hasSubs
-                        ? t("downloads.subs.clickToManage", { langs })
-                        : t("downloads.subs.noneClickToDownload")
-                      : hasSubs
-                        ? t("downloads.subs.withLangs", { langs })
-                        : t("downloads.subs.none")
-                  }
-                  onClick={onOpenSubtitleDownloader || undefined}
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 600,
-                    padding: "1px 8px",
-                    background: hasSubs
-                      ? "rgba(99,202,183,0.12)"
-                      : "rgba(255,255,255,0.06)",
-                    color: hasSubs ? "#63cab7" : "var(--text2)",
-                    height: 20,
-                    borderRadius: 8,
-                    border: hasSubs
-                      ? "1px solid rgba(99,202,183,0.25)"
-                      : "1px solid var(--border)",
-                    cursor: onOpenSubtitleDownloader ? "pointer" : "default",
-                    letterSpacing: "0.03em",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 3,
-                    transition: "opacity 0.15s",
-                  }}
-                  onMouseEnter={(e) => {
-                    if (onOpenSubtitleDownloader)
-                      e.currentTarget.style.opacity = "0.75";
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.opacity = "1";
-                  }}
-                >
-                  <SubtitlesIcon
-                    size={10}
-                    style={{ verticalAlign: "middle" }}
-                  />
-                  {hasSubs ? langs : t("downloads.subs.none")}
-                </span>
-              );
-            })()}</span>
             {fileExists === false && (
               <span className="dl-status--missing">
                 {t("downloads.fileMissing")}
@@ -1425,8 +1571,22 @@ const LocalFileCard = memo(function LocalFileCard({
         </div>
 
         <div className="dl-card__actions">
-          {onMarkWatched &&
-            (isWatched ? (
+          {canWatch && (
+            <button
+              className="btn btn-secondary dl-btn--sm dl-card__watch"
+              onClick={handleWatch}
+              title={
+                savedSecs > 0
+                  ? t("downloads.resumeAt", { time: secsToHms(savedSecs) })
+                  : t("downloads.watch")
+              }
+            >
+              <PlayIcon />{" "}
+              {savedSecs > 0 ? t("downloads.resume") : t("downloads.play")}
+            </button>
+          )}
+          {onMarkWatched ? (
+            isWatched ? (
               <button
                 className="dl-card__watched"
                 onClick={onMarkUnwatched}
@@ -1440,46 +1600,61 @@ const LocalFileCard = memo(function LocalFileCard({
                 onClick={onMarkWatched}
                 title={t("downloads.markWatched")}
               >
-                {t("downloads.markWatchedAction")}
+                {t("downloads.markAsWatched")}
               </button>
-            ))}
-          {!hasSubs && onOpenSubtitleDownloader && (
+            )
+          ) : (
+            <button
+              className="btn btn-ghost dl-btn--sm"
+              disabled
+              title={t("downloads.untrackedNoTitle")}
+            >
+              {t("downloads.markAsWatched")}
+            </button>
+          )}
+          {onOpenSubtitleDownloader ? (
             <button
               className="btn btn-ghost dl-btn--sm"
               onClick={onOpenSubtitleDownloader}
-              title={t("downloads.subs.noneClickToDownload")}
-            >
-              <SubtitlesIcon size={13} /> {t("seriesPage.searchSubtitle")}
-            </button>
-          )}
-          {canWatch && (
-            <button
-              className="btn btn-ghost dl-btn--sm"
-              onClick={handleWatch}
               title={
-                savedSecs > 0
-                  ? t("downloads.resumeAt", { time: secsToHms(savedSecs) })
-                  : t("downloads.watch")
+                hasSubs
+                  ? t("downloads.subs.clickToManage", { langs: "" })
+                  : t("downloads.subs.noneClickToDownload")
               }
             >
-              <PlayIcon />{" "}
-              {savedSecs > 0 ? t("downloads.resume") : t("downloads.watch")}
+              <SubtitlesIcon size={13} /> {t("downloads.subs.manage")}
+            </button>
+          ) : (
+            <button
+              className="btn btn-ghost dl-btn--sm"
+              disabled
+              title={t("downloads.untrackedNoTitle")}
+            >
+              <SubtitlesIcon size={13} /> {t("downloads.subs.manage")}
             </button>
           )}
           {dl.filePath && (
             <button
-              className="btn btn-ghost dl-btn--sm-icon"
+              className="btn btn-ghost dl-btn--sm"
               onClick={onShowFolder}
               title={t("downloads.showInFolder")}
             >
-              <FolderIcon />
+              <FolderIcon /> {t("downloads.folder")}
             </button>
           )}
           {onDelete && (
             <button
-              className="icon-btn dl-card__delete"
-              onClick={onDelete}
-              title={t("downloads.delete")}
+              className={`icon-btn dl-card__delete${sure ? " dl-card__delete--sure" : ""}`}
+              onClick={() => {
+                if (sure) {
+                  setSure(false);
+                  onDelete();
+                  return;
+                }
+                setSure(true);
+                setTimeout(() => setSure(false), 4000);
+              }}
+              title={sure ? t("downloads.confirmRemove") : onDeleteTitle || t("downloads.delete")}
             >
               <TrashIcon />
             </button>
