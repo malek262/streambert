@@ -16,6 +16,20 @@ import {
  * the other by the main process, into one folder per series and season.
  * Only the sources the main process can resolve on its own are offered.
  */
+// Fastest first, from the measured resolves: Akwam answers with a direct MP4,
+// Cinemana through its own proxy, the rest need one or two more hops. FaselHD
+// is left out: it hides its stream in a player page and cannot be downloaded.
+const FALLBACK_ORDER = [
+  "akwam",
+  "cinemana",
+  "wecima",
+  "mycima",
+  "alooytv",
+  "shahid4u",
+  "lodynet",
+  "embedwaveNative",
+];
+
 const selectStyle = {
   padding: "6px 8px",
   borderRadius: 6,
@@ -44,6 +58,7 @@ export default function SeasonDownloadModal({
   const [quality, setQuality] = useState("best");
   const [subtitles, setSubtitles] = useState(true);
   const [originalAudioOnly, setOriginalAudioOnly] = useState(true);
+  const [tryOthers, setTryOthers] = useState(true);
   const [selected, setSelected] = useState(() => new Set());
   const [status, setStatus] = useState(null);
 
@@ -81,6 +96,17 @@ export default function SeasonDownloadModal({
   useEffect(() => {
     setSelected(new Set(numbers));
   }, [numbers]);
+
+  // The other servers, in the order an episode is looked for on them.
+  const fallbacks = useMemo(() => {
+    if (!tryOthers) return [];
+    const usable = groups
+      .flatMap((group) => group.sources)
+      .map((source) => ({ sourceId: source.id, resolver: sourceResolver(source.id) }));
+    const known = FALLBACK_ORDER.map((id) => usable.find((item) => item.sourceId === id)).filter(Boolean);
+    const rest = usable.filter((item) => !FALLBACK_ORDER.includes(item.sourceId));
+    return [...known, ...rest].filter((item) => item.sourceId !== sourceId);
+  }, [groups, sourceId, tryOthers]);
 
   const resolver = sourceResolver(sourceId);
   const isForeign = resolver === "embedwave";
@@ -134,6 +160,7 @@ export default function SeasonDownloadModal({
         year: (item?.first_air_date || "").slice(0, 4) || null,
         season,
         episodes: chosen,
+        fallbacks,
         downloadPath,
         quality: quality === "best" ? null : Number(quality),
         subtitles,
@@ -238,6 +265,15 @@ export default function SeasonDownloadModal({
               onChange={(event) => setSubtitles(event.target.checked)}
             />
             {t("seasonDownload.subtitles")}
+          </label>
+
+          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
+            <input
+              type="checkbox"
+              checked={tryOthers}
+              onChange={(event) => setTryOthers(event.target.checked)}
+            />
+            {t("seasonDownload.tryOthers")}
           </label>
 
           {isForeign && (

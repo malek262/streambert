@@ -92,7 +92,9 @@ function createLayer(options = {}) {
   // session: the search answers, the series page with its season list, and the
   // episode list of a season. `options.memo === false` turns it off.
   const memoOn = options.memo !== false;
-  const SEARCH_TTL = 30 * 60 * 1000;
+  // An episode runs for most of an hour: the answers a resolve paid for must
+  // still be there when the next one is asked for.
+  const SEARCH_TTL = 6 * 60 * 60 * 1000;
   const searchMemo = createMemo({ ttl: SEARCH_TTL, max: 400 });
   const pageMemo = createMemo({ ttl: SEARCH_TTL, max: 40 });
   const episodesMemo = createMemo({ ttl: SEARCH_TTL, max: 200 });

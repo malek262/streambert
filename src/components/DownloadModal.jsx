@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { useTranslation, Trans } from "react-i18next";
 import { CloseIcon, DownloadIcon, SettingsIcon, SubtitlesIcon } from "./Icons";
 import {
@@ -13,6 +13,8 @@ import {
   sourceBadgeStyle,
   sourceBadgeLabel,
 } from "../utils/subtitles";
+import { sourceResolver } from "../utils/playerSources.mjs";
+import { fetchArabicTitles } from "../utils/api";
 
 // ── Subtitle Browser (standalone component to avoid re-mount on parent re-render) ──
 export function SubtitleBrowser({
@@ -386,16 +388,14 @@ export default function DownloadModal({
   streamHeaders = {},
   subtitles = [],
   mediaName,
-  downloaderFolder,
-  setDownloaderFolder,
   onOpenSettings,
   onDownloadStarted,
   onNotify,
   onViewDownloads,
   seriesName,
   followRedirects = true,
-  onRetryResolve,
-  resolveError = null,
+  // Everything needed to resolve the stream when nothing has played yet.
+  resolve = null,
   mediaId,
   mediaType,
   season,
@@ -408,23 +408,11 @@ export default function DownloadModal({
     () => storage.get("downloadPath") || "",
   );
   const [settingPath, setSettingPath] = useState(false);
-  const [downloader, setDownloader] = useState(null);
-  const [checking, setChecking] = useState(false);
   const [downloadStatus, setDownloadStatus] = useState(null);
   const [externalStatus, setExternalStatus] = useState(null); // null | {ok, text}
-  // The built-in engine needs no setup; the external helper stays optional.
-  const [useExternal, setUseExternal] = useState(
-    () => storage.get("downloadEngine") === "external",
-  );
-  const choseExternalRef = useRef(false);
-  const chooseEngine = (external) => {
-    choseExternalRef.current = external;
-    setUseExternal(external);
-    storage.set("downloadEngine", external ? "external" : "builtin");
-    setDownloadStatus(null);
-    setEngineNote(null);
-  };
-  const [engineNote, setEngineNote] = useState(null);
+  const [ownStream, setOwnStream] = useState(null);
+  const [resolving, setResolving] = useState(false);
+  const [resolveNote, setResolveNote] = useState(null);
   // The stream can still be resolving when the modal opens; after a few
   // seconds of nothing the waiting spinner is replaced by an explanation and
   // a way to resolve again.
@@ -470,41 +458,6 @@ export default function DownloadModal({
   const [showBrowser, setShowBrowser] = useState(false);
 
   const canSearchOS = isElectron && !!tmdbId;
-
-  const ua = navigator.userAgent.toLowerCase();
-  const binaryHint = ua.includes("win")
-    ? "Windows_x64-portable"
-    : ua.includes("mac")
-      ? "macOS_arm64-portable (Apple Silicon) or macOS_x86_64-portable (Intel)"
-      : "Linux_x64-portable";
-  const releaseUrl =
-    "https://github.com/truelockmc/vid-dl-cli-only/releases/latest";
-
-  useEffect(() => {
-    if (!downloaderFolder || !isElectron) return;
-    let mounted = true;
-    setChecking(true);
-    window.electron.checkDownloader(downloaderFolder).then((result) => {
-      if (!mounted) return;
-      setDownloader(result);
-      setChecking(false);
-    });
-    return () => {
-      mounted = false;
-    };
-  }, [downloaderFolder]);
-
-  // A stored preference for the external helper must never leave the modal
-  // without a way to download: when the helper is missing the built-in engine
-  // takes over, unless the viewer asked for the external one just now.
-  useEffect(() => {
-    if (!useExternal || choseExternalRef.current || checking) return;
-    if (downloaderFolder && downloader?.exists) return;
-    if (downloaderFolder && !downloader) return; // the check is still running
-    setUseExternal(false);
-    storage.set("downloadEngine", "builtin");
-    setEngineNote(t("downloadModal.engine.fellBackToBuiltin"));
-  }, [useExternal, checking, downloaderFolder, downloader, t]);
 
   const searchSubtitles = useCallback(
     async (lang) => {
@@ -555,10 +508,6 @@ export default function DownloadModal({
     searchSubtitles(defaultLang);
   }, [m3u8Url, subEnabled, wyzieApiKey]);
 
-  const pickBinaryFolder = async () => {
-    const folder = await window.electron.pickFolder();
-    if (folder) setDownloaderFolder(folder);
-  };
   const pickDownloadFolder = async () => {
     const folder = await window.electron.pickFolder();
     if (folder) {
@@ -568,8 +517,83 @@ export default function DownloadModal({
     }
   };
 
+  // The page hands over the stream it already resolved; a download started
+  // without playing resolves its own.
+  const streamUrl = m3u8Url || ownStream?.url || null;
+  const streamRequestHeaders =
+    !m3u8Url && ownStream ? ownStream.headers || {} : streamHeaders;
+  const streamFollowsRedirects =
+    !m3u8Url && ownStream ? ownStream.followRedirects !== false : followRedirects;
+  const resolveKey = useMemo(() => JSON.stringify(resolve ?? null), [resolve]);
+
+  const resolveStream = useCallback(async () => {
+    const api = window.electron;
+    const args = JSON.parse(resolveKey || "null");
+    if (!args?.sourceId || !api) return;
+    setResolving(true);
+    setResolveNote(null);
+    try {
+      const kind = sourceResolver(args.sourceId);
+      if (kind === "arabic") {
+        const altTitles =
+          args.tmdbId != null && args.apiKey
+            ? await fetchArabicTitles(args.type, args.tmdbId, args.apiKey).catch(() => [])
+            : [];
+        const res = await api.resolveArabicSource({ ...args, altTitles });
+        if (res?.needsPicker) {
+          setResolveNote(t("downloadModal.needsTitleChoice"));
+          return;
+        }
+        if (!res?.ok || !res.url) {
+          setResolveNote(res?.error || t("downloadModal.noStream"));
+          return;
+        }
+        if (res.kind === "webview") {
+          setResolveNote(t("downloadModal.webviewStream"));
+          return;
+        }
+        setOwnStream({
+          url: res.url,
+          headers: res.headers || {},
+          followRedirects: res.followRedirects !== false,
+        });
+        return;
+      }
+      if (kind === "embedwave") {
+        const res = await api.resolveEmbedwaveSource({
+          sourceId: args.sourceId,
+          type: args.type,
+          tmdbId: args.tmdbId,
+          season: args.season,
+          episode: args.episode,
+          audioLang: "original",
+        });
+        if (!res?.ok || !res.source?.url) {
+          setResolveNote(res?.error || t("downloadModal.noStream"));
+          return;
+        }
+        setOwnStream({
+          url: res.source.url,
+          headers: res.source.headers || {},
+          followRedirects: true,
+        });
+        return;
+      }
+      setResolveNote(t("downloadModal.playFirst"));
+    } catch (error) {
+      setResolveNote(error?.message || t("downloadModal.noStream"));
+    } finally {
+      setResolving(false);
+    }
+  }, [resolveKey, t]);
+
+  useEffect(() => {
+    if (m3u8Url || ownStream || resolving || !resolveKey || resolveKey === "null") return;
+    resolveStream();
+  }, [m3u8Url, ownStream, resolving, resolveKey, resolveStream]);
+
   const handleOpenExternal = async () => {
-    if (!m3u8Url || !isElectron) return;
+    if (!streamUrl || !isElectron) return;
     setExternalStatus({ ok: true, text: t("downloadModal.opening") });
     try {
       // Pass found subtitles (intercepted + selected from search) to the player
@@ -580,7 +604,7 @@ export default function DownloadModal({
         }
       }
       const res = await window.electron.openStreamExternal({
-        url: m3u8Url,
+        url: streamUrl,
         title: mediaName,
         subtitles: subs,
       });
@@ -606,18 +630,9 @@ export default function DownloadModal({
       setDownloadStatus(t("downloadModal.pickFolderFirst"));
       return;
     }
-    if (!m3u8Url) {
+    if (!streamUrl) {
       setDownloadStatus(t("downloadModal.noStreamYet"));
       return;
-    }
-    let external = useExternal && !!downloader?.token;
-    if (useExternal && !downloader?.token) {
-      // The external helper was never set up, or its folder is gone. The
-      // built-in engine downloads the same stream, so it takes over.
-      setUseExternal(false);
-      storage.set("downloadEngine", "builtin");
-      setEngineNote(t("downloadModal.engine.fellBackToBuiltin"));
-      external = false;
     }
     setDownloadStatus("starting");
 
@@ -649,9 +664,9 @@ export default function DownloadModal({
     }
 
     const payload = {
-      m3u8Url,
-      headers: streamHeaders || {},
-      followRedirects,
+      m3u8Url: streamUrl,
+      headers: streamRequestHeaders || {},
+      followRedirects: streamFollowsRedirects,
       seriesName: seriesName || null,
       subtitles: resolvedSubs,
       name: mediaName,
@@ -665,9 +680,7 @@ export default function DownloadModal({
     };
     let result;
     try {
-      result = external
-        ? await window.electron.runDownload({ token: downloader.token, ...payload })
-        : await window.electron.startDownload(payload);
+      result = await window.electron.startDownload(payload);
     } catch (error) {
       setDownloadStatus(error?.message || t("downloadModal.failedToStart"));
       return;
@@ -677,7 +690,7 @@ export default function DownloadModal({
       onDownloadStarted?.({
         id: result.id,
         name: mediaName,
-        m3u8Url,
+        m3u8Url: streamUrl,
         downloadPath,
         filePath: null,
         status: "downloading",
@@ -743,11 +756,6 @@ export default function DownloadModal({
               {t("downloadModal.ready.closeTrack")}
             </button>
           </div>
-        </div>
-      )}
-      {engineNote && (
-        <div style={{ fontSize: 12, color: "var(--text3)", marginTop: 8 }}>
-          {engineNote}
         </div>
       )}
       {downloadStatus &&
@@ -896,7 +904,7 @@ export default function DownloadModal({
             </button>
           </div>
 
-          {!m3u8Url && !streamTimedOut && (
+          {!streamUrl && (resolving || (!resolveNote && !streamTimedOut)) && (
             <div className="download-waiting">
               <div
                 className="spinner"
@@ -906,16 +914,17 @@ export default function DownloadModal({
             </div>
           )}
 
-          {!m3u8Url && streamTimedOut && (
+          {!streamUrl && !resolving && (resolveNote || streamTimedOut) && (
             <div className="download-waiting">
-              <div>{resolveError || t("downloadModal.noStream")}</div>
-              {onRetryResolve && (
+              <div>{resolveNote || t("downloadModal.noStream")}</div>
+              {resolve && (
                 <button
                   className="btn btn-secondary"
                   style={{ fontSize: 13 }}
                   onClick={() => {
                     setStreamTimedOut(false);
-                    onRetryResolve();
+                    setOwnStream(null);
+                    resolveStream();
                   }}
                 >
                   {t("downloadModal.retry")}
@@ -924,13 +933,13 @@ export default function DownloadModal({
             </div>
           )}
 
-          {m3u8Url && (
+          {streamUrl && (
             <>
               <div className="download-url-block">
                 <div className="download-url-label">
                   {t("downloadModal.streamUrlFound")}
                 </div>
-                <code className="download-url-code">{m3u8Url}</code>
+                <code className="download-url-code">{streamUrl}</code>
               </div>
 
               {/* ── Open in external player ───────────────────────────────── */}
@@ -1302,173 +1311,13 @@ export default function DownloadModal({
                 )}
               </div>
 
-              {/* ── Built-in downloader (default, no setup) ───────────────── */}
-              {!useExternal && (
-                <div className="download-ready">
-                  <div className="download-found-badge">
-                    {t("downloadModal.engine.builtin")}
-                  </div>
-                  {startControls}
-                  <div
-                    style={{
-                      display: "flex",
-                      gap: 10,
-                      alignItems: "center",
-                      marginTop: 12,
-                    }}
-                  >
-                    <span style={{ fontSize: 12, color: "var(--text3)" }}>
-                      {t("downloadModal.engine.externalHint")}
-                    </span>
-                    <button
-                      className="btn btn-ghost"
-                      style={{ padding: "4px 10px", fontSize: 12 }}
-                      onClick={() => chooseEngine(true)}
-                    >
-                      {t("downloadModal.engine.useExternal")}
-                    </button>
-                  </div>
+              {/* ── Built-in downloader ─────────────────────────────────────── */}
+              <div className="download-ready">
+                <div className="download-found-badge">
+                  {t("downloadModal.engine.builtin")}
                 </div>
-              )}
-
-              {/* ── Downloader setup (external helper) ────────────────────── */}
-              {useExternal && !downloader?.exists && (
-                <div className="download-instructions">
-                  <div className="download-instructions-title">
-                    {t("downloadModal.setup.title")}
-                  </div>
-                  <ol className="download-steps">
-                    <li>
-                      <Trans
-                        i18nKey="downloadModal.setup.step1"
-                        values={{
-                          url: "github.com/truelockmc/vid-dl-cli-only/releases/latest",
-                          binary: binaryHint,
-                        }}
-                        components={{
-                          link: (
-                            <a
-                              className="download-link"
-                              href="#"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                isElectron &&
-                                  window.electron.openExternal(releaseUrl);
-                              }}
-                            />
-                          ),
-                          code: <code />,
-                        }}
-                      />
-                    </li>
-                    <li>{t("downloadModal.setup.step2")}</li>
-                    <li>
-                      <Trans
-                        i18nKey="downloadModal.setup.step3"
-                        components={{ code: <code /> }}
-                      />
-                    </li>
-                  </ol>
-                  <div className="download-folder-row">
-                    <button
-                      className="btn btn-secondary"
-                      onClick={pickBinaryFolder}
-                    >
-                      {t("downloadModal.setup.chooseFolder")}
-                    </button>
-                    {downloaderFolder && (
-                      <span className="download-folder-path">
-                        {downloaderFolder}
-                      </span>
-                    )}
-                  </div>
-                  {checking && (
-                    <div className="download-checking">
-                      <div
-                        className="spinner"
-                        style={{ width: 16, height: 16, borderWidth: 2 }}
-                      />{" "}
-                      {t("downloadModal.setup.checking")}
-                    </div>
-                  )}
-                  {!checking &&
-                    downloader &&
-                    !downloader.exists &&
-                    downloaderFolder && (
-                      <div className="download-error">
-                        {downloader.reason === "folder_permission" && (
-                          <>{t("downloadModal.setup.permissionDenied")}</>
-                        )}
-                        {downloader.reason === "folder_unreadable" && (
-                          <>{t("downloadModal.setup.folderUnreadable")}</>
-                        )}
-                        {downloader.reason === "no_internal" && (
-                          <Trans
-                            i18nKey="downloadModal.setup.missingInternal"
-                            components={{ code: <code /> }}
-                          />
-                        )}
-                        {(downloader.reason === "no_executable" ||
-                          !downloader.reason) && (
-                          <Trans
-                            i18nKey="downloadModal.setup.noExecutable"
-                            components={{ code: <code /> }}
-                          />
-                        )}
-                      </div>
-                    )}
-                </div>
-              )}
-
-              {useExternal && downloader?.exists && (
-                <div className="download-ready">
-                  <div className="download-found-badge">
-                    {t("downloadModal.ready.found")}
-                  </div>
-
-                  <div
-                    style={{
-                      display: "flex",
-                      gap: 10,
-                      alignItems: "center",
-                      marginBottom: 14,
-                    }}
-                  >
-                    <span style={{ fontSize: 12, color: "var(--text3)" }}>
-                      {t("downloadModal.ready.wrongFolder")}
-                    </span>
-                    <button
-                      className="btn btn-ghost"
-                      style={{ padding: "4px 10px", fontSize: 12 }}
-                      onClick={pickBinaryFolder}
-                    >
-                      {t("downloadModal.ready.change")}
-                    </button>
-                  </div>
-
-                  {startControls}
-
-                  <div
-                    style={{
-                      display: "flex",
-                      gap: 10,
-                      alignItems: "center",
-                      marginTop: 12,
-                    }}
-                  >
-                    <span style={{ fontSize: 12, color: "var(--text3)" }}>
-                      {t("downloadModal.engine.builtinHint")}
-                    </span>
-                    <button
-                      className="btn btn-ghost"
-                      style={{ padding: "4px 10px", fontSize: 12 }}
-                      onClick={() => chooseEngine(false)}
-                    >
-                      {t("downloadModal.engine.useBuiltin")}
-                    </button>
-                  </div>
-                </div>
-              )}
+                {startControls}
+              </div>
             </>
           )}
         </div>

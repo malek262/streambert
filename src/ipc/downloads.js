@@ -20,8 +20,6 @@ const downloadsFile = () =>
   _downloadsFile ||
   (_downloadsFile = path.join(app.getPath("userData"), "downloads.json"));
 
-// Track running child processes by download id
-const activeProcs = new Map();
 // Track running built-in downloads by id
 const activeControllers = new Map();
 
@@ -55,10 +53,6 @@ function mediaFolder(root, { mediaType, seriesName, season } = {}) {
   }
   return path.join(base, "Movies");
 }
-
-// ── Trusted binary registry ───────────────────────────────────────────────────
-// Maps session tokens (returned to the Renderer)
-const trustedBinaryPaths = new Map(); // token (uuid) → absolute binary path
 
 let _getMainWindow = () => null;
 
@@ -137,23 +131,12 @@ function killAllDownloads() {
     }
     activeControllers.delete(id);
   }
-  for (const [id, proc] of activeProcs.entries()) {
-    try {
-      proc.kill("SIGKILL");
-    } catch {}
-    const idx = downloads.findIndex((d) => d.id === id);
-    if (idx !== -1) {
-      downloads[idx].status = "error";
-      downloads[idx].lastMessage = "Cancelled on exit";
-    }
-    activeProcs.delete(id);
-  }
   const folders = new Set(downloads.map((d) => d.downloadPath).filter(Boolean));
   for (const folder of folders) cleanupTempFiles(folder);
   saveDownloads();
 }
 
-// ── Subtitle file downloader (used during run-download completion) ─────────────
+// ── Subtitle file downloader ─────────────────────────────────────────────────
 
 function downloadSubtitleFile(url, destPath) {
   return new Promise((resolve) => {
@@ -416,15 +399,15 @@ function defaultResolvers() {
   return _resolvers;
 }
 
-/** The stream of one episode, or the reason it cannot be queued. */
-async function resolveEpisode(job, episode) {
-  const { args, resolver } = job;
-  const resolve = defaultResolvers()[resolver];
+/** The stream of one episode from one server, or why that server cannot serve it. */
+async function resolveFromSource(job, source, episode) {
+  const { args } = job;
+  const resolve = defaultResolvers()[source.resolver];
   if (!resolve) return { ok: false, reason: "This server cannot be queued" };
 
-  if (resolver === "arabic") {
+  if (source.resolver === "arabic") {
     const res = await resolve({
-      sourceId: args.sourceId,
+      sourceId: source.sourceId,
       type: "tv",
       title: args.title,
       originalTitle: args.originalTitle,
@@ -458,8 +441,8 @@ async function resolveEpisode(job, episode) {
     audioLang: "original",
   });
   if (!res?.ok || !res.source?.url) return { ok: false, reason: res?.error || "No stream" };
-  const source = res.source;
-  const audio = Array.isArray(source.audio) ? source.audio : [];
+  const stream = res.source;
+  const audio = Array.isArray(stream.audio) ? stream.audio : [];
   if (args.originalAudioOnly && !audio.some((token) => token === "original" || token === "multi")) {
     return { ok: false, reason: "The audio is not the original one" };
   }
@@ -468,13 +451,34 @@ async function resolveEpisode(job, episode) {
   const pick = wanted
     ? qualities.find((item) => new RegExp(`\\b${wanted}p\\b`, "i").test(String(item?.label || "")))
     : null;
-  const url = pick?.url || source.url;
+  const url = pick?.url || stream.url;
   const subtitles = args.subtitles
     ? (res.subtitles || [])
         .filter((sub) => !args.subtitleLang || sub.lang === args.subtitleLang)
         .map((sub) => ({ url: sub.url, lang: sub.lang, name: sub.label || null }))
     : [];
-  return { ok: true, url, headers: source.headers || {}, followRedirects: true, subtitles };
+  return { ok: true, url, headers: stream.headers || {}, followRedirects: true, subtitles };
+}
+
+/**
+ * An episode the chosen server cannot serve is looked for on the other
+ * servers, in the order the queue was given, with the same options. Only an
+ * episode no server can serve is reported as failed.
+ */
+async function resolveEpisode(job, episode) {
+  const reasons = [];
+  for (const source of job.sources) {
+    if (job.cancelled) break;
+    let result;
+    try {
+      result = await resolveFromSource(job, source, episode);
+    } catch (error) {
+      result = { ok: false, reason: error?.message || "The server could not be reached" };
+    }
+    if (result.ok) return { ...result, sourceId: source.sourceId };
+    reasons.push(`${source.sourceId}: ${result.reason}`);
+  }
+  return { ok: false, reason: reasons.join(" · ") || "No stream" };
 }
 
 async function runSeasonJob(job) {
@@ -507,6 +511,7 @@ async function runSeasonJob(job) {
     }
 
     entry.m3u8Url = resolved.url;
+    entry.sourceId = resolved.sourceId;
     entry.subtitles = resolved.subtitles;
     entry.lastMessage = "Starting\u2026";
     await beginDownload(entry, resolved.url, resolved.headers, {
@@ -579,495 +584,6 @@ function register(getMainWindow, options = {}) {
   _getMainWindow = getMainWindow;
   // Tests inject their own resolvers; the app uses the real ones.
   if (options.resolvers) _resolvers = { ...defaultResolvers(), ...options.resolvers };
-
-  // ── downloader binary detection ──────────────────────────────────────────
-  ipcMain.handle("check-downloader", (_, folderPath) => {
-    if (!folderPath) return { exists: false, reason: "no_folder" };
-    let entries;
-    try {
-      entries = fs.readdirSync(folderPath);
-    } catch (e) {
-      const reason =
-        e.code === "EACCES" ? "folder_permission" : "folder_unreadable";
-      return { exists: false, reason };
-    }
-    if (!entries.includes("_internal")) {
-      return { exists: false, reason: "no_internal" };
-    }
-    const binary = entries.find((e) => {
-      if (e === "_internal" || e.startsWith(".")) return false;
-      try {
-        const stat = fs.statSync(path.join(folderPath, e));
-        if (!stat.isFile()) return false;
-        return process.platform === "win32"
-          ? e.endsWith(".exe")
-          : !!(stat.mode & 0o111);
-      } catch {
-        return false;
-      }
-    });
-    if (!binary) return { exists: false, reason: "no_executable" };
-
-    // Store the validated path in the Main process only and hand a token to
-    // the Renderer.  The Renderer passes the token back when starting a
-    // download; the real path is never exposed outside the Main process.
-    const token = crypto.randomUUID();
-    trustedBinaryPaths.set(token, path.join(folderPath, binary));
-    return { exists: true, token };
-  });
-
-  // ── start download ────────────────────────────────────────────────────────
-  ipcMain.handle(
-    "run-download",
-    (
-      _,
-      {
-        token,
-        m3u8Url,
-        name,
-        downloadPath,
-        mediaId,
-        mediaType,
-        season,
-        episode,
-        posterPath,
-        tmdbId,
-        subtitles,
-      },
-    ) => {
-      try {
-        // Resolve the binary path from trusted registry.
-        const binaryPath = trustedBinaryPaths.get(token);
-        if (!binaryPath) {
-          return { ok: false, error: "Invalid or unknown downloader token" };
-        }
-        const id = crypto.randomUUID();
-        const logPath = path.join(os.tmpdir(), `streambert_dl_${id}.log`);
-
-        const entry = {
-          id,
-          name,
-          m3u8Url,
-          downloadPath,
-          filePath: null,
-          status: "downloading",
-          progress: 0,
-          speed: "",
-          size: "",
-          totalFragments: 0,
-          completedFragments: 0,
-          lastMessage: "Starting…",
-          startedAt: Date.now(),
-          completedAt: null,
-          mediaId: mediaId || null,
-          mediaType: mediaType || null,
-          season: season || null,
-          episode: episode || null,
-          posterPath: posterPath || null,
-          tmdbId: tmdbId || mediaId || null,
-          subtitles: Array.isArray(subtitles) ? subtitles : [],
-          subtitlePaths: [],
-          logPath,
-        };
-
-        // Create log file with header
-        try {
-          fs.writeFileSync(
-            logPath,
-            `Streambert Download Log\nName: ${name}\nURL: ${m3u8Url}\nStarted: ${new Date().toISOString()}\n${"─".repeat(60)}\n`,
-            "utf8",
-          );
-        } catch {}
-
-        downloads.push(entry);
-
-        // Remove stale entries for the same media
-        const isSameMedia = (d) =>
-          d.id !== id &&
-          d.tmdbId &&
-          d.tmdbId === entry.tmdbId &&
-          d.mediaType === entry.mediaType &&
-          String(d.season ?? "") === String(entry.season ?? "") &&
-          String(d.episode ?? "") === String(entry.episode ?? "");
-        downloads = downloads.filter((d) => !isSameMedia(d));
-
-        const args = [
-          "--cli",
-          m3u8Url,
-          "-f",
-          "mp4 (with Audio)",
-          "-r",
-          "best",
-          "-b",
-          "320",
-          "-n",
-          name,
-          "-d",
-          downloadPath,
-        ];
-
-        const proc = spawn(binaryPath, args, {
-          stdio: ["ignore", "pipe", "pipe"],
-        });
-        activeProcs.set(id, proc);
-
-        const handleLine = (line) => {
-          const trimmed = line.trim();
-          if (!trimmed) return;
-          const idx = downloads.findIndex((d) => d.id === id);
-          if (idx === -1) return;
-
-          const update = {};
-
-          // (frag N/total), source of truth for HLS progress
-          const fragMatch = trimmed.match(/\(frag\s+(\d+)\/(\d+)\)/);
-          if (fragMatch) {
-            const currentFrag = parseInt(fragMatch[1]);
-            const total = parseInt(fragMatch[2]);
-            update.completedFragments = currentFrag;
-            update.totalFragments = total;
-            update.progress = Math.min(
-              99,
-              Math.round((currentFrag / total) * 100),
-            );
-            update.lastMessage = `Fragment ${currentFrag} / ${total}`;
-          }
-
-          // [download] X% of Y (direct mp4, no fragments)
-          if (!fragMatch && !downloads[idx].totalFragments) {
-            const dlPctMatch = trimmed.match(
-              /^\[download\]\s+([\d.]+)%\s+of\s+~?\s*([\d.]+\s*(?:[KMGT]i?B|B))/i,
-            );
-            if (dlPctMatch) {
-              const pct = parseFloat(dlPctMatch[1]);
-              update.progress = Math.min(99, Math.round(pct));
-              update.size = dlPctMatch[2].trim();
-              const spMatch = trimmed.match(
-                /\bat\s+([\d.]+\s*(?:[KMGT]i?B|B)\/s)/i,
-              );
-              if (spMatch) update.speed = spMatch[1].trim();
-              update.lastMessage = `${Math.round(pct)}% of ${update.size}`;
-            }
-          }
-
-          // ffmpeg Duration line
-          const durationMatch = trimmed.match(
-            /Duration:\s*(\d+):(\d+):([\d.]+)/,
-          );
-          if (durationMatch) {
-            const totalSecs =
-              parseInt(durationMatch[1]) * 3600 +
-              parseInt(durationMatch[2]) * 60 +
-              parseFloat(durationMatch[3]);
-            if (totalSecs > 0) downloads[idx]._ffmpegTotalSecs = totalSecs;
-            return;
-          }
-
-          // ffmpeg progress: size=… time=…
-          const ffmpegMatch = trimmed.match(
-            /size=\s*([\d.]+\s*\w+)\s+time=(\d+):(\d+):([\d.]+)/i,
-          );
-          if (ffmpegMatch) {
-            const elapsedSecs =
-              parseInt(ffmpegMatch[2]) * 3600 +
-              parseInt(ffmpegMatch[3]) * 60 +
-              parseFloat(ffmpegMatch[4]);
-            const totalSecs = downloads[idx]._ffmpegTotalSecs || 0;
-            if (totalSecs > 0) {
-              update.progress = Math.min(
-                99,
-                Math.round((elapsedSecs / totalSecs) * 100),
-              );
-            }
-            const rawSize = ffmpegMatch[1].trim();
-            const kbMatch = rawSize.match(/([\d.]+)\s*kB/i);
-            if (kbMatch) {
-              const mb = parseFloat(kbMatch[1]) / 1024;
-              update.size =
-                mb >= 1024
-                  ? `${(mb / 1024).toFixed(1)} GiB`
-                  : `${mb.toFixed(1)} MiB`;
-            } else {
-              update.size = rawSize;
-            }
-            const speedXMatch = trimmed.match(/speed=\s*([\d.]+)x/i);
-            if (speedXMatch) update.speed = `${speedXMatch[1]}x`;
-            update.lastMessage = `Processing… ${update.size}${update.speed ? ` at ${update.speed}` : ""}`;
-          }
-
-          // Retry / timeout
-          const retryMatch =
-            trimmed.match(/Retrying\s+\(\d+\/\d+\)/i) ||
-            trimmed.match(/Got error:.*timed?\s*out/i) ||
-            trimmed.match(/Read timed? out/i);
-          if (retryMatch) {
-            update.speed = "0 MB/s";
-            const retryNumMatch = trimmed.match(/Retrying\s+\((\d+)\/(\d+)\)/i);
-            update.lastMessage = retryNumMatch
-              ? `Retrying… (${retryNumMatch[1]}/${retryNumMatch[2]})`
-              : "Retrying…";
-            downloads[idx] = { ...downloads[idx], ...update };
-            sendProgress({ id, ...update, status: downloads[idx].status });
-            return;
-          }
-
-          const speedMatch = trimmed.match(
-            /\bat\s+([\d.]+\s*(?:[KMGT]i?B|B)\/s)/i,
-          );
-          if (speedMatch) update.speed = speedMatch[1].trim();
-
-          const sizeMatch = trimmed.match(
-            /\bof\s+~?\s*([\d.]+\s*(?:[KMGT]i?B|B))\b/i,
-          );
-          if (sizeMatch) update.size = sizeMatch[1].trim();
-
-          // [hlsnative] Total fragments: N
-          const fragTotalMatch = trimmed.match(/Total fragments:\s+(\d+)/);
-          if (fragTotalMatch) {
-            const total = parseInt(fragTotalMatch[1]);
-            const u = {
-              totalFragments: total,
-              completedFragments: 0,
-              lastMessage: `HLS: ${total} fragments`,
-            };
-            downloads[idx] = { ...downloads[idx], ...u };
-            sendProgress({ id, ...u, status: downloads[idx].status });
-            return;
-          }
-
-          // [download] Destination: /path/file
-          const destMatch = trimmed.match(/^\[download\] Destination:\s+(.+)/);
-          if (destMatch) {
-            const u = {
-              filePath: destMatch[1].trim(),
-              lastMessage: "Downloading…",
-            };
-            downloads[idx] = { ...downloads[idx], ...u };
-            sendProgress({ id, ...u, status: downloads[idx].status });
-            return;
-          }
-
-          // [Merger] output path
-          const mergeMatch = trimmed.match(
-            /\[Merger\] Merging formats into "(.+)"/,
-          );
-          if (mergeMatch) {
-            const u = {
-              filePath: mergeMatch[1].trim(),
-              lastMessage: "Merging…",
-              progress: 99,
-            };
-            downloads[idx] = { ...downloads[idx], ...u };
-            sendProgress({ id, ...u, status: downloads[idx].status });
-            return;
-          }
-
-          const SUPPRESS_PATTERNS = [
-            /Sleeping\s+[\d.]+\s+seconds/i,
-            /^\[yt-dlp\s+DEBUG\]/i,
-            /^\[debug\]/i,
-          ];
-          if (Object.keys(update).length === 0) {
-            const suppress =
-              downloads[idx].lastMessage.startsWith("Fragment") ||
-              downloads[idx].lastMessage.startsWith("Retrying") ||
-              SUPPRESS_PATTERNS.some((p) => p.test(trimmed));
-            if (!suppress) update.lastMessage = trimmed;
-          }
-
-          if (Object.keys(update).length > 0) {
-            downloads[idx] = { ...downloads[idx], ...update };
-            sendProgress({ id, ...update, status: downloads[idx].status });
-          }
-        };
-
-        let buf = "";
-        let stderrBuf = "";
-
-        const appendLog = (line) => {
-          try {
-            fs.appendFileSync(logPath, line + "\n", "utf8");
-          } catch {}
-        };
-
-        proc.stdout.on("data", (chunk) => {
-          buf += chunk.toString();
-          const lines = buf.split(/\r\n|\r|\n/);
-          buf = lines.pop();
-          lines.forEach((l) => {
-            appendLog(l);
-            handleLine(l);
-          });
-        });
-        proc.stderr.on("data", (chunk) => {
-          const text = chunk.toString();
-          stderrBuf += text;
-          text.split(/\r\n|\r|\n/).forEach((l) => {
-            appendLog(l);
-            handleLine(l);
-          });
-        });
-
-        proc.on("error", (err) => {
-          activeProcs.delete(id);
-          const idx = downloads.findIndex((d) => d.id === id);
-          if (idx === -1) return;
-          const msg =
-            err.code === "EACCES"
-              ? `Permission denied, binary is not executable: ${binaryPath}`
-              : err.code === "ENOENT"
-                ? `Binary not found: ${binaryPath}`
-                : `Failed to start downloader: ${err.message}`;
-          downloads[idx].status = "error";
-          downloads[idx].completedAt = Date.now();
-          downloads[idx].lastMessage = msg;
-          appendLog(msg);
-          sendProgress({ id, status: "error", lastMessage: msg });
-        });
-
-        proc.on("close", (code) => {
-          activeProcs.delete(id);
-          if (buf.trim()) {
-            appendLog(buf.trim());
-            handleLine(buf.trim());
-          }
-          const idx = downloads.findIndex((d) => d.id === id);
-          if (idx === -1) return;
-
-          const status = code === 0 ? "completed" : "error";
-          downloads[idx].status = status;
-          downloads[idx].completedAt = Date.now();
-          if (code === 0) {
-            downloads[idx].progress = 100;
-            // Success: delete log file, clear logPath
-            downloads[idx].logPath = null;
-            try {
-              fs.unlinkSync(logPath);
-            } catch {}
-          } else {
-            // Failure: append footer to log and keep the path
-            try {
-              fs.appendFileSync(
-                logPath,
-                `${"─".repeat(60)}\nFailed: exit code ${code}\nFinished: ${new Date().toISOString()}\n`,
-                "utf8",
-              );
-            } catch {}
-            // Extract most meaningful error line from stderr
-            const errorLine =
-              stderrBuf
-                .split(/\r\n|\r|\n/)
-                .map((l) => l.trim())
-                .filter(Boolean)
-                .reverse()
-                .find((l) => /error|failed|unable|cannot|denied/i.test(l)) ||
-              "";
-            const prev = downloads[idx].lastMessage || "";
-            const base = errorLine || prev;
-            downloads[idx].lastMessage = base
-              ? `${base} (exit ${code})`
-              : `Download failed (exit code ${code})`;
-          }
-
-          // Detect output file if destination line wasn't caught
-          if (code === 0 && !downloads[idx].filePath) {
-            try {
-              const VIDEO_EXTS = [
-                ".mp4",
-                ".mkv",
-                ".webm",
-                ".avi",
-                ".ts",
-                ".m4v",
-              ];
-              const match = fs
-                .readdirSync(downloadPath)
-                .filter((f) =>
-                  VIDEO_EXTS.some((e) => f.toLowerCase().endsWith(e)),
-                )
-                .map((f) => ({
-                  f,
-                  mtime: fs.statSync(path.join(downloadPath, f)).mtimeMs,
-                }))
-                .sort((a, b) => b.mtime - a.mtime)[0];
-              if (match)
-                downloads[idx].filePath = path.join(downloadPath, match.f);
-            } catch {}
-          }
-
-          // Rename file to proper media name
-          if (code === 0 && downloads[idx].filePath) {
-            try {
-              const ext = path.extname(downloads[idx].filePath) || ".mp4";
-              // eslint-disable-next-line no-control-regex -- stripping control characters is the point
-              const UNSAFE_FILENAME_CHARS = /[<>:"/\\|?*\x00-\x1f]/g;
-              const safeName = name
-                .replace(UNSAFE_FILENAME_CHARS, "")
-                .replace(/\s+/g, " ")
-                .trim();
-              if (safeName) {
-                const newPath = path.join(downloadPath, safeName + ext);
-                if (newPath !== downloads[idx].filePath) {
-                  fs.renameSync(downloads[idx].filePath, newPath);
-                  downloads[idx].filePath = newPath;
-                }
-              }
-            } catch {}
-          }
-
-          // Real file size from disk
-          if (downloads[idx].filePath) {
-            try {
-              const bytes = fs.statSync(downloads[idx].filePath).size;
-              downloads[idx].size =
-                bytes > 1e9
-                  ? (bytes / 1e9).toFixed(2) + " GB"
-                  : bytes > 1e6
-                    ? (bytes / 1e6).toFixed(1) + " MB"
-                    : bytes > 1e3
-                      ? (bytes / 1e3).toFixed(1) + " KB"
-                      : bytes + " B";
-            } catch {}
-          }
-
-          // Download subtitle files
-          if (
-            code === 0 &&
-            downloads[idx].subtitles?.length > 0 &&
-            downloads[idx].filePath
-          ) {
-            saveSubtitlesFor(downloads[idx]).then((subtitlePaths) => {
-              const i2 = downloads.findIndex((d) => d.id === id);
-              if (i2 !== -1) {
-                downloads[i2].subtitlePaths = subtitlePaths;
-                saveDownloads();
-                sendProgress({ id, subtitlePaths: downloads[i2].subtitlePaths });
-              }
-            });
-          }
-
-          sendProgress({
-            id,
-            name,
-            status: downloads[idx].status,
-            progress: downloads[idx].progress,
-            completedAt: downloads[idx].completedAt,
-            filePath: downloads[idx].filePath,
-            size: downloads[idx].size,
-            completedFragments: downloads[idx].completedFragments,
-            totalFragments: downloads[idx].totalFragments,
-            lastMessage: downloads[idx].lastMessage,
-            logPath: downloads[idx].logPath,
-          });
-          saveDownloads();
-        });
-
-        return { ok: true, id };
-      } catch (e) {
-        return { ok: false, error: e.message };
-      }
-    },
-  );
 
   // ── start download (built-in engine) ──────────────────────────────────────
   // No external binary: the engine downloads what the player resolved, with
@@ -1210,10 +726,20 @@ function register(getMainWindow, options = {}) {
         return { ok: false, error: "The download folder could not be created" };
       }
 
+      const fallbacks = (Array.isArray(args.fallbacks) ? args.fallbacks : [])
+        .map((item) => ({
+          sourceId: String(item?.sourceId || "").slice(0, 40),
+          resolver: item?.resolver === "arabic" || item?.resolver === "embedwave" ? item.resolver : null,
+        }))
+        .filter((item) => item.sourceId && item.resolver && item.sourceId !== sourceId)
+        .slice(0, 8);
+
       const job = {
         id: crypto.randomUUID(),
         cancelled: false,
         resolver,
+        // The chosen server first, then the others in the order they were given.
+        sources: [{ sourceId, resolver }, ...fallbacks],
         args: {
           sourceId,
           tmdbId: String(args.tmdbId ?? "").replace(/\D/g, "").slice(0, 12),
@@ -1308,12 +834,6 @@ function register(getMainWindow, options = {}) {
           activeControllers.get(id).abort();
         } catch {}
         activeControllers.delete(id);
-      }
-      if (activeProcs.has(id)) {
-        try {
-          activeProcs.get(id).kill("SIGKILL");
-        } catch {}
-        activeProcs.delete(id);
       }
       if (filePath) {
         try {

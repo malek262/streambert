@@ -754,7 +754,10 @@
     },
     "pickFolderFirst": "Choose a download folder first.",
     "noStreamYet": "No stream to download yet — start the video first.",
-    "noStream": "This server did not hand out a stream URL, so there is nothing to download. Try another server."
+    "noStream": "This server did not hand out a stream URL, so there is nothing to download. Try another server.",
+    "needsTitleChoice": "This server lists several titles for this film. Play it once and pick the right one.",
+    "webviewStream": "This server hides its stream inside its own player, so it cannot be downloaded.",
+    "playFirst": "This server only hands out a stream while it plays. Start the video, then download."
   },
   "downloads": {
     "status": {
@@ -883,7 +886,8 @@
     "download": "Download",
     "noProgressTrackingTitle": "No automatic progress tracking for this source",
     "noTracking": "⚠ no tracking",
-    "markProgress": "Mark progress:"
+    "markProgress": "Mark progress:",
+    "downloadTitle": "Download this film without playing it"
   },
   "home": {
     "pauseSlides": "Pause slideshow",
@@ -1616,6 +1620,7 @@
     "quality": "Quality",
     "qualityBest": "Best available",
     "subtitles": "Download the Arabic subtitle when the server has one",
+    "tryOthers": "Try the other servers for an episode this one cannot serve",
     "originalAudioOnly": "Only episodes whose audio is the original one",
     "episodesSelected": "{{count}} episodes selected",
     "selectAll": "Select all",

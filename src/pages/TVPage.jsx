@@ -532,9 +532,6 @@ export default function TVPage({
     [item.id, details],
   );
 
-  const [downloaderFolder, setDownloaderFolder] = useState(
-    () => storage.get("downloaderFolder") || "",
-  );
   const [epMenu, setEpMenu] = useState(null); // { x, y, pk }
 
   // Blocked request stats, reset key includes season+episode so counter resets on each ep
@@ -1309,6 +1306,32 @@ export default function TVPage({
   }, []);
 
   const d = details || item;
+  // What the download modal needs to resolve the stream on its own, so a
+  // download does not require playing the episode first.
+  const downloadResolveArgs = useMemo(
+    () => ({
+      sourceId: playerSource,
+      type: "tv",
+      title: item.name || item.title,
+      originalTitle: d.original_name || null,
+      year: (d.first_air_date || "").slice(0, 4) || null,
+      season: selectedSeason,
+      episode: selectedEp?.episode_number ?? 1,
+      tmdbId: item.id,
+      apiKey,
+    }),
+    [
+      playerSource,
+      item.name,
+      item.title,
+      d.original_name,
+      d.first_air_date,
+      selectedSeason,
+      selectedEp?.episode_number,
+      item.id,
+      apiKey,
+    ],
+  );
   const {
     ratings: mdblistRatings,
     score: mdblistScore,
@@ -2298,11 +2321,6 @@ export default function TVPage({
 
   const autoplayNextLayout =
     storage.get(STORAGE_KEYS.AUTOPLAY_NEXT_LAYOUT) || "right";
-
-  const handleSetDownloaderFolder = useCallback((folder) => {
-    setDownloaderFolder(folder);
-    storage.set("downloaderFolder", folder);
-  }, []);
 
   // ── Fullscreen ────────────────────────────────────────────────────────────
   // The app owns fullscreen: the player wrapper is the fullscreen element, so
@@ -3662,14 +3680,11 @@ export default function TVPage({
           seriesName={item.name || item.title}
           subtitles={interceptedSubs}
           mediaName={mediaName}
-          downloaderFolder={downloaderFolder}
-          setDownloaderFolder={handleSetDownloaderFolder}
           onOpenSettings={onSettings}
           onDownloadStarted={onDownloadStarted}
           onNotify={onNotify}
           onViewDownloads={() => onGoToDownloads?.()}
-          onRetryResolve={() => setPickNonce((n) => n + 1)}
-          resolveError={resolveError}
+          resolve={downloadResolveArgs}
           mediaId={item.id}
           mediaType="tv"
           season={selectedSeason}

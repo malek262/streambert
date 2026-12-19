@@ -17,7 +17,7 @@
  * @param {number} [options.max]  how many entries are kept (least recent first out)
  * @param {() => number} [options.now]  clock, for tests
  */
-function createMemo({ ttl = 30 * 60 * 1000, max = 300, now = () => Date.now() } = {}) {
+function createMemo({ ttl = 6 * 60 * 60 * 1000, max = 300, now = () => Date.now() } = {}) {
   const entries = new Map();
   const inflight = new Map();
 

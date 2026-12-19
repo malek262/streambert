@@ -30,8 +30,6 @@ contextBridge.exposeInMainWorld("electron", {
     ipcRenderer.removeListener("download-progress", h),
 
   // Download actions
-  checkDownloader: (folder) => ipcRenderer.invoke("check-downloader", folder),
-  runDownload: (args) => ipcRenderer.invoke("run-download", args),
   startDownload: (args) => ipcRenderer.invoke("start-download", args),
   startSeasonDownload: (args) => ipcRenderer.invoke("start-season-download", args),
   cancelSeasonDownload: (args) => ipcRenderer.invoke("cancel-season-download", args),

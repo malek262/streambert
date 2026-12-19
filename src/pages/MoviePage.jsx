@@ -346,9 +346,6 @@ export default function MoviePage({
     originalAudioLang,
     hostOverride,
   ]);
-  const [downloaderFolder, setDownloaderFolder] = useState(
-    () => storage.get("downloaderFolder") || "",
-  );
 
   // Blocked request stats
   const {
@@ -379,6 +376,22 @@ export default function MoviePage({
   } = useMediaRatings("movie", item?.id);
   const title = d.title || d.name;
   const year = (d.release_date || "").slice(0, 4);
+  // What the download modal needs to resolve the stream on its own, so a
+  // download does not require playing the film first.
+  const downloadResolveArgs = useMemo(
+    () => ({
+      sourceId: playerSource,
+      type: "movie",
+      title,
+      originalTitle: d.original_title || null,
+      year: year || null,
+      season: 1,
+      episode: 1,
+      tmdbId: item.id,
+      apiKey,
+    }),
+    [playerSource, title, d.original_title, year, item.id, apiKey],
+  );
   const mediaName = `${title}${year ? " (" + year + ")" : ""}`;
 
   const { watchedSecs, totalSecs, displayPct, progressLabel } = useMemo(() => {
@@ -1568,11 +1581,6 @@ export default function MoviePage({
     };
   }, [playing]);
 
-  const handleSetDownloaderFolder = useCallback((folder) => {
-    setDownloaderFolder(folder);
-    storage.set("downloaderFolder", folder);
-  }, []);
-
   // Prefer AniList metadata for anime when available
   const displayOverview =
     isAnime && anilistData?.description
@@ -1717,6 +1725,15 @@ export default function MoviePage({
                     <TrailerIcon /> {t("movie.trailer")}
                   </button>
                 ))}
+              {!isUnreleased && !restricted && (
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => setShowDownload(true)}
+                  title={t("movie.downloadTitle")}
+                >
+                  <DownloadIcon /> {t("movie.download")}
+                </button>
+              )}
               <button className="btn btn-secondary" onClick={onSave}>
                 {isSaved ? <BookmarkFillIcon /> : <BookmarkIcon />}
                 {isSaved ? t("movie.saved") : t("movie.save")}
@@ -2390,14 +2407,11 @@ export default function MoviePage({
           }
           subtitles={interceptedSubs}
           mediaName={mediaName}
-          downloaderFolder={downloaderFolder}
-          setDownloaderFolder={handleSetDownloaderFolder}
           onOpenSettings={onSettings}
           onDownloadStarted={onDownloadStarted}
           onNotify={onNotify}
           onViewDownloads={() => onGoToDownloads?.()}
-          onRetryResolve={() => setPickNonce((n) => n + 1)}
-          resolveError={resolveError}
+          resolve={downloadResolveArgs}
           mediaId={item.id}
           mediaType="movie"
           posterPath={d.poster_path}

@@ -62,7 +62,8 @@ async function main() {
   downloadsIpc.register(() => win, {
     resolvers: {
       arabic: async (args) => {
-        resolvedEpisodes.push(args.episode);
+        resolvedEpisodes.push(`${args.sourceId}:${args.episode}`);
+        if (args.sourceId === "mycima" && args.episode === 3) return { ok: false, error: "No stream" };
         if (args.episode === 4) return { ok: false, error: "No stream" };
         return {
           ok: true,
@@ -183,6 +184,7 @@ async function main() {
       title: "Smoke Series",
       season: 1,
       episodes: [3, 1, 2, 4],
+      fallbacks: [{ sourceId: "akwam", resolver: "arabic" }],
       downloadPath: ${JSON.stringify(dir)},
     });
     if (!started.ok) return { started };
@@ -217,12 +219,16 @@ async function main() {
       return fail(`Episode ${order[index].episode} started before the previous one finished`);
     }
   }
-  // An episode the provider cannot serve is reported, not retried forever.
+  // An episode the chosen server cannot serve comes from the next one.
+  if (byEpisode.get(3).sourceId !== "akwam") {
+    return fail(`Episode 3 came from ${byEpisode.get(3).sourceId} instead of the fallback`);
+  }
+  // An episode no server can serve is reported, not retried forever.
   const failed = byEpisode.get(4);
   if (failed.status !== "error" || !/No stream/.test(failed.lastMessage)) {
     return fail(`The unresolvable episode ended as ${failed.status}: ${failed.lastMessage}`);
   }
-  if (resolvedEpisodes.join(",") !== "1,2,3,4") {
+  if (resolvedEpisodes.join(",") !== "mycima:1,mycima:2,mycima:3,akwam:3,mycima:4,akwam:4") {
     return fail(`Episodes were not resolved in order: ${resolvedEpisodes.join(",")}`);
   }
 
