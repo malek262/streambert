@@ -1043,7 +1043,7 @@ body.no-anim *::after {
 }
 
 .search-box {
-    width: 680px;
+    width: 560px;
     max-width: 95vw;
     background: var(--surface);
     border: 1px solid var(--border);
@@ -6747,8 +6747,8 @@ html[data-win-titlebar][data-maximized] .main {
     letter-spacing: -.03em;
     /* At rest: a hollow numeral, filled just enough to read on a dark page and
        edged so it never looks like a flat sticker. */
-    color: color-mix(in srgb, #fff 8%, transparent);
-    -webkit-text-stroke: 1.5px color-mix(in srgb, #fff 22%, transparent);
+    color: color-mix(in srgb, #fff 32%, transparent);
+    -webkit-text-stroke: 1.5px color-mix(in srgb, #fff 70%, transparent);
     paint-order: stroke fill;
     /* Declared transparent at rest so the hover glow interpolates from the
        same geometry instead of popping in after the fill has turned. */
@@ -6760,6 +6760,10 @@ html[data-win-titlebar][data-maximized] .main {
         -webkit-text-stroke-width var(--dur-base) var(--ease),
         transform var(--dur-base) var(--ease),
         text-shadow var(--dur-base) var(--ease);
+}
+
+.rank-card:nth-child(n+10) .rank-card__num {
+    font-size: calc(var(--art) * .43);
 }
 
 .rank-card__poster {

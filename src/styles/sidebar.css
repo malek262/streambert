@@ -88,18 +88,23 @@
 
 .sidebar .sidebar-saved-label {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-1);
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding-inline: 4px;
   margin-bottom: var(--space-2);
   flex-shrink: 0;
   font-size: var(--fs-micro);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text3);
-  white-space: nowrap;
+  color: var(--text2);
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 .sidebar .sidebar-saved-count {
+  padding: 1px 7px;
+  background: var(--surface3);
+  border-radius: 10px;
   color: var(--text2);
   font-variant-numeric: tabular-nums;
 }

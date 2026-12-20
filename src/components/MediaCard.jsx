@@ -40,6 +40,7 @@ const MediaCard = memo(function MediaCard({
   removeLabel,
   menuItems = [],
   meta,
+  historyTime,
   reason = null,
   onToggleSave,
   isSaved = false,
@@ -118,7 +119,8 @@ const MediaCard = memo(function MediaCard({
       .filter(Boolean)
       .join(" · ");
 
-  const metaText = isStarted ? `${metaLine} · ${t("mediaCard.started")}` : metaLine;
+  const metaText =
+    isStarted && !historyTime ? `${metaLine} · ${t("mediaCard.started")}` : metaLine;
 
   return (
     <>
@@ -237,6 +239,7 @@ const MediaCard = memo(function MediaCard({
           <div className="card-year" title={metaText}>
             {metaText}
           </div>
+          {historyTime && <div className="card-year">{historyTime}</div>}
           {reason && (
             <div className="card-reason" title={reason}>
               {t("mediaCard.becauseYouWatched", { title: reason })}

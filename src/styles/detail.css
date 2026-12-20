@@ -277,12 +277,12 @@
 }
 
 .detail-page .provider-row .brand-mark {
-  height: 56px;
-  padding: 0 14px;
+  height: 44px;
+  padding: 0 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: rgba(245, 245, 245, 0.92);
+  background: rgba(245, 245, 245, 0.82);
   border: 1px solid transparent;
   border-radius: 6px;
 }
@@ -295,10 +295,10 @@
 }
 
 .detail-page .provider-row .brand-mark img {
-  height: 40px;
-  max-height: 40px;
+  height: 28px;
+  max-height: 28px;
   width: auto;
-  max-width: 140px;
+  max-width: 112px;
   object-fit: contain;
 }
 
@@ -307,6 +307,30 @@
   font-size: var(--fs-label);
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* A network wordmark is artwork on its own: no plate behind it. */
+.detail-page .provider-row--network .brand-mark {
+  height: auto;
+  padding: 6px 10px;
+  background: transparent;
+  border-radius: var(--radius-md);
+}
+
+.detail-page .provider-row--network .brand-mark:not(.brand-mark--static):hover,
+.detail-page .provider-row--network .brand-mark:not(.brand-mark--static):focus-visible {
+  background: var(--surface2);
+  border-color: var(--border);
+}
+
+.detail-page .provider-row--network .brand-mark img {
+  height: 22px;
+  max-height: 22px;
+  max-width: 120px;
+}
+
+.detail-page .provider-row--network .brand-mark .provider-chip__name {
+  color: var(--text);
 }
 
 /* ── Cast ─────────────────────────────────────────────────────────────────── */
@@ -325,19 +349,33 @@
   color: var(--text);
 }
 
-.detail-page .cast-avatar__name,
+.detail-page .cast-avatar {
+  width: 116px;
+}
+
+.detail-page .cast-grid {
+  grid-template-columns: repeat(auto-fill, 116px);
+}
+
+.detail-page .cast-avatar__name {
+  min-height: 2.5em;
+  font-size: 14px;
+}
+
 .detail-page .cast-avatar__role {
-  display: block;
-  width: 100%;
-  height: 1.25em;
-  line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  -webkit-line-clamp: 1;
+  color: var(--text2);
+  font-size: var(--fs-label);
 }
 
 /* ── Collection and "More like this" rows ─────────────────────────────────── */
+.rail--collection .rail-track {
+  --rail-target: 224px;
+}
+
+.collection-card {
+  width: var(--rail-width, 224px);
+}
+
 .detail-page .detail-row .card-title {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -423,11 +461,16 @@
 
 .detail-page .episode-card .episode-thumb-play {
   opacity: 1;
+  background: rgb(0 0 0 / 16%);
+}
+
+.detail-page .episode-thumb-play svg {
+  filter: drop-shadow(0 1px 3px #000);
 }
 
 .detail-page .episode-card.ep-watched:not(.playing) .episode-thumb img {
-  opacity: 0.45;
-  filter: saturate(0.6);
+  opacity: 0.72;
+  filter: saturate(0.75);
 }
 
 .detail-page .ep-thumb-tick {

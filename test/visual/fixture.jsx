@@ -2,6 +2,8 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../../src/i18n";
 import "../../src/styles/global.css";
+import "../../src/styles/cards.css";
+import "../../src/styles/detail.css";
 import DiscoverBuilder from "../../src/components/discover/DiscoverBuilder";
 import { createModel, getPresets } from "../../src/utils/discoveryModel.mjs";
 import { PrimaryRating } from "../../src/components/RatingsPanel";

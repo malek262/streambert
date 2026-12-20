@@ -1332,6 +1332,8 @@
   "tv": {
     "seasonCount_one": "{{count}} Season",
     "seasonCount_other": "{{count}} Seasons",
+    "specialCount_one": "{{count}} Special",
+    "specialCount_other": "{{count}} Specials",
     "episodeCount_one": "{{count}} Episode",
     "episodeCount_other": "{{count}} Episodes",
     "ageRestrictedSetting": "Inappropriate for your age setting",

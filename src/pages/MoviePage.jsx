@@ -2361,7 +2361,7 @@ export default function MoviePage({
       {collection && onSelect && (
         <div className="section detail-row">
           <div className="section-title">{collection.name}</div>
-          <Rail label={collection.name}>
+          <Rail label={collection.name} className="rail--collection">
             {collection.parts.map((part) => {
               const pk = `movie_${part.id}`;
               const isCurrent = part.id === item.id;
@@ -2482,6 +2482,7 @@ const CollectionCard = memo(function CollectionCard({
   const handleClick = useCallback(() => onSelect(part), [onSelect, part]);
   return (
     <div
+      className="collection-card"
       style={{
         opacity: isCurrent ? 0.5 : 1,
         pointerEvents: isCurrent ? "none" : "auto",

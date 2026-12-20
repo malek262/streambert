@@ -22,6 +22,7 @@ import {
   entryToItem,
   itemsFromEntries,
   normalizeEntryRatings,
+  toNumber,
 } from "./mdblistEntry.mjs";
 
 export { listReferenceLabel, parseListReference };
@@ -341,12 +342,6 @@ export function rememberListRatings(items) {
   return changed;
 }
 
-const toNumber = (value) => {
-  if (value === null || value === undefined || value === "") return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-};
-
 const normalizeRatings = normalizeEntryRatings;
 
 export function getCachedRatings(type, id) {
@@ -423,7 +418,7 @@ export async function fetchRatingsBatch(type, ids, source = "imdb") {
       const list = Array.isArray(result.data?.ratings) ? result.data.ratings : [];
       for (const entry of list) {
         const id = Number(entry?.id);
-        const rating = Number(entry?.rating);
+        const rating = toNumber(entry?.rating);
         if (!Number.isInteger(id) || !Number.isFinite(rating)) continue;
         out[id] = { value: rating, score: null, votes: null };
         const key = itemKey(kind, id);

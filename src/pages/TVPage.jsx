@@ -84,6 +84,7 @@ import {
   recordSourceSuccess,
 } from "../utils/sourceHealth";
 import { useAutoplay } from "../utils/useAutoplay";
+import { heroEpisode, seasonSummary } from "../utils/seriesHero.mjs";
 import { fetchAniSkipTimings } from "../utils/aniSkip";
 import {
   fetchTVRating,
@@ -1567,9 +1568,9 @@ export default function TVPage({
   }, [downloads, item.id]);
 
   // Prefer AniList metadata for anime when available
-  const displaySeasonCount = useMemo(
-    () => (anilistLoading ? null : seasons.length || d.number_of_seasons || 0),
-    [anilistLoading, seasons, d.number_of_seasons],
+  const { regular: displaySeasonCount, specials } = seasonSummary(
+    seasons,
+    d.number_of_seasons,
   );
   const displayEpisodeCount = useMemo(
     () =>
@@ -1616,6 +1617,28 @@ export default function TVPage({
   // Recomputed only when watched/seasons change, not on every render.
   const seriesKey = `tv_${item.id}`;
   const seriesWatched = !!watched?.[seriesKey];
+  const primaryEpisode = useMemo(
+    () =>
+      heroEpisode({
+        episodes: currentSeasonEpisodes,
+        seriesKey,
+        season: selectedSeason,
+        preferred: selectedEp?.episode_number,
+        watched,
+        progress,
+        restricted,
+        isUnreleased,
+      }),
+    [
+      currentSeasonEpisodes,
+      seriesKey,
+      selectedSeason,
+      selectedEp,
+      watched,
+      progress,
+      restricted,
+    ],
+  );
   const seasonWatchedMap = useMemo(() => {
     const map = {};
     for (const s of seasons) {
@@ -2556,11 +2579,14 @@ export default function TVPage({
                 <h1 className="detail-title">{title}</h1>
                 <div className="detail-facts">
                   {year && <span>{year}</span>}
-                  {displaySeasonCount > 0 && (
+                  {!anilistLoading && displaySeasonCount > 0 && (
                     <span>{t("tv.seasonCount", { count: displaySeasonCount })}</span>
                   )}
                   {displayEpisodeCount > 0 && (
                     <span>{t("tv.episodeCount", { count: displayEpisodeCount })}</span>
+                  )}
+                  {!anilistLoading && specials > 0 && (
+                    <span>{t("tv.specialCount", { count: specials })}</span>
                   )}
                   {d.original_language && (
                     <span>{d.original_language.toUpperCase()}</span>
@@ -2596,22 +2622,37 @@ export default function TVPage({
                   )}
                 </div>
                 <div className="detail-actions">
-                  <button
-                    className="btn btn-primary"
-                    onClick={() => setShowSeasonDownload(true)}
-                    disabled={!currentSeasonEpisodes.length}
-                    title={t("seasonDownload.title")}
-                  >
-                    <DownloadIcon />{" "}
-                    {selectedSeason === 0
-                      ? t("tv.episodes.downloadSpecials", {
-                          defaultValue: "Download Specials",
-                        })
-                      : t("tv.episodes.downloadSeasonNumber", {
-                          number: selectedSeason,
-                          defaultValue: "Download Season {{number}}",
-                        })}
-                  </button>
+                  {!playing && !loadingSeason && primaryEpisode && (
+                    <button
+                      className="btn btn-primary"
+                      onClick={() => playEpisode(primaryEpisode.episode)}
+                    >
+                      <PlayIcon />{" "}
+                      {t(primaryEpisode.resume ? "continue.resume" : "movie.play")}{" "}
+                      {t("library.lastEpisode", {
+                        season: selectedSeason,
+                        episode: primaryEpisode.episode.episode_number,
+                      })}
+                    </button>
+                  )}
+                  {!primaryEpisode && (
+                    <button
+                      className="btn btn-primary"
+                      onClick={() => setShowSeasonDownload(true)}
+                      disabled={!currentSeasonEpisodes.length}
+                      title={t("seasonDownload.title")}
+                    >
+                      <DownloadIcon />{" "}
+                      {selectedSeason === 0
+                        ? t("tv.episodes.downloadSpecials", {
+                            defaultValue: "Download Specials",
+                          })
+                        : t("tv.episodes.downloadSeasonNumber", {
+                            number: selectedSeason,
+                            defaultValue: "Download Season {{number}}",
+                          })}
+                    </button>
+                  )}
                   {trailerKey &&
                     (restricted ? (
                       <button

@@ -13,6 +13,7 @@ import { useRatings, getRatingForItem } from "../utils/useRatings";
 import { useMdblistRatings } from "../utils/mdblist";
 import { isRestricted } from "../utils/ageRating";
 import { useHomeRow } from "../utils/useHomeRows";
+import { viewAllCategory } from "../utils/rowCategory.mjs";
 import PosterGenres from "./PosterGenres";
 
 /**
@@ -51,6 +52,7 @@ export default function HomeRow({
   onToggleSave,
   isSaved,
   onSelect,
+  onOpenCategory,
   viewMode,
   rowFilterSets,
   hideWatchedMode,
@@ -113,6 +115,13 @@ export default function HomeRow({
   }, [ratingsMap, ageLimitSetting]);
 
   const title = row.labelKey ? t(row.labelKey, row.label) : row.label;
+
+  // "View all" opens the row as a full Discover page. Continue Watching is a
+  // personal strip and Top 10 is already the whole list, so neither gets one.
+  const viewAll = useMemo(() => {
+    const category = viewAllCategory(row, { title, items });
+    return category && onOpenCategory ? () => onOpenCategory(category) : null;
+  }, [onOpenCategory, row, title, items]);
 
   const renderCard = (item) => {
     const type = item.media_type === "tv" ? "tv" : "movie";
@@ -230,6 +239,7 @@ export default function HomeRow({
         onSelect={onSelect}
         ratingsMap={enrichedRatings}
         imdbRatings={mdblistRatings}
+        onViewAll={viewAll}
       />
     );
   }
@@ -241,6 +251,7 @@ export default function HomeRow({
         items={items}
         renderItem={renderCard}
         loading={loading && items.length === 0}
+        onViewAll={viewAll}
       />
       {errorNote}
     </>

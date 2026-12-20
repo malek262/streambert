@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { toNumber } from "../utils/mdblistEntry.mjs";
 import RatingSourceIcon, { MdblistIcon, ImdbIcon, TmdbIcon } from "./BrandIcons";
 
 // Raw MDBList scales: imdb 0–10, metacritic 0–100, trakt 0–100, tomatoes %,
@@ -19,7 +20,7 @@ const SOURCES = [
 ];
 
 const formatVotes = (votes) => {
-  const n = Number(votes);
+  const n = toNumber(votes);
   if (!Number.isFinite(n)) return null;
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
@@ -29,14 +30,10 @@ const formatVotes = (votes) => {
 // The value in the source's own scale. The raw value is authoritative; the
 // normalised 0–100 score is only a fallback, mapped back onto the raw scale.
 const formatValue = (source, rating) => {
-  const raw = Number(rating?.value);
-  const score = Number(rating?.score);
-  const value = Number.isFinite(raw)
-    ? raw
-    : Number.isFinite(score)
-      ? (score / 100) * source.max
-      : null;
-  if (value == null || !Number.isFinite(value)) return null;
+  const raw = toNumber(rating?.value);
+  const score = toNumber(rating?.score);
+  const value = raw ?? (score == null ? null : (score / 100) * source.max);
+  if (value == null) return null;
   const clamped = Math.min(Math.max(value, 0), source.max);
   if (source.unit) return `${Math.round(clamped)}${source.unit}`;
   if (source.max === 100 && !source.scale) return String(Math.round(clamped));
@@ -47,8 +44,8 @@ const formatValue = (source, rating) => {
 
 /** Source a headline rating would come from, or null when there is none. */
 export function primaryRatingSource(ratings) {
-  if (Number.isFinite(Number(ratings?.imdb?.value))) return "imdb";
-  if (Number.isFinite(Number(ratings?.tmdb?.value))) return "tmdb";
+  if (toNumber(ratings?.imdb?.value) != null) return "imdb";
+  if (toNumber(ratings?.tmdb?.value) != null) return "tmdb";
   return null;
 }
 
@@ -56,7 +53,7 @@ export function primaryRatingSource(ratings) {
 export function PrimaryRating({ ratings, fallback = null }) {
   const { t } = useTranslation();
   const source = primaryRatingSource(ratings);
-  const value = source ? Number(ratings[source].value) : Number(fallback);
+  const value = toNumber(source ? ratings[source].value : fallback);
   if (!Number.isFinite(value)) return null;
   const votes = source ? formatVotes(ratings[source].votes) : null;
   const tooltip = [
@@ -102,7 +99,7 @@ export function RatingChips({ ratings, exclude = null, limit = null, score = nul
     });
   }
 
-  const mdblistScore = Number(score);
+  const mdblistScore = toNumber(score);
   if (exclude !== "mdblist" && Number.isFinite(mdblistScore)) {
     chips.push({
       key: "mdblist",

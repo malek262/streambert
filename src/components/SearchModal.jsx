@@ -51,6 +51,7 @@ export default function SearchModal({
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
+  const term = query.trim();
   const [results, setResults] = useState([]);
   const [people, setPeople] = useState([]);
   const [page, setPage] = useState(1);
@@ -66,21 +67,22 @@ export default function SearchModal({
   }, []);
 
   useEffect(() => {
-    if (!query.trim()) {
+    setError(null);
+    setLoading(Boolean(term) && !offline);
+    if (page === 1 || !term || offline) {
       setResults([]);
       setPeople([]);
-      setPage(1);
       setTotalPages(1);
-      setError(null);
+    }
+    if (!term || offline) {
+      setPage(1);
       return;
     }
     let mounted = true;
     const timer = setTimeout(async () => {
-      setLoading(true);
-      setError(null);
       try {
         const data = await tmdbFetch(
-          `/search/multi?query=${encodeURIComponent(query)}&page=${page}`,
+          `/search/multi?query=${encodeURIComponent(term)}&page=${page}`,
           apiKey,
         );
         if (!mounted) return;
@@ -93,7 +95,7 @@ export default function SearchModal({
           all.filter((item) => item.media_type !== "person").length <
             IMDB_REACH_THRESHOLD
         ) {
-          extra = await fetchImdbReach(query, apiKey);
+          extra = await fetchImdbReach(term, apiKey);
           if (!mounted) return;
         }
         const items = extra.length ? [...all, ...extra] : all;
@@ -131,7 +133,7 @@ export default function SearchModal({
       mounted = false;
       clearTimeout(timer);
     };
-  }, [query, apiKey, page]);
+  }, [term, apiKey, page, offline]);
 
   const addToHistory = useCallback((term) => {
     const trimmed = term.trim();
@@ -189,13 +191,13 @@ export default function SearchModal({
     inputRef.current?.focus();
   }, []);
 
-  const showHistory = !query && history.length > 0;
+  const showHistory = !term && history.length > 0;
   // Watched titles are dropped from search results too, so a finished movie
   // does not come back as a "new" result.
   const visibleResults = filterRowItems(results, rowFilterSets, hideWatchedMode);
   const mediaRows = visibleResults.slice(0, page * PAGE_SIZE);
   const personRows = people.slice(0, 8);
-  const rowCount = mediaRows.length + personRows.length;
+  const rowCount = loading ? 0 : mediaRows.length + personRows.length;
   const [active, setActive] = useState(-1);
   const rowRefs = useRef([]);
 
@@ -301,7 +303,8 @@ export default function SearchModal({
 
           {!loading &&
             !error &&
-            query &&
+            term &&
+            !offline &&
             visibleResults.length === 0 &&
             people.length === 0 && (
               <div className="search-empty">{t("search.noResults", { query })}</div>
@@ -399,7 +402,7 @@ export default function SearchModal({
             </>
           )}
 
-          {!loading && query && page < totalPages && (
+          {!loading && term && page < totalPages && (
             <button
               className="btn btn-ghost search-load-more"
               onClick={() => setPage((current) => current + 1)}
@@ -438,7 +441,7 @@ export default function SearchModal({
             </div>
           )}
 
-          {!query && history.length === 0 && (
+          {!term && history.length === 0 && (
             <div className="search-hint">
               <Trans i18nKey="search.hint" components={{ kbd: <kbd /> }} />
             </div>
@@ -447,7 +450,7 @@ export default function SearchModal({
 
         <div className="search-footer">
           <span className="search-footer__keys">{t("search.keys")}</span>
-          {query && !loading && !error && (
+          {term && !offline && !loading && !error && (
             <span className="search-footer__count">
               {t("search.resultCount", { count: rowCount })}
             </span>

@@ -290,18 +290,15 @@ export default function LibraryPage({
     const latest = group.entries[0];
     const isSeries = group.media_type === "tv";
     const meta = [
-      group.year,
-      isSeries ? t("common.series") : t("common.movie"),
+      isSeries && latest.season != null && latest.episode != null
+        ? t("library.lastEpisode", { season: latest.season, episode: latest.episode })
+        : group.year,
       isSeries
         ? t("library.episodesWatchedShort", {
             count: group.episodeCount,
             defaultValue: "{{count}} ep watched",
           })
-        : null,
-      isSeries && latest.season != null && latest.episode != null
-        ? t("library.lastEpisode", { season: latest.season, episode: latest.episode })
-        : null,
-      relative(group.lastWatchedAt),
+        : t("common.movie"),
     ]
       .filter(Boolean)
       .join(" · ");
@@ -333,6 +330,7 @@ export default function LibraryPage({
           episodeName: latest.episodeName,
         }}
         meta={meta}
+        historyTime={relative(group.lastWatchedAt)}
         progress={progress[progressKeyOf(latest)] || 0}
         watched={watched}
         onMarkWatched={onMarkWatched}

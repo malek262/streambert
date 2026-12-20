@@ -889,13 +889,6 @@ export default function DiscoverPage({
   if (!isList && keyLoaded && applied.backend === "mdblist" && !hasKey) {
     notices.push(t("discover.builder.mdblistKeyMissing"));
   }
-  const sourceName = category.kind?.startsWith("imdb")
-    ? "IMDb"
-    : applied.backend === "mdblist"
-      ? "MDBList"
-      : hasKey
-        ? "TMDB + MDBList"
-        : "TMDB";
 
   const availableFilters = isList
     ? LIST_FILTER_KEYS
@@ -944,16 +937,11 @@ export default function DiscoverPage({
         </button>
         <div>
           <h1 className="discover-title">{title}</h1>
-          <div className="discover-subtitle">
-            {sourceName} ·{" "}
-            {t(
-              isList
-                ? "discover.scopeList"
-                : shelf || catalogSortField || mode === "search"
-                  ? "discover.scopeLoaded"
-                  : "discover.scopeCatalog",
-            )}
-          </div>
+          {(isList || shelf || catalogSortField || mode === "search") && (
+            <div className="discover-subtitle">
+              {t(isList ? "discover.scopeList" : "discover.scopeLoaded")}
+            </div>
+          )}
         </div>
       </div>
 

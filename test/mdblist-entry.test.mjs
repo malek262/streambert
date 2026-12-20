@@ -107,11 +107,28 @@ test("the genre vocabulary is ordered by how often it appears", () => {
 });
 
 test("ratings without a value are dropped", () => {
+  assert.deepEqual(normalizeEntryRatings([{ source: "imdb", value: " ", score: 83 }]), {
+    imdb: { value: 8.3, score: 83, votes: null },
+  });
   assert.equal(normalizeEntryRatings([{ source: "imdb", value: null, score: null }]), null);
   assert.equal(normalizeEntryRatings(null), null);
   assert.deepEqual(normalizeEntryRatings([{ source: "imdb", value: 7 }]), {
     imdb: { value: 7, score: null, votes: null },
   });
+});
+
+test("blank ratings stay missing while a real zero and a fallback score survive", () => {
+  assert.deepEqual(
+    normalizeEntryRatings([
+      { source: "imdb", value: " ", score: "" },
+      { source: "tomatoes", value: 0, votes: "  " },
+      { source: "trakt", value: "  ", score: 87 },
+    ]),
+    {
+      tomatoes: { value: 0, score: null, votes: null },
+      trakt: { value: null, score: 87, votes: null },
+    },
+  );
 });
 
 test("a release date is only invented from the year when none is given", () => {

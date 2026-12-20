@@ -280,6 +280,8 @@
 
 /* ── Search dialog ───────────────────────────────────────────────────────── */
 .search-box .search-result-meta {
+  color: var(--text2);
+  font-size: var(--fs-label);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -294,8 +296,8 @@
 
 /* The media type is muted text in the meta line, never a badge. */
 .search-box .search-result-kind {
-  color: var(--text3);
-  font-size: var(--fs-micro);
+  color: var(--text2);
+  font-size: 12px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }

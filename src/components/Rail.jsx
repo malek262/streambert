@@ -27,7 +27,7 @@ export default function Rail({ children, className = "", label }) {
     if (!track) return;
     // Fit whole posters across the viewport, including the rank's left margin.
     const first = track.firstElementChild;
-    if (first?.matches(".rank-card, .card, .cw-card")) {
+    if (first?.matches(".rank-card, .card, .cw-card, .collection-card")) {
       const style = getComputedStyle(track);
       const gap = parseFloat(style.columnGap) || 0;
       const width =

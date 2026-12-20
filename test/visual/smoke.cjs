@@ -95,6 +95,9 @@ async function verifyControls() {
     };
     ranks.forEach((card, index) => {
       const num = card.querySelector('.rank-card__num');
+      const label = num.getBoundingClientRect();
+      const art = card.querySelector('.rank-card__poster').getBoundingClientRect();
+      if (label.left < card.getBoundingClientRect().left - 1 || label.right > art.left) throw new Error('Rank outside its gutter: ' + (index + 1));
       if (num.textContent.trim() !== String(index + 1)) throw new Error('Rank is not a plain number');
       if (getComputedStyle(num, '::after').content !== 'none') throw new Error('Rank underline is still drawn');
       if (card.classList.contains('rank-card--top')) throw new Error('A rank is marked as permanently top');
@@ -157,12 +160,25 @@ async function verifyControls() {
     await frame();
     const card = actions[1].closest('.card');
     if (!card.querySelector('.watched-mark')) throw new Error('Series check missing');
-    if (card.querySelector('.card-watched-badge').getBoundingClientRect().right >= actions[1].getBoundingClientRect().left) throw new Error('Check obscures actions');
+    const trigger = actions[1].getBoundingClientRect();
+    const check = card.querySelector('.card-watched-badge').getBoundingClientRect();
+    if (check.left < trigger.right && trigger.left < check.right) throw new Error('Check obscures actions');
     await open(1);
     document.body.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, pointerType:'mouse'}));
     await new Promise(resolve => setTimeout(resolve, 300));
     if (document.querySelector('.card-actions')) throw new Error('Menu stuck after pointer exit');
     await open(2);
+    // A network wordmark sits on the page background; a production company
+    // keeps its light plate because many of those logos are dark ink.
+    const host = document.createElement('div');
+    host.className = 'detail-page';
+    host.innerHTML = '<div class="provider-row provider-row--network"><span class="brand-mark"><img alt=""></span></div>' +
+      '<div class="provider-row provider-row--production"><span class="brand-mark"><img alt=""></span></div>';
+    document.querySelector('.main').appendChild(host);
+    const clear = 'rgba(0, 0, 0, 0)';
+    if (getComputedStyle(host.querySelector('.provider-row--network .brand-mark')).backgroundColor !== clear) throw new Error('Network logo has a plate');
+    if (getComputedStyle(host.querySelector('.provider-row--production .brand-mark')).backgroundColor === clear) throw new Error('Production plate is missing');
+    host.remove();
   })()`);
   fs.writeFileSync(
     "screenshots/discovery/Shelves.png",
