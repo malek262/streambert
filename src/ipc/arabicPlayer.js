@@ -28,7 +28,6 @@ let _latestToken = crypto.randomBytes(18).toString("hex");
 // IP-bound on FaselHD's CDN). When the origin rejects the media request the
 // renderer re-resolves instead of leaving a dead player on screen.
 let _onExpired = null;
-let _lastExpiredUrl = null;
 
 function setExpiredHandler(handler) {
   _onExpired = typeof handler === "function" ? handler : null;
@@ -110,7 +109,14 @@ function toWebVtt(text) {
   );
 }
 
-async function proxyRequest(target, req, res, config, hops = 0) {
+async function proxyRequest(
+  target,
+  req,
+  res,
+  config,
+  hops = 0,
+  isSubtitle = config.subtitleUrls?.has(target) === true,
+) {
   let targetUrl;
   try {
     targetUrl = config.allowPrivate
@@ -124,7 +130,6 @@ async function proxyRequest(target, req, res, config, hops = 0) {
 
   // A subtitle is not the stream: it lives on another host, it is small, and it
   // must never carry the stream's headers or trigger the expiry handler.
-  const isSubtitle = config.subtitleUrls?.has(target) === true;
   const lib = targetUrl.protocol === "https:" ? https : http;
   const headers = isSubtitle
     ? { "User-Agent": USER_AGENT, Accept: "*/*", "Accept-Encoding": "identity" }
@@ -168,19 +173,20 @@ async function proxyRequest(target, req, res, config, hops = 0) {
             res,
             config,
             hops + 1,
+            isSubtitle,
           );
           return;
         }
       }
 
-      if (!isSubtitle && (status === 401 || status === 403) && hops === 0 && _onExpired) {
-        if (_lastExpiredUrl !== target) {
-          _lastExpiredUrl = target;
-          try {
-            _onExpired({ url: target });
-          } catch {
-            // notification is best-effort
-          }
+      // Multiple segments can fail together. Notify once for this player, even
+      // if the rejection came from the final CDN after a redirect.
+      if (!isSubtitle && (status === 401 || status === 403) && !config.expired && _onExpired) {
+        config.expired = true;
+        try {
+          _onExpired({ token: config.token });
+        } catch {
+          // notification is best-effort
         }
       }
 

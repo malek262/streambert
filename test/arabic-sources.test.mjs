@@ -926,6 +926,43 @@ test("candidates cached from another episode are dropped when they lead nowhere"
 
 // ── FaselHD ─────────────────────────────────────────────────────────────────
 
+test("FaselHD retries an empty search and refreshes stale hits, but never reuses a player link", async () => {
+  const base = "https://web121012x.faselhdx.life";
+  let listing = null;
+  let searches = 0;
+  let players = 0;
+  const http = stubHttp((url) => {
+    if (url.endsWith("/admin-ajax.php")) {
+      searches++;
+      return {
+        body: listing
+          ? `<a href="${base}/seasons/${listing}"><img alt="مسلسل Tulsa King"></a>`
+          : "",
+      };
+    }
+    if (url.includes("/seasons/")) {
+      if (!url.endsWith(listing)) return { body: "" };
+      return { body: `<a href="${base}/episodes/مسلسل-tulsa-king-الموسم-الرابع-الحلقة-3">الحلقة 3</a>` };
+    }
+    if (url.includes("/episodes/")) {
+      return { body: `<iframe src="${base}/video_player?player_token=ABC${++players}"></iframe>` };
+    }
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(base) });
+  const resolve = () => layer.resolveArabicSource({
+    sourceId: "faselhd", type: "tv", title: "Tulsa King", season: 4, episode: 3,
+  });
+  assert.equal((await resolve()).ok, false);
+  listing = "old";
+  assert.equal((await resolve()).url, `${base}/video_player?player_token=ABC1`);
+  const before = searches;
+  assert.equal((await resolve()).url, `${base}/video_player?player_token=ABC2`);
+  assert.equal(searches, before);
+  listing = "new";
+  assert.equal((await resolve()).url, `${base}/video_player?player_token=ABC3`);
+  assert.ok(searches > before);
+});
+
 test("FaselHD warms the session, throttles a 429 and uses the direct episode links", async () => {
   const base = "https://web121012x.faselhdx.life";
   let warmed = false;

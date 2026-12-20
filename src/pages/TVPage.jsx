@@ -131,7 +131,8 @@ import {
   parseQualitySignal,
   samePlaybackLocation,
 } from "../utils/embedwaveSelection.mjs";
-import { resolveSourceFlow, resolveWebviewStream } from "../utils/arabicSourceFlow";
+import { resolveSourceFlow } from "../utils/arabicSourceFlow";
+import { usePlaybackRecovery } from "../utils/usePlaybackRecovery";
 
 // ── Partial-circle progress icon (cached per pct tier) ───────────────────────
 // Uses a single SVG arc. Three instances (25/50/75)
@@ -399,10 +400,6 @@ export default function TVPage({
   const [m3u8Url, setM3u8Url] = useState(null);
   // The headers the resolved stream needs; a download without them is refused.
   const streamHeadersRef = useRef({ url: null, headers: {} });
-  // The servers one FaselHD page offers, and the one being tried.
-  const webviewServersRef = useRef([]);
-  const webviewServerRef = useRef(0);
-  const webviewRetriedRef = useRef(false);
   const [interceptedSubs, setInterceptedSubs] = useState([]);
   const [playerSource, setPlayerSource] = useState(
     () => storage.get("playerSource") || NON_ANIME_DEFAULT_SOURCE,
@@ -461,10 +458,7 @@ export default function TVPage({
   // Title-resolved sources: disambiguation candidates + the title actually matched
   const [sourcePicker, setSourcePicker] = useState(null);
   const [matchedSource, setMatchedSource] = useState(null);
-  const [pickNonce, setPickNonce] = useState(0);
   const pickedCandidateRef = useRef(null);
-  const pendingWebviewHookRef = useRef(false);
-  const expiredRetriesRef = useRef(0);
   // Native EmbedWave: the provider catalog as it fills in, and its picker
   const [embedwaveProviders, setEmbedwaveProviders] = useState([]);
   const [embedwavePickerOpen, setEmbedwavePickerOpen] = useState(false);
@@ -498,7 +492,6 @@ export default function TVPage({
     setResolveError(null);
     setSourcePicker(null);
     setMatchedSource(null);
-    pendingWebviewHookRef.current = false;
   }, []);
   const [anilistData, setAnilistData] = useState(null);
   const [anilistSeasons, setAnilistSeasons] = useState(null); // [{seasonNum, title, episodes, year}]
@@ -747,20 +740,10 @@ export default function TVPage({
 
   // Reset m3u8 URL, subtitle URL and source menu whenever the series, episode, or source changes
   useEffect(() => {
-    setM3u8Url(null);
-    setInterceptedSubs([]);
+    resetPlayerState();
     setShowSourceMenu(false);
     setShowSubMenu(false);
-    resolvedPlayerUrlRef.current = null;
-    setResolvedPlayerUrl(null);
-    resolvingUrlRef.current = false;
-    setResolvingUrl(false);
-    setResolveError(null);
-    setSourcePicker(null);
-    setMatchedSource(null);
     pickedCandidateRef.current = null;
-    pendingWebviewHookRef.current = false;
-    expiredRetriesRef.current = 0;
     resolveEpochRef.current += 1;
     embedwaveRequestIdRef.current = null;
     embedwaveQualitiesRef.current = null;
@@ -768,7 +751,14 @@ export default function TVPage({
     setEmbedwavePending(null);
     setEmbedwavePickerOpen(false);
     setWebviewLoading(true); // instantly blank the player on every source/episode switch
-  }, [item.id, selectedEp?.episode_number, selectedSeason, playerSource, dubMode]);
+  }, [
+    item.id,
+    selectedEp?.episode_number,
+    selectedSeason,
+    playerSource,
+    dubMode,
+    resetPlayerState,
+  ]);
 
   // Fetch AniList metadata + auto-set anime source
   useEffect(() => {
@@ -820,6 +810,26 @@ export default function TVPage({
     }
   }, [playerSource]);
 
+  const currentProgressKey = selectedEp
+    ? `tv_${item.id}_s${selectedSeason}e${selectedEp.episode_number}`
+    : null;
+  const { pickNonce, setPickNonce, openWebview, retryPlayback } = usePlaybackRecovery({
+    playing,
+    playerSource,
+    progressKey: currentProgressKey,
+    dubMode,
+    webviewRef,
+    resolvedPlayerUrl,
+    resolvedPlayerUrlRef,
+    setResolvedPlayerUrl,
+    resetPlayerState,
+    setWebviewLoading,
+    setUnhealthyHost,
+    setResolveError,
+    streamHeadersRef,
+    setM3u8Url,
+  });
+
   // Resolve an async source: HiAnime, or a title-resolved provider (Arabic
   // tier, or the native EmbedWave resolver)
   useEffect(() => {
@@ -847,8 +857,7 @@ export default function TVPage({
       setEmbedwaveCurrent(null);
       setEmbedwavePending(null);
     }
-    const progressKey = `tv_${item.id}_s${selectedSeason}e${epNum}`;
-    const startTime = storage.get("dlTime_" + progressKey) || 0;
+    const startTime = storage.get("dlTime_" + currentProgressKey) || 0;
     let mounted = true;
 
     const stillCurrent = () => mounted && resolveEpochRef.current === epoch;
@@ -921,18 +930,11 @@ export default function TVPage({
             fail(res.error);
             return;
           }
-          pickedCandidateRef.current = null;
           setMatchedSource(
             res.matched ? { ...res.matched, source: playerSource } : null,
           );
           if (res.kind === "webview") {
-            // FaselHD: load its obfuscated player page, then read the JW config
-            pendingWebviewHookRef.current = true;
-            webviewServersRef.current = res.servers?.length ? res.servers : [res.url];
-            webviewServerRef.current = 0;
-            webviewRetriedRef.current = false;
-            resolvedPlayerUrlRef.current = res.url;
-            setResolvedPlayerUrl(res.url);
+            openWebview(res);
             return;
           }
           resolvedPlayerUrlRef.current = res.playerUrl;
@@ -1004,7 +1006,7 @@ export default function TVPage({
         embedwaveRequestIdRef.current = null;
       }
     };
-  }, [playing, selectedEp, playerSource, selectedSeason, dubMode, pickNonce]);
+  }, [playing, currentProgressKey, playerSource, dubMode, pickNonce, openWebview]);
 
   // The native EmbedWave resolver paints its provider list as answers arrive
   useEffect(() => {
@@ -1030,102 +1032,14 @@ export default function TVPage({
     };
   }, [playing, playerSource, selectedSeason, selectedEp?.episode_number]);
 
-  // Stream tokens expire (24 h / ~6 h / IP-bound): when the origin starts
-  // rejecting the media request, resolve again instead of leaving a dead player.
-  useEffect(() => {
-    if (!playing || !sourceIsTitleResolved(playerSource)) return;
-    // Native EmbedWave owns a local player that already offers a retry, and the
-    // viewer can pick another server. Silently re-sweeping here would switch
-    // streams behind their back, so only the Arabic flow refreshes itself.
-    if (sourceResolver(playerSource) === "embedwave") return;
-    const off = window.electron?.onArabicStreamExpired?.(() => {
-      if (expiredRetriesRef.current >= 2) return;
-      expiredRetriesRef.current += 1;
-      resolvedPlayerUrlRef.current = null;
-      setResolvedPlayerUrl(null);
-      resolvingUrlRef.current = false;
-      setResolvingUrl(false);
-      setResolveError(null);
-      setPickNonce((n) => n + 1);
-    });
-    return () => {
-      if (typeof off === "function") off();
-    };
-  }, [playing, playerSource]);
-
-  // FaselHD: read the JW Player config out of the loaded player page and hand
-  // the stream to the app's own player. If the config cannot be read the
-  // provider's own player simply stays on screen.
-  useEffect(() => {
-    if (!playing || !selectedEp || !pendingWebviewHookRef.current) return;
-    const wv = webviewRef.current;
-    if (!wv) return;
-    let cancelled = false;
-    const progressKey = `tv_${item.id}_s${selectedSeason}e${selectedEp.episode_number}`;
-    const timer = setTimeout(async () => {
-      const res = await resolveWebviewStream(wv, {
-        startTime: storage.get("dlTime_" + progressKey) || 0,
-      });
-      if (cancelled) return;
-      pendingWebviewHookRef.current = false;
-      if (res.ok) {
-        resolvedPlayerUrlRef.current = res.playerUrl;
-        setResolvedPlayerUrl(res.playerUrl);
-        if (res.streamUrl) {
-          streamHeadersRef.current = {
-            url: res.streamUrl,
-            headers: res.headers || {},
-            followRedirects: res.followRedirects !== false,
-          };
-          setM3u8Url(res.streamUrl);
-        }
-        return;
-      }
-      // An expired token usually means the page came from the site's cache:
-      // one fresh resolve replaces it. Only then does the next server take over.
-      if (res.error === "token-expired" && !webviewRetriedRef.current) {
-        webviewRetriedRef.current = true;
-        resolvedPlayerUrlRef.current = null;
-        setResolvedPlayerUrl(null);
-        resolvingUrlRef.current = false;
-        setResolvingUrl(false);
-        setResolveError(null);
-        setPickNonce((n) => n + 1);
-        return;
-      }
-      // This server cannot play (its token expired, or it has no readable
-      // config): the page's next server takes over.
-      const next = webviewServersRef.current[webviewServerRef.current + 1];
-      if (next) {
-        webviewServerRef.current += 1;
-        pendingWebviewHookRef.current = true;
-        resolvedPlayerUrlRef.current = next;
-        setResolvedPlayerUrl(next);
-        return;
-      }
-      setResolveError(
-        res.error === "token-expired"
-          ? t("tv.errors.tokenExpired")
-          : t("tv.errors.webviewNoStream"),
-      );
-    }, 1500);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [playing, selectedEp, resolvedPlayerUrl, playerSource, selectedSeason]);
-
   // The user picked one of the ambiguous titles: resolve again from that item
-  const handlePickCandidate = useCallback((candidate) => {
-    pickedCandidateRef.current = candidate;
-    setSourcePicker(null);
-    resolvedPlayerUrlRef.current = null;
-    setResolvedPlayerUrl(null);
-    resolvingUrlRef.current = false;
-    setResolvingUrl(false);
-    setResolveError(null);
-    setPickNonce((n) => n + 1);
-  }, []);
+  const handlePickCandidate = useCallback(
+    (candidate) => {
+      pickedCandidateRef.current = candidate;
+      retryPlayback();
+    },
+    [retryPlayback],
+  );
 
   // Providers that expose several audio tracks open on the title's original
   // language, so a Korean drama does not start on an English dub.
@@ -1709,10 +1623,6 @@ export default function TVPage({
     [seasons, selectedSeason, currentSeasonEpisodes, item.id, onMarkUnwatched],
   );
 
-  const currentProgressKey = selectedEp
-    ? `tv_${item.id}_s${selectedSeason}e${selectedEp.episode_number}`
-    : null;
-
   // Resume where the user stopped, and skip ±90 s, on every embed provider.
   // The app's own overlay (resume toast, ±90 s) follows the pointer: it appears
   // on mouse movement and hides again after a short idle, so it never sits on
@@ -1856,17 +1766,13 @@ export default function TVPage({
     };
     const onFail = (event) => {
       // Sub-frame and cancelled navigations say nothing about the provider.
-      if (event?.isMainFrame === false || event?.errorCode === -3) {
-        done();
-        return;
-      }
+      if (event?.isMainFrame === false || event?.errorCode === -3) return;
       // The local player page is ours; if it genuinely fails to load, show the
       // error instead of leaving a black rectangle, and do not blame the
       // provider for it.
-      if (
-        sourceResolver(playerSource) === "embedwave" &&
-        isLocalPlaybackUrl(resolvedPlayerUrlRef.current)
-      ) {
+      if (isLocalPlaybackUrl(resolvedPlayerUrlRef.current)) {
+        if (event?.validatedURL && event.validatedURL !== resolvedPlayerUrlRef.current)
+          return;
         setResolveError(event?.errorDescription || `ERR ${event?.errorCode ?? "?"}`);
         done();
         return;
@@ -1952,7 +1858,7 @@ export default function TVPage({
     return () => {
       cancelled = true;
     };
-  }, [playing, isAsync, playerDirectUrl, playerSource, hostOverride, t]);
+  }, [playing, isAsync, playerDirectUrl, playerSource, hostOverride, pickNonce, t]);
 
   // ── AniSkip: fetch timings when episode changes ───────────────────────────
   useEffect(() => {
@@ -2284,13 +2190,12 @@ export default function TVPage({
 
   const playEpisode = useCallback(
     (ep) => {
-      setM3u8Url(null);
-      setInterceptedSubs([]);
-      resolvedPlayerUrlRef.current = null;
-      setResolvedPlayerUrl(null);
-      resolvingUrlRef.current = false;
-      setResolvingUrl(false);
-      setResolveError(null);
+      // Re-selecting the same episode won't change the resolver's key.
+      if (ep.episode_number === selectedEp?.episode_number) {
+        if (isAsync || unhealthyHost) retryPlayback();
+      } else {
+        resetPlayerState();
+      }
       setSelectedEp(ep);
       setPlaying(true);
       onHistory({
@@ -2300,9 +2205,17 @@ export default function TVPage({
         episode: ep.episode_number,
         episodeName: ep.name,
       });
-      // d and selectedSeason are stable within a season view; onHistory is useCallback in App
     },
-    [d, selectedSeason, onHistory],
+    [
+      d,
+      selectedSeason,
+      selectedEp?.episode_number,
+      isAsync,
+      unhealthyHost,
+      retryPlayback,
+      resetPlayerState,
+      onHistory,
+    ],
   );
 
   // "Watch Now" in the hero opens this page with `autoplay`: start the episode
@@ -2510,6 +2423,10 @@ export default function TVPage({
     (selectedSeason === 0
       ? t("tv.episodes.specials")
       : t("tv.episodes.season", { number: selectedSeason }));
+  const stickySeason =
+    playing && selectedEp
+      ? `${activeSeasonName} · E${selectedEp.episode_number}`
+      : activeSeasonName;
 
   // A card action can ask for an episode that is not the one on screen: the
   // modal then resolves that stream itself instead of reusing the played one.
@@ -2545,8 +2462,8 @@ export default function TVPage({
             <div className="detail-sticky__title" title={title}>
               {title}
             </div>
-            <div className="detail-sticky__season" title={activeSeasonName}>
-              {activeSeasonName}
+            <div className="detail-sticky__season" title={stickySeason}>
+              {stickySeason}
             </div>
           </div>
           <div className="detail-hero" ref={heroRef}>
@@ -2851,18 +2768,18 @@ export default function TVPage({
                   >
                     <span style={{ fontSize: 28 }}>⚠️</span>
                     <span style={{ fontSize: 14, color: "var(--text2)" }}>
-                      {unhealthyHost
-                        ? t("sources.unavailable")
-                        : sourceIsTitleResolved(playerSource)
-                          ? t("tv.errors.notFoundOnSource")
-                          : t("tv.errors.episodeNotFound")}
+                      {unhealthyHost ? t("sources.unavailable") : t("playerPage.error")}
                     </span>
                     <span style={{ fontSize: 12, color: "var(--text3)" }}>
                       {resolveError}
                     </span>
-                    <span style={{ fontSize: 12, color: "var(--text3)" }}>
-                      {t("tv.errors.trySourceOrDub")}
-                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={retryPlayback}
+                    >
+                      {t("playerPage.retry")}
+                    </button>
                   </div>
                 )}
                 {/* ID conversion failed (sources that need an IMDb / Kinopoisk ID) */}

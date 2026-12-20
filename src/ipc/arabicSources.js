@@ -337,7 +337,7 @@ function createLayer(options = {}) {
       }
     }
     const hits = await searchAll(queries, search, { concurrency, ctx });
-    if (memoOn) poolMemo.set(key, hits);
+    if (memoOn && hits.length) poolMemo.set(key, hits);
     return hits;
   }
 
@@ -362,10 +362,14 @@ function createLayer(options = {}) {
         try {
           // One answer per provider, host and query: the next episode of the
           // same series must not search the site again.
-          const hits =
-            (await remember(searchMemo, `search:${ctx?.sourceId}:${ctx?.base}:${query}`, () =>
-              search(query),
-            )) || [];
+          const key = `search:${ctx?.sourceId}:${ctx?.base}:${query}`;
+          // A stale pool must also refresh the queries that populated it.
+          if (ctx?.usePool === false) searchMemo.remove(key);
+          const hits = (await remember(searchMemo, key, async () => {
+            const results = await search(query);
+            // Empty pages can be temporary. Memo deliberately skips undefined.
+            return results?.length ? results : undefined;
+          })) || [];
           log(`search "${query}" → ${hits.length} hits`);
           out.push(...hits);
         } catch (error) {

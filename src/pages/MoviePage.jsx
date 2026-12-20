@@ -118,7 +118,8 @@ import {
   parseQualitySignal,
   samePlaybackLocation,
 } from "../utils/embedwaveSelection.mjs";
-import { resolveSourceFlow, resolveWebviewStream } from "../utils/arabicSourceFlow";
+import { resolveSourceFlow } from "../utils/arabicSourceFlow";
+import { usePlaybackRecovery } from "../utils/usePlaybackRecovery";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
 import { isFutureDate } from "../utils/dates.mjs";
@@ -158,10 +159,6 @@ export default function MoviePage({
   const [m3u8Url, setM3u8Url] = useState(null);
   // The headers the resolved stream needs; a download without them is refused.
   const streamHeadersRef = useRef({ url: null, headers: {} });
-  // The servers one FaselHD page offers, and the one being tried.
-  const webviewServersRef = useRef([]);
-  const webviewServerRef = useRef(0);
-  const webviewRetriedRef = useRef(false);
   const [interceptedSubs, setInterceptedSubs] = useState([]);
   const [playerSource, setPlayerSource] = useState(
     () => storage.get("playerSource") || NON_ANIME_DEFAULT_SOURCE,
@@ -225,10 +222,7 @@ export default function MoviePage({
   // Title-resolved sources: disambiguation candidates + the title actually matched
   const [sourcePicker, setSourcePicker] = useState(null);
   const [matchedSource, setMatchedSource] = useState(null);
-  const [pickNonce, setPickNonce] = useState(0);
   const pickedCandidateRef = useRef(null);
-  const pendingWebviewHookRef = useRef(false);
-  const expiredRetriesRef = useRef(0);
   // Native EmbedWave: the provider catalog as it fills in, and its picker
   const [embedwaveProviders, setEmbedwaveProviders] = useState([]);
   const [embedwavePickerOpen, setEmbedwavePickerOpen] = useState(false);
@@ -262,7 +256,6 @@ export default function MoviePage({
     setResolveError(null);
     setSourcePicker(null);
     setMatchedSource(null);
-    pendingWebviewHookRef.current = false;
   }, []);
   const [collection, setCollection] = useState(null); // { name, parts }
   // Webview loading overlay
@@ -565,21 +558,11 @@ export default function MoviePage({
 
   // Reset m3u8 URL, subtitle URL and source menu whenever the movie or source changes
   useEffect(() => {
-    setM3u8Url(null);
-    setInterceptedSubs([]);
+    resetPlayerState();
     setShowSourceMenu(false);
     setShowSubMenu(false);
     setAnilistData(null);
-    resolvedPlayerUrlRef.current = null;
-    setResolvedPlayerUrl(null);
-    resolvingUrlRef.current = false;
-    setResolvingUrl(false);
-    setResolveError(null);
-    setSourcePicker(null);
-    setMatchedSource(null);
     pickedCandidateRef.current = null;
-    pendingWebviewHookRef.current = false;
-    expiredRetriesRef.current = 0;
     resolveEpochRef.current += 1;
     embedwaveRequestIdRef.current = null;
     embedwaveQualitiesRef.current = null;
@@ -587,7 +570,7 @@ export default function MoviePage({
     setEmbedwavePending(null);
     setEmbedwavePickerOpen(false);
     setWebviewLoading(true); // instantly blank the player on every source/item switch
-  }, [item.id, playerSource, dubMode]);
+  }, [item.id, playerSource, dubMode, resetPlayerState]);
 
   // Fetch AniList data + auto-set source for anime/non-anime
   useEffect(() => {
@@ -616,6 +599,23 @@ export default function MoviePage({
       mounted = false;
     };
   }, [item.id, isAnime]);
+
+  const { pickNonce, setPickNonce, openWebview, retryPlayback } = usePlaybackRecovery({
+    playing,
+    playerSource,
+    progressKey,
+    dubMode,
+    webviewRef,
+    resolvedPlayerUrl,
+    resolvedPlayerUrlRef,
+    setResolvedPlayerUrl,
+    resetPlayerState,
+    setWebviewLoading,
+    setUnhealthyHost,
+    setResolveError,
+    streamHeadersRef,
+    setM3u8Url,
+  });
 
   // Resolve an async source: HiAnime, or a title-resolved provider (Arabic
   // tier, or the native EmbedWave resolver)
@@ -714,18 +714,11 @@ export default function MoviePage({
             fail(res.error);
             return;
           }
-          pickedCandidateRef.current = null;
           setMatchedSource(
             res.matched ? { ...res.matched, source: playerSource } : null,
           );
           if (res.kind === "webview") {
-            // FaselHD: load its obfuscated player page, then read the JW config
-            pendingWebviewHookRef.current = true;
-            webviewServersRef.current = res.servers?.length ? res.servers : [res.url];
-            webviewServerRef.current = 0;
-            webviewRetriedRef.current = false;
-            resolvedPlayerUrlRef.current = res.url;
-            setResolvedPlayerUrl(res.url);
+            openWebview(res);
             return;
           }
           resolvedPlayerUrlRef.current = res.playerUrl;
@@ -797,7 +790,7 @@ export default function MoviePage({
         embedwaveRequestIdRef.current = null;
       }
     };
-  }, [playing, playerSource, dubMode, pickNonce]);
+  }, [playing, item.id, playerSource, dubMode, pickNonce, openWebview]);
 
   // The native EmbedWave resolver paints its provider list as answers arrive
   useEffect(() => {
@@ -822,101 +815,14 @@ export default function MoviePage({
     };
   }, [playing, playerSource, item.id]);
 
-  // Stream tokens expire (24 h / ~6 h / IP-bound): when the origin starts
-  // rejecting the media request, resolve again instead of leaving a dead player.
-  useEffect(() => {
-    if (!playing || !sourceIsTitleResolved(playerSource)) return;
-    // Native EmbedWave owns a local player that already offers a retry, and the
-    // viewer can pick another server. Silently re-sweeping here would switch
-    // streams behind their back, so only the Arabic flow refreshes itself.
-    if (sourceResolver(playerSource) === "embedwave") return;
-    const off = window.electron?.onArabicStreamExpired?.(() => {
-      if (expiredRetriesRef.current >= 2) return;
-      expiredRetriesRef.current += 1;
-      resolvedPlayerUrlRef.current = null;
-      setResolvedPlayerUrl(null);
-      resolvingUrlRef.current = false;
-      setResolvingUrl(false);
-      setResolveError(null);
-      setPickNonce((n) => n + 1);
-    });
-    return () => {
-      if (typeof off === "function") off();
-    };
-  }, [playing, playerSource]);
-
-  // FaselHD: read the JW Player config out of the loaded player page and hand
-  // the stream to the app's own player. If the config cannot be read the
-  // provider's own player simply stays on screen.
-  useEffect(() => {
-    if (!playing || !pendingWebviewHookRef.current) return;
-    const wv = webviewRef.current;
-    if (!wv) return;
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      const res = await resolveWebviewStream(wv, {
-        startTime: storage.get("dlTime_" + progressKey) || 0,
-      });
-      if (cancelled) return;
-      pendingWebviewHookRef.current = false;
-      if (res.ok) {
-        resolvedPlayerUrlRef.current = res.playerUrl;
-        setResolvedPlayerUrl(res.playerUrl);
-        if (res.streamUrl) {
-          streamHeadersRef.current = {
-            url: res.streamUrl,
-            headers: res.headers || {},
-            followRedirects: res.followRedirects !== false,
-          };
-          setM3u8Url(res.streamUrl);
-        }
-        return;
-      }
-      // An expired token usually means the page came from the site's cache:
-      // one fresh resolve replaces it. Only then does the next server take over.
-      if (res.error === "token-expired" && !webviewRetriedRef.current) {
-        webviewRetriedRef.current = true;
-        resolvedPlayerUrlRef.current = null;
-        setResolvedPlayerUrl(null);
-        resolvingUrlRef.current = false;
-        setResolvingUrl(false);
-        setResolveError(null);
-        setPickNonce((n) => n + 1);
-        return;
-      }
-      // This server cannot play (its token expired, or it has no readable
-      // config): the page's next server takes over.
-      const next = webviewServersRef.current[webviewServerRef.current + 1];
-      if (next) {
-        webviewServerRef.current += 1;
-        pendingWebviewHookRef.current = true;
-        resolvedPlayerUrlRef.current = next;
-        setResolvedPlayerUrl(next);
-        return;
-      }
-      setResolveError(
-        res.error === "token-expired"
-          ? t("tv.errors.tokenExpired")
-          : t("tv.errors.webviewNoStream"),
-      );
-    }, 1500);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [playing, resolvedPlayerUrl, playerSource]);
-
   // The user picked one of the ambiguous titles: resolve again from that item
-  const handlePickCandidate = useCallback((candidate) => {
-    pickedCandidateRef.current = candidate;
-    setSourcePicker(null);
-    resolvedPlayerUrlRef.current = null;
-    setResolvedPlayerUrl(null);
-    resolvingUrlRef.current = false;
-    setResolvingUrl(false);
-    setResolveError(null);
-    setPickNonce((n) => n + 1);
-  }, []);
+  const handlePickCandidate = useCallback(
+    (candidate) => {
+      pickedCandidateRef.current = candidate;
+      retryPlayback();
+    },
+    [retryPlayback],
+  );
 
   // ── Native EmbedWave: server picker ────────────────────────────────────────
   const embedwaveArgs = useCallback(
@@ -1257,17 +1163,13 @@ export default function MoviePage({
     };
     const onFail = (event) => {
       // Sub-frame and cancelled navigations say nothing about the provider.
-      if (event?.isMainFrame === false || event?.errorCode === -3) {
-        done();
-        return;
-      }
+      if (event?.isMainFrame === false || event?.errorCode === -3) return;
       // The local player page is ours; if it genuinely fails to load, show the
       // error instead of leaving a black rectangle, and do not blame the
       // provider for it.
-      if (
-        sourceResolver(playerSource) === "embedwave" &&
-        isLocalPlaybackUrl(resolvedPlayerUrlRef.current)
-      ) {
+      if (isLocalPlaybackUrl(resolvedPlayerUrlRef.current)) {
+        if (event?.validatedURL && event.validatedURL !== resolvedPlayerUrlRef.current)
+          return;
         setResolveError(event?.errorDescription || `ERR ${event?.errorCode ?? "?"}`);
         done();
         return;
@@ -1326,7 +1228,7 @@ export default function MoviePage({
     return () => {
       cancelled = true;
     };
-  }, [playing, playerDirectUrl, playerSource, hostOverride]);
+  }, [playing, playerDirectUrl, playerSource, hostOverride, pickNonce]);
 
   // ── Auto-track progress + auto-watched every 5s ──────────────────────────
   useEffect(() => {
@@ -1969,18 +1871,18 @@ export default function MoviePage({
               >
                 <span style={{ fontSize: 28 }}>⚠️</span>
                 <span style={{ fontSize: 14, color: "var(--text2)" }}>
-                  {unhealthyHost
-                    ? t("sources.unavailable")
-                    : sourceIsTitleResolved(playerSource)
-                      ? t("movie.notFoundOnSource")
-                      : t("movie.notFoundOnHiAnime")}
+                  {unhealthyHost ? t("sources.unavailable") : t("playerPage.error")}
                 </span>
                 <span style={{ fontSize: 12, color: "var(--text3)" }}>
                   {resolveError}
                 </span>
-                <span style={{ fontSize: 12, color: "var(--text3)" }}>
-                  {t("movie.tryDifferentSourceOrDub")}
-                </span>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={retryPlayback}
+                >
+                  {t("playerPage.retry")}
+                </button>
               </div>
             )}
             {/* ID conversion failed (sources that need an IMDb / Kinopoisk ID) */}

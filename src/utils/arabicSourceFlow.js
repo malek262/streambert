@@ -11,6 +11,7 @@
 import { PLAYER_SOURCES } from "./playerSources.mjs";
 import { playerPageOptions } from "./playerPageOptions.mjs";
 import { fetchArabicTitles } from "./api";
+import { EXPIRED, waitForPlayerFile } from "./playbackRecovery.mjs";
 
 /** Forget a local player page that is no longer going to be shown. */
 async function discardLocalPlayer(playerUrl) {
@@ -187,10 +188,11 @@ async function startLocalPlayer({
 /**
  * Read the JW Player source out of a loaded webview and play it locally.
  * @param {HTMLElement} webview the <webview> showing the provider player page
- * @param {{startTime?: number, timeoutMs?: number}} [options]
+ * @param {{startTime?: number, timeoutMs?: number, signal?: AbortSignal}} [options]
  */
-export async function resolveWebviewStream(webview, { startTime = 0, timeoutMs = 20000 } = {}) {
-  const file = await extractJwFile(webview, { timeoutMs });
+export async function resolveWebviewStream(webview, { startTime = 0, timeoutMs, signal } = {}) {
+  const file = await extractJwFile(webview, { timeoutMs, signal });
+  if (signal?.aborted) return abandoned();
   if (file === EXPIRED) return { ok: false, error: "token-expired" };
   if (!file) return { ok: false, error: "no-config" };
   return startLocalPlayer({
@@ -201,11 +203,9 @@ export async function resolveWebviewStream(webview, { startTime = 0, timeoutMs =
     startTime,
     contentType: null,
     matched: null,
+    isCurrent: () => !signal?.aborted,
   });
 }
-
-/** The player page answered that its token is no longer valid. */
-export const EXPIRED = "__expired__";
 
 // Reads the configured source from a JW Player instance. `preload: "none"`
 // means no m3u8 request is ever made, so request interception cannot work.
@@ -235,20 +235,9 @@ const JW_EXTRACT_JS = `(() => {
  * Poll a webview for the JW Player source URL.
  * @returns {Promise<string|null>}
  */
-export async function extractJwFile(webview, { timeoutMs = 20000, intervalMs = 500 } = {}) {
+export async function extractJwFile(webview, options = {}) {
   if (!webview?.executeJavaScript) return null;
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const file = await webview.executeJavaScript(JW_EXTRACT_JS);
-      if (file === EXPIRED) return EXPIRED;
-      if (typeof file === "string" && /^https?:\/\//i.test(file)) return file;
-    } catch {
-      // guest not ready yet
-    }
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
-  return null;
+  return waitForPlayerFile(() => webview.executeJavaScript(JW_EXTRACT_JS), options);
 }
 
-export { JW_EXTRACT_JS };
+export { EXPIRED, JW_EXTRACT_JS };

@@ -1450,6 +1450,7 @@
       "season": "Season {{number}}"
     },
     "unavailable": "This server is unavailable right now",
+    "streamRejected": "The server rejected the playback link. Try again to request a new one.",
     "embedwave": {
       "title": "Choose a server",
       "hint": "Every provider that answered for this title, with the best file it offers.",
