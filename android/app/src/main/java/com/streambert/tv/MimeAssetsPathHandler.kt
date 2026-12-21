@@ -10,27 +10,38 @@ import androidx.webkit.WebViewAssetLoader
  *
  * WebViewAssetLoader guesses the type from the extension through
  * MimeTypeMap, which does not know every web type: an SVG served as
- * text/plain renders as a broken image, and a module script with the wrong
- * type is refused outright.
+ * text/plain renders as a broken image.
+ *
+ * Only the known web types are rewritten; anything else is handed back
+ * exactly as the loader produced it, and a response that cannot be rebuilt
+ * is returned untouched rather than failing the request.
  */
 class MimeAssetsPathHandler(context: Context) : WebViewAssetLoader.PathHandler {
     private val delegate = WebViewAssetLoader.AssetsPathHandler(context)
 
     override fun handle(path: String): WebResourceResponse? {
         val response = delegate.handle(path) ?: return null
-        val mimeType = MIME_TYPES.firstOrNull { path.endsWith(it.first, ignoreCase = true) }?.second
-            ?: response.mimeType
-            ?: MimeTypeMap.getSingleton()
-                .getMimeTypeFromExtension(path.substringAfterLast('.', "").lowercase())
-            ?: "application/octet-stream"
-        return WebResourceResponse(
-            mimeType,
-            response.encoding,
-            response.statusCode,
-            response.reasonPhrase,
-            response.responseHeaders,
-            response.data,
-        )
+        val mimeType = mimeTypeFor(path) ?: return response
+        return try {
+            WebResourceResponse(
+                mimeType,
+                response.encoding,
+                if (response.statusCode >= 100) response.statusCode else 200,
+                response.reasonPhrase?.takeIf { it.isNotEmpty() } ?: "OK",
+                response.responseHeaders,
+                response.data,
+            )
+        } catch (_: Exception) {
+            response
+        }
+    }
+
+    private fun mimeTypeFor(path: String): String? {
+        val known = MIME_TYPES.firstOrNull { path.endsWith(it.first, ignoreCase = true) }
+        if (known != null) return known.second
+        val extension = path.substringAfterLast('.', "").lowercase()
+        if (extension.isEmpty()) return null
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
     }
 
     private companion object {
