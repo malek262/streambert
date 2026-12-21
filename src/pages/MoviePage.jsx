@@ -525,6 +525,29 @@ export default function MoviePage({
     };
   }, [details, item.id, apiKey]);
 
+  // The trailer button only exists once the key is known, so the key is
+  // fetched on its own instead of waiting for the whole details payload.
+  useEffect(() => {
+    if (!apiKey || !item?.id) return undefined;
+    let mounted = true;
+    tmdbFetch(`/movie/${item.id}/videos`, apiKey)
+      .then((data) => {
+        if (!mounted) return;
+        const youtube = (data?.results || []).filter(
+          (video) => video.site === "YouTube" && video.key,
+        );
+        const trailer =
+          youtube.find((video) => video.type === "Trailer" && video.official) ||
+          youtube.find((video) => video.type === "Trailer") ||
+          youtube[0];
+        if (trailer) setTrailerKey(trailer.key);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [item?.id, apiKey]);
+
   // Trailer key from the appended videos, preferring an official trailer.
   useEffect(() => {
     const videos = details?.videos?.results;
@@ -534,7 +557,9 @@ export default function MoviePage({
       youtube.find((video) => video.type === "Trailer" && video.official) ||
       youtube.find((video) => video.type === "Trailer") ||
       youtube[0];
-    setTrailerKey(trailer ? trailer.key : null);
+    // A details payload without a YouTube video must not erase a key that
+    // the dedicated request already found.
+    setTrailerKey((previous) => (trailer ? trailer.key : previous));
   }, [details]);
 
   // Fetch movie collection (sequels/prequels)

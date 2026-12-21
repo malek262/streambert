@@ -93,6 +93,30 @@ export default function KeyboardShortcutsModal({ onClose }) {
             padding: "24px 40px 32px",
           }}
         >
+        {/* Made by */}
+        <div
+          style={{
+            marginBottom: 20,
+            padding: "16px 18px",
+            borderRadius: 10,
+            border: "1px solid color-mix(in srgb, var(--red) 35%, transparent)",
+            background:
+              "linear-gradient(135deg, color-mix(in srgb, var(--red) 16%, transparent), transparent 65%)",
+            textAlign: "center",
+          }}
+        >
+          <div
+            style={{
+              fontFamily: "var(--font-display)",
+              fontSize: 28,
+              letterSpacing: 2,
+              color: "var(--text)",
+            }}
+          >
+            Made by <span style={{ color: "var(--red)" }}>Malek-Rsh</span>
+          </div>
+        </div>
+
         {/* Shortcut rows */}
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {shortcuts.map(({ keys, desc }, i) => (
@@ -246,11 +270,11 @@ export default function KeyboardShortcutsModal({ onClose }) {
             </div>
           </div>
           <a
-            href="https://github.com/truelockmc/streambert"
+            href="https://github.com/malek262/streambert-android"
             onClick={(e) => {
               e.preventDefault();
               window.electron?.openExternal(
-                "https://github.com/truelockmc/streambert",
+                "https://github.com/malek262/streambert-android",
               );
             }}
             style={{

@@ -679,37 +679,6 @@ function VersionSection() {
           {checking ? t("settings.version.checking") : t("settings.version.check")}
         </button>
 
-        {/* Update source toggle */}
-        <div
-          style={{
-            display: "inline-flex",
-            border: "1px solid var(--border)",
-            borderRadius: 8,
-            overflow: "hidden",
-          }}
-        >
-          {Object.values(UPDATE_SOURCES).map((src) => (
-            <button
-              key={src.id}
-              onClick={() => changeSource(src.id)}
-              disabled={checking}
-              title={t("settings.version.checkVia", { source: src.label })}
-              style={{
-                border: "none",
-                padding: "6px 12px",
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: checking ? "not-allowed" : "pointer",
-                background:
-                  updateSource === src.id ? "var(--red)" : "var(--surface2)",
-                color: updateSource === src.id ? "#fff" : "var(--text3)",
-              }}
-            >
-              {src.label}
-            </button>
-          ))}
-        </div>
-
         {result && !result.error && result.hasUpdate && (
           <button
             onClick={() => setShowUpdateModal(true)}
@@ -768,6 +737,71 @@ function VersionSection() {
           onClose={() => setShowUpdateModal(false)}
         />
       )}
+
+      {/* Developer */}
+      <div
+        style={{
+          marginTop: 28,
+          padding: "18px 20px",
+          borderRadius: 12,
+          border: "1px solid var(--border)",
+          background:
+            "linear-gradient(135deg, color-mix(in srgb, var(--red) 12%, transparent), transparent 62%)",
+          display: "flex",
+          alignItems: "center",
+          gap: 16,
+          flexWrap: "wrap",
+        }}
+      >
+        <div
+          style={{
+            width: 48,
+            height: 48,
+            borderRadius: "50%",
+            background: "var(--red)",
+            color: "#fff",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            fontFamily: "var(--font-display)",
+            fontSize: 24,
+            letterSpacing: 1,
+            flexShrink: 0,
+          }}
+        >
+          M
+        </div>
+        <div style={{ minWidth: 0 }}>
+          <div
+            style={{
+              fontSize: 12,
+              letterSpacing: 1.5,
+              textTransform: "uppercase",
+              color: "var(--text3)",
+            }}
+          >
+            The Developer
+          </div>
+          <div
+            style={{
+              fontFamily: "var(--font-display)",
+              fontSize: 26,
+              letterSpacing: 1,
+              color: "var(--text)",
+              marginTop: 2,
+            }}
+          >
+            Malek-<span style={{ color: "var(--red)" }}>Rsh</span>
+          </div>
+          <button
+            className="btn btn-ghost"
+            style={{ marginTop: 10 }}
+            onClick={() => window.electron?.openExternal?.("https://github.com/malek262")}
+          >
+            github.com/malek262 ↗
+          </button>
+        </div>
+      </div>
 
       {/* Auto-check toggle */}
       <div
