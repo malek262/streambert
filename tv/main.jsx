@@ -42,7 +42,7 @@ async function boot() {
     throw new Error(`unsupported host protocol ${info?.protocol ?? "none"}`);
   }
 
-  const mainUrl = new URL("./main-process.bundle.mjs", document.baseURI).href;
+  const mainUrl = new URL("./main-process.bundle.js", document.baseURI).href;
   const main = await import(/* @vite-ignore */ mainUrl);
   setMainProcess(main);
   installElectronBridge();
