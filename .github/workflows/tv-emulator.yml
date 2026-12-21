@@ -54,20 +54,26 @@ jobs:
       # booting it here keeps the log and allows a second attempt.
       - name: Boot the emulator
         run: |
-          # sdkmanager installs the emulator outside of PATH.
+          # sdkmanager installs the emulator outside of PATH, and avdmanager
+          # and the emulator have to agree on where the AVD lives.
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          echo no | avdmanager create avd -n streambert-tv \
-            -k "system-images;android-30;android-tv;x86" -d tv_720p --force
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image="system-images;android-30;android-tv;x86"
+          echo no | avdmanager create avd -n streambert-tv -k "$image" -d tv_720p --force \
+            || echo no | avdmanager create avd -n streambert-tv -k "$image" --force
+          avdmanager list avd
+          ls -la "$ANDROID_AVD_HOME"
           attempt=0
           booted=0
-          while [ "$attempt" -lt 3 ] && [ "$booted" -eq 0 ]; do
+          while [ "$attempt" -lt 2 ] && [ "$booted" -eq 0 ]; do
             attempt=$((attempt + 1))
             echo "emulator boot attempt $attempt"
             nohup emulator -avd streambert-tv -no-window -gpu swiftshader_indirect \
-              -noaudio -no-boot-anim -no-snapshot -memory 2048 \
+              -noaudio -no-boot-anim -no-snapshot \
               > "emulator-$attempt.log" 2>&1 &
             emulator_pid=$!
-            if timeout 420 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = "1" ]; do sleep 5; done'; then
+            if timeout 360 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = "1" ]; do sleep 5; done'; then
               booted=1
               echo "emulator booted on attempt $attempt"
             else
