@@ -43,6 +43,12 @@ html.tv [data-tv-hide="true"] {
   display: none !important;
 }
 
+/* The packaged logo is black artwork: on the TV's dark surfaces it has to be
+   inverted or it reads as a broken image. */
+html.tv img[src$="logo.svg"] {
+  filter: invert(1);
+}
+
 /* Guest frames fill the player wrapper; the provider page brings its own
    background. */
 html.tv iframe[title="streambert-guest"] {
