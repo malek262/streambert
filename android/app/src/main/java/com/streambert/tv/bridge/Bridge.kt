@@ -16,14 +16,15 @@ import com.streambert.tv.data.StateStore
 import com.streambert.tv.net.HttpBridge
 import com.streambert.tv.player.PlayerServer
 import com.streambert.tv.ui.GuestCursor
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.InetAddress
 import java.util.UUID
-import java.util.concurrent.CompletableDeferred
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /**
  * The native side of the WebView bridge.
@@ -257,7 +258,7 @@ class Bridge(private val activity: MainActivity, private val webView: WebView) {
         pending[requestId] = deferred
         postEvent(event, data.put("requestId", requestId))
         return try {
-            deferred.get(8, TimeUnit.SECONDS)
+            runBlocking { withTimeoutOrNull(8_000) { deferred.await() } }
         } catch (_: Exception) {
             null
         } finally {

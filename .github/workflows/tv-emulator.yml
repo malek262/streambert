@@ -48,9 +48,12 @@ jobs:
       - name: Run the instrumented smoke test on an Android TV image
         uses: reactivecircus/android-emulator-runner@v2
         with:
+          # The Android TV images are published as x86 up to API 34 and only
+          # API 36 has an x86_64 build, so the 64-bit variant does not exist
+          # for the older levels.
           api-level: 30
           target: android-tv
-          arch: x86_64
+          arch: x86
           profile: tv_1080p
           disable-animations: true
           script: gradle -p android :app:connectedDebugAndroidTest --no-daemon
