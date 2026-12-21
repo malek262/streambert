@@ -94,6 +94,17 @@ function clearHighlight() {
   currentEl?.classList.remove(FOCUS_CLASS);
 }
 
+/**
+ * Whether spatial navigation would consider this element a stop.
+ * The TV remote needs it to follow the browser's own focus after a text
+ * field hands it back.
+ */
+export function isFocusCandidate(el) {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.closest("[data-gamepad-ignore]")) return false;
+  return el.matches(FOCUSABLE_SELECTOR);
+}
+
 export function setGamepadFocus(el, { scroll = true } = {}) {
   clearHighlight();
   currentEl = el || null;

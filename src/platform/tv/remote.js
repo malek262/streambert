@@ -15,7 +15,9 @@ import {
   dismissActiveOverlay,
   ensureInitialFocus,
   getGamepadFocus,
+  isFocusCandidate,
   moveGamepadFocus,
+  setGamepadFocus,
 } from "../../utils/gamepadSpatialNav.js";
 
 const GUEST_SELECTOR = 'iframe[data-tv-guest="1"]';
@@ -77,6 +79,21 @@ function handleGuestKey(frame, event) {
   return true;
 }
 
+/**
+ * A text field keeps the browser's own focus while it is being typed into,
+ * and the browser moves that focus when the field gives it up. The remote
+ * has to start from wherever the focus really is, not from the top-left
+ * element.
+ */
+function syncFromDom() {
+  const active = document.activeElement;
+  if (active && active !== getGamepadFocus() && isFocusCandidate(active)) {
+    setGamepadFocus(active, { scroll: false });
+    return true;
+  }
+  return false;
+}
+
 function onKeyDown(event) {
   if (event.defaultPrevented) return;
   if (isTypingTarget(event.target)) {
@@ -102,7 +119,7 @@ function onKeyDown(event) {
     case "ArrowDown":
     case "ArrowLeft":
     case "ArrowRight":
-      ensureInitialFocus();
+      if (!syncFromDom()) ensureInitialFocus();
       moveGamepadFocus(event.key.replace("Arrow", "").toLowerCase());
       event.preventDefault();
       break;
@@ -110,7 +127,7 @@ function onKeyDown(event) {
     case "NumpadEnter":
     case " ":
     case "Select":
-      ensureInitialFocus();
+      if (!syncFromDom()) ensureInitialFocus();
       if (confirmGamepadFocus()) event.preventDefault();
       break;
     case "Escape":
