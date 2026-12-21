@@ -11,6 +11,10 @@ const electron = require("./node/electron.js");
 const { ipcMain } = electron;
 const playerHost = require("./player-host.js");
 
+// The desktop modules read the node globals directly.
+const { Buffer } = require("./node/buffer.js");
+if (typeof globalThis.Buffer === "undefined") globalThis.Buffer = Buffer;
+
 // The Arabic tier builds its player page through this module; point it at the
 // native loopback server before the resolver layer is loaded.
 const arabicPlayer = require("../src/ipc/arabicPlayer.js");

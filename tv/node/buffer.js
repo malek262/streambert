@@ -212,3 +212,9 @@ class Buffer extends Uint8Array {
 
 module.exports = { Buffer };
 module.exports.default = Buffer;
+
+// The desktop modules use the node global, not require("buffer"). Installing
+// it here means every shim that pulls this file in also fixes the modules.
+if (typeof globalThis.Buffer === "undefined") {
+  globalThis.Buffer = Buffer;
+}
