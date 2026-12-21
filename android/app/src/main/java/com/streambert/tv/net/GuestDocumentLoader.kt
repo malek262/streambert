@@ -38,6 +38,7 @@ class GuestDocumentLoader {
         if (!request.method.equals("GET", ignoreCase = true)) return null
         val url = request.url ?: return null
         if (url.scheme != "http" && url.scheme != "https") return null
+        if (UrlGuard.check(url.toString()) != null) return null
         if (!looksLikeDocument(request)) return null
 
         val builder = Request.Builder().url(url.toString())
@@ -46,6 +47,14 @@ class GuestDocumentLoader {
             if (lower in SKIP_REQUEST_HEADERS) continue
             builder.header(name, value)
         }
+        // The desktop loads a provider in a top-level guest, so the provider
+        // sees a plain navigation. A framed request announces itself through
+        // Sec-Fetch-Dest and the referrer, and some providers refuse it.
+        for (name in FETCH_METADATA_HEADERS) builder.removeHeader(name)
+        builder.header("Sec-Fetch-Dest", "document")
+        builder.header("Sec-Fetch-Mode", "navigate")
+        builder.header("Sec-Fetch-Site", "none")
+        builder.header("Sec-Fetch-User", "?1")
 
         return try {
             client.newCall(builder.build()).execute().use { response ->
@@ -127,6 +136,18 @@ class GuestDocumentLoader {
             "content-length",
             "cookie",
             "host",
+            "referer",
+            "origin",
+        )
+
+        private val FETCH_METADATA_HEADERS = setOf(
+            "sec-fetch-dest",
+            "sec-fetch-mode",
+            "sec-fetch-site",
+            "sec-fetch-user",
+            "sec-ch-ua",
+            "sec-ch-ua-mobile",
+            "sec-ch-ua-platform",
         )
 
         private val DROP_RESPONSE_HEADERS = setOf(

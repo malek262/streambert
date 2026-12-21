@@ -217,9 +217,63 @@
     originalLog.apply(console, args);
   };
 
+  // ── Per-site tweaks ────────────────────────────────────────────────────────
+  // The desktop strips a provider page down to its player with injected CSS
+  // (src/ipc/siteTweaks.js). The same rules are applied here, in the guest's
+  // own top frame.
+  const onlyElementCss = (selector) => `
+    html, body { overflow: hidden !important; background: #000 !important; }
+    body * { visibility: hidden !important; }
+    ${selector}, ${selector} * { visibility: visible !important; }
+    ${selector} {
+      position: fixed !important; inset: 0 !important;
+      width: 100vw !important; height: 100vh !important;
+      max-width: none !important; margin: 0 !important;
+      z-index: 2147483647 !important; background: #000 !important;
+      overflow: auto !important;
+    }
+  `;
+
+  const hideCss = (...selectors) => `${selectors.join(",\n")} { display: none !important; }`;
+
+  const SITE_RULES = [
+    { hosts: ["on.kinohub.vip"], css: onlyElementCss("section.player_section") },
+    {
+      hosts: ["aether.ist"],
+      css: hideCss(
+        "div:has(> .top-content)",
+        ".top-content",
+        '[id="__overlayRouter::episodes"]',
+        '[id="__overlayRouter::episodes"] + button',
+        'a.tabbable[class*="cancelHover"]',
+        'button.tabbable.p-2.rounded-full:has(> span.text-xl > svg[width="18"][height="18"])',
+      ),
+    },
+    { hosts: ["vidnest.fun"], css: hideCss(".popup-selector", "#overlay-id") },
+    { hosts: ["frembed.rest", "frembed.uno"], css: hideCss(".popup-selector") },
+  ];
+
+  const applySiteTweaks = () => {
+    if (window.parent !== window.top) return;
+    const host = String(location.hostname || "").toLowerCase();
+    const rule = SITE_RULES.find((entry) =>
+      entry.hosts.some((known) => host === known || host.endsWith(`.${known}`)),
+    );
+    if (!rule) return;
+    try {
+      const style = document.createElement("style");
+      style.setAttribute("data-streambert-tweak", "1");
+      style.textContent = rule.css;
+      (document.head || document.documentElement).appendChild(style);
+    } catch {
+      /* a document that refuses the style */
+    }
+  };
+
   const start = () => {
     scan();
     report();
+    applySiteTweaks();
     try {
       new MutationObserver(scan).observe(document.documentElement, {
         childList: true,
