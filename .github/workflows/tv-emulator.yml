@@ -45,23 +45,54 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run the instrumented smoke test on an Android TV image
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          # The Android TV images are published as x86 up to API 34 and only
-          # API 36 has an x86_64 build, so the 64-bit variant does not exist
-          # for the older levels.
-          api-level: 30
-          target: android-tv
-          arch: x86
-          profile: tv_1080p
-          disable-animations: true
-          # One line: the runner passes the script to a single `sh -c`.
-          script: bash -c 'status=0; gradle -p android :app:connectedDebugAndroidTest --no-daemon || status=$?; adb logcat -d > "$GITHUB_WORKSPACE/logcat.txt" || true; exit $status'
+      # The Android TV images are published as x86 up to API 34; only API 36
+      # has an x86_64 build, so the 64-bit variant does not exist for API 30.
+      - name: Install the emulator and an Android TV image
+        run: sdkmanager --install "emulator" "system-images;android-30;android-tv;x86"
+
+      # The emulator runner action loses the device on about half of the runs;
+      # booting it here keeps the log and allows a second attempt.
+      - name: Boot the emulator
+        run: |
+          echo no | avdmanager create avd -n streambert-tv \
+            -k "system-images;android-30;android-tv;x86" -d tv_720p --force
+          attempt=0
+          booted=0
+          while [ "$attempt" -lt 3 ] && [ "$booted" -eq 0 ]; do
+            attempt=$((attempt + 1))
+            echo "emulator boot attempt $attempt"
+            nohup emulator -avd streambert-tv -no-window -gpu swiftshader_indirect \
+              -noaudio -no-boot-anim -no-snapshot -memory 2048 \
+              > "emulator-$attempt.log" 2>&1 &
+            emulator_pid=$!
+            if timeout 420 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = "1" ]; do sleep 5; done'; then
+              booted=1
+              echo "emulator booted on attempt $attempt"
+            else
+              echo "emulator boot attempt $attempt failed"
+              adb emu kill 2>/dev/null || true
+              kill "$emulator_pid" 2>/dev/null || true
+              sleep 5
+            fi
+          done
+          adb devices -l
+          if [ "$booted" -eq 0 ]; then
+            echo "the emulator never booted"
+            exit 1
+          fi
+
+      - name: Run the instrumented smoke test
+        run: |
+          status=0
+          gradle -p android :app:connectedDebugAndroidTest --no-daemon || status=$?
+          adb logcat -d > logcat.txt || true
+          exit $status
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: emulator-logcat
-          path: logcat.txt
+          name: emulator-diagnostics
+          path: |
+            logcat.txt
+            emulator-*.log
           retention-days: 7
