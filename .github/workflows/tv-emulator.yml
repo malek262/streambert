@@ -69,6 +69,11 @@ jobs:
           while [ "$attempt" -lt 2 ] && [ "$booted" -eq 0 ]; do
             attempt=$((attempt + 1))
             echo "emulator boot attempt $attempt"
+            # The emulator copies the host adb key into the guest while it
+            # boots. A server that starts afterwards holds a different key and
+            # the device stays unauthorized.
+            adb kill-server >/dev/null 2>&1 || true
+            adb start-server >/dev/null 2>&1 || true
             nohup emulator -avd streambert-tv -no-window -gpu swiftshader_indirect \
               -noaudio -no-boot-anim -no-snapshot \
               > "emulator-$attempt.log" 2>&1 &
