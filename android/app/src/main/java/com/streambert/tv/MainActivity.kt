@@ -39,6 +39,7 @@ import java.io.ByteArrayInputStream
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var bridge: Bridge
+    private val guestDocuments = com.streambert.tv.net.GuestDocumentLoader()
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
 
@@ -126,13 +127,19 @@ class MainActivity : AppCompatActivity() {
                     bridge.countBlockedRequest()
                     return emptyResponse()
                 }
-                val response = assetLoader.shouldInterceptRequest(url)
-                if (response == null && url.host == ASSET_HOST && url.path?.startsWith("/assets/") == true) {
+                if (url.host == ASSET_HOST) {
+                    val response = assetLoader.shouldInterceptRequest(url)
                     // A packaged path that does not exist must not fall back to
                     // the network.
-                    return emptyResponse()
+                    if (response == null && url.path?.startsWith("/assets/") == true) return emptyResponse()
+                    return response
                 }
-                return response
+                // Guest documents: the providers that refuse to be framed are
+                // loaded with the framing headers removed, as on desktop.
+                if (url.host != "127.0.0.1" && url.host != "localhost") {
+                    return guestDocuments.intercept(request)
+                }
+                return null
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
