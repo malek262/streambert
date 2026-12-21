@@ -2554,7 +2554,7 @@ export default function TVPage({
                       })}
                     </button>
                   )}
-                  {!primaryEpisode && (
+                  {capabilities.downloads && !primaryEpisode && (
                     <button
                       className="btn btn-primary"
                       onClick={() => setShowSeasonDownload(true)}
@@ -3492,7 +3492,7 @@ export default function TVPage({
           <div className="section">
             <div className="episodes-head">
               <div className="section-title">{t("tv.episodes.title")}</div>
-              {currentSeasonEpisodes.length > 0 && (
+              {capabilities.downloads && currentSeasonEpisodes.length > 0 && (
                 <button
                   className="btn btn-ghost"
                   onClick={() => setShowSeasonDownload(true)}

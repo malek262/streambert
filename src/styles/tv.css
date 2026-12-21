@@ -32,6 +32,11 @@ html.tv .gamepad-focused {
   transition: transform 120ms ease, box-shadow 120ms ease;
 }
 
+/* A button that sets its own display would otherwise ignore [hidden]. */
+html.tv [hidden] {
+  display: none !important;
+}
+
 /* Pointer-only affordances do not exist on a TV. */
 html.tv .tv-hide,
 html.tv [data-tv-hide="true"] {

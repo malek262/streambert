@@ -44,7 +44,8 @@ async function boot() {
 
   const mainUrl = new URL("./main-process.bundle.js", document.baseURI).href;
   const main = await import(/* @vite-ignore */ mainUrl);
-  setMainProcess(main);
+  // esbuild wraps a CommonJS entry in a default export.
+  setMainProcess(main.default ?? main);
   installElectronBridge();
 
   const { installRemoteInput } = await import("../src/platform/tv/remote.js");
