@@ -59,10 +59,20 @@ Three decisions carry the design:
 This is a header probe, not a playback test. Every provider still needs a real
 device run before it can be called working.
 
+## What has been verified
+
+- `npm test` (the desktop baseline) passes in CI.
+- The TV web bundle and the debug APK build from a clean checkout.
+- On an Android TV emulator image (API 30, `android-tv`), the installed app
+  loads the packaged shell, completes the bridge handshake and mounts the
+  React app: `android/app/src/androidTest/.../SmokeTest.kt`, 2/2 passing.
+
 ## Known gaps
 
 - **No physical TV has been used.** Everything device-dependent (readability
   from the sofa, WebView video decoding, memory, remote feel) is unverified.
+- **No provider has been played.** The framing table below is a header probe;
+  playback, seeking, subtitles and progress on a real device are untested.
 - **aether cannot be framed** and has no fallback viewer yet.
 - **Guest pages that need a pointer** rely on the remote cursor; the cursor
   only exists while the guest frame has focus.
