@@ -115,7 +115,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val assetLoader = WebViewAssetLoader.Builder()
-            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .addPathHandler("/assets/", MimeAssetsPathHandler(this))
             .build()
 
         webView.webViewClient = object : WebViewClient() {
