@@ -69,6 +69,12 @@ execFileSync(process.execPath, [join(root, "node_modules", "vite", "bin", "vite.
 mkdirSync(webOut, { recursive: true });
 copyFileSync(join(mainOut, "main-process.bundle.js"), join(webOut, "main-process.bundle.js"));
 
+// The renderer asks for ./logo.svg next to the page (src/components/Icons.jsx).
+for (const asset of ["logo.svg", "icon.png"]) {
+  const source = join(root, "public", asset);
+  if (existsSync(source)) copyFileSync(source, join(webOut, asset));
+}
+
 // The asset sync in Gradle fails the build on a missing entry, chunk or font,
 // so the same check runs here where the message is readable.
 const index = join(webOut, "index.html");
