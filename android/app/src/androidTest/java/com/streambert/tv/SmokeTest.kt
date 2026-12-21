@@ -49,13 +49,14 @@ class SmokeTest {
         }
     }
 
-    private fun poll(scenario: ActivityScenario<MainActivity>, script: String): Boolean {
+    private fun poll(scenario: ActivityScenario<MainActivity>, script: () -> String): Boolean {
         val deadline = System.currentTimeMillis() + 90_000
         while (System.currentTimeMillis() < deadline) {
             val latch = CountDownLatch(1)
             val value = AtomicReference<String?>(null)
+            val source = script()
             scenario.onActivity { activity ->
-                activity.webViewForTest().evaluateJavascript(script) { result ->
+                activity.webViewForTest().evaluateJavascript(source) { result ->
                     value.set(result)
                     latch.countDown()
                 }

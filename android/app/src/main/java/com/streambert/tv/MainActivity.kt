@@ -288,7 +288,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Instrumentation reaches the shell through this; production code does not. */
-    internal fun webViewForTest(): WebView = webView
+    fun webViewForTest(): WebView = webView
 
     fun showNotification(params: JSONObject): Boolean {        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
