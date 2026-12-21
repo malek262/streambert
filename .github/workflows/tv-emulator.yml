@@ -54,6 +54,8 @@ jobs:
       # booting it here keeps the log and allows a second attempt.
       - name: Boot the emulator
         run: |
+          # sdkmanager installs the emulator outside of PATH.
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           echo no | avdmanager create avd -n streambert-tv \
             -k "system-images;android-30;android-tv;x86" -d tv_720p --force
           attempt=0
