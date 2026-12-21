@@ -20,7 +20,7 @@ const shim = (name) => join(root, "tv", "node", `${name}.js`);
 
 await build({
   entryPoints: [join(root, "tv", "main-process.js")],
-  outfile: join(mainOut, "main-process.bundle.mjs"),
+  outfile: join(mainOut, "main-process.bundle.js"),
   bundle: true,
   format: "esm",
   platform: "browser",
@@ -67,7 +67,7 @@ execFileSync(process.execPath, [join(root, "node_modules", "vite", "bin", "vite.
 });
 
 mkdirSync(webOut, { recursive: true });
-copyFileSync(join(mainOut, "main-process.bundle.mjs"), join(webOut, "main-process.bundle.mjs"));
+copyFileSync(join(mainOut, "main-process.bundle.js"), join(webOut, "main-process.bundle.js"));
 
 // The asset sync in Gradle fails the build on a missing entry, chunk or font,
 // so the same check runs here where the message is readable.
