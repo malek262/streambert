@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useTranslation, Trans } from "react-i18next";
+import { capabilities } from "../platform/capabilities.js";
 import { UI_LANGUAGES, resolveLanguage } from "../i18n";
 import UpdateModal from "../components/UpdateModal";
 import {
@@ -2923,7 +2924,7 @@ function Divider() {
 // ── Search & Nav Bar ──────────────────────────────────────────────────────────
 const SUPPORTS_HIGHLIGHT =
   typeof CSS !== "undefined" && typeof CSS.highlights !== "undefined";
-const SECTION_NAV = [
+const SECTION_NAV_ALL = [
   {
     id: "updates",
     labelKey: "settings.nav.updates",
@@ -3113,6 +3114,10 @@ const SECTION_NAV = [
     ],
   },
 ];
+const SECTION_NAV = SECTION_NAV_ALL.filter(
+  (section) => capabilities.downloads || (section.id !== "downloads" && section.id !== "discordRpc"),
+);
+
 
 function SettingsTopBar({ sectionRefs, contentRef }) {
   const { t } = useTranslation();
@@ -4519,7 +4524,7 @@ export default function SettingsPage({
         {/* ══════════════════════════════════════════════════════════════════ */}
         {/* GROUP: DOWNLOADS                                                   */}
         {/* ══════════════════════════════════════════════════════════════════ */}
-        <div ref={secDownloads} style={{ scrollMarginTop: 80 }}>
+        <div ref={secDownloads} data-tv-hide={capabilities.downloads ? undefined : "true"} style={{ scrollMarginTop: 80 }}>
           <SectionGroupHeader
             title={t("settings.groups.downloads.title")}
             subtitle={t("settings.groups.downloads.subtitle")}

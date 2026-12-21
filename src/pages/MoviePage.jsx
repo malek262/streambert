@@ -55,6 +55,8 @@ import PlayerSubtitleOverlay from "../components/PlayerSubtitleOverlay";
 import PlayerSubtitleMenu from "../components/PlayerSubtitleMenu";
 import useAppSubtitles from "../utils/useAppSubtitles";
 import DownloadModal from "../components/DownloadModal";
+import PlayerGuest from "../components/PlayerGuest";
+import { capabilities } from "../platform/capabilities.js";
 import TrailerModal from "../components/TrailerModal";
 import BlockedStatsModal from "../components/BlockedStatsModal";
 import { useBlockedStats } from "../utils/useBlockedStats";
@@ -1684,7 +1686,7 @@ export default function MoviePage({
                     <TrailerIcon /> {t("movie.trailer")}
                   </button>
                 ))}
-              {!isUnreleased && !restricted && (
+              {capabilities.downloads && !isUnreleased && !restricted && (
                 <button
                   className="btn btn-secondary"
                   onClick={() => setShowDownload(true)}
@@ -1955,7 +1957,7 @@ export default function MoviePage({
                 </button>
               </div>
             )}
-            <webview
+            <PlayerGuest
               ref={webviewRef}
               // A fresh guest per UA mode: loadURL's userAgent override sticks
               // to the WebContents, so it can't be unset on a reused webview.
@@ -2174,7 +2176,7 @@ export default function MoviePage({
             )}
             <button
               className="player-overlay-btn"
-              hidden={sourceNoDownload(playerSource)}
+              hidden={!capabilities.downloads || sourceNoDownload(playerSource)}
               onClick={() => {
                 if (sourceNoDownload(playerSource)) return;
                 if (movieDownload) {
@@ -2338,7 +2340,7 @@ export default function MoviePage({
         />
       )}
 
-      {showDownload && (
+      {showDownload && capabilities.downloads && (
         <DownloadModal
           onClose={() => setShowDownload(false)}
           m3u8Url={m3u8Url}

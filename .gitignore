@@ -2,5 +2,14 @@ node_modules/
 temp/
 download_config.ini
 dist/
+build/
 *.zip
 *secret.txt
+
+# Android
+android/.gradle/
+android/local.properties
+android/keystore.properties
+android/*.jks
+android/*.keystore
+android/app/build/

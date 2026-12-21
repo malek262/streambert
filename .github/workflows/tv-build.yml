@@ -1,0 +1,55 @@
+name: TV build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Web bundle + APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Desktop test baseline
+        run: npm test
+
+      - name: Build the TV web bundle
+        run: npm run build:tv
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tv-web
+          path: build/tv-web
+          retention-days: 7
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Assemble the debug APK and run the unit tests
+        run: gradle -p android :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: streambert-tv-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 14

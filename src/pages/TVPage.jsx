@@ -67,6 +67,8 @@ import PlayerSubtitleMenu from "../components/PlayerSubtitleMenu";
 import useAppSubtitles from "../utils/useAppSubtitles";
 import DownloadModal from "../components/DownloadModal";
 import SeasonDownloadModal from "../components/SeasonDownloadModal";
+import PlayerGuest from "../components/PlayerGuest";
+import { capabilities } from "../platform/capabilities.js";
 import TrailerModal from "../components/TrailerModal";
 import BlockedStatsModal from "../components/BlockedStatsModal";
 import { useBlockedStats } from "../utils/useBlockedStats";
@@ -3051,7 +3053,7 @@ export default function TVPage({
                     +90s
                   </button>
                 </div>
-                <webview
+                <PlayerGuest
                   ref={webviewRef}
                   // A fresh guest per UA mode: loadURL's userAgent override sticks
                   // to the WebContents, so it can't be unset on a reused webview.
@@ -3283,7 +3285,7 @@ export default function TVPage({
                 )}
                 <button
                   className="player-overlay-btn"
-                  hidden={sourceNoDownload(playerSource)}
+                  hidden={!capabilities.downloads || sourceNoDownload(playerSource)}
                   onClick={() => {
                     if (sourceNoDownload(playerSource)) return;
                     if (currentEpDownload) {
@@ -3688,6 +3690,7 @@ export default function TVPage({
             if (ep) playEpisode(ep);
           }}
           onDownload={() => {
+            if (!capabilities.downloads) return;
             setDlTarget({
               season: epMenu.season ?? selectedSeason,
               episode: epMenu.episode,
@@ -3750,7 +3753,7 @@ export default function TVPage({
         />
       )}
 
-      {showSeasonDownload && (
+      {showSeasonDownload && capabilities.downloads && (
         <SeasonDownloadModal
           onClose={() => setShowSeasonDownload(false)}
           item={d}
@@ -3763,7 +3766,7 @@ export default function TVPage({
         />
       )}
 
-      {showDownload && (
+      {showDownload && capabilities.downloads && (
         <DownloadModal
           onClose={() => {
             setShowDownload(false);

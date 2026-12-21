@@ -22,6 +22,7 @@
     "dist:win": "cross-env ELECTRON_DIST=1 vite build && electron-builder --win --publish never",
     "dist:mac": "cross-env ELECTRON_DIST=1 vite build && electron-builder --mac --universal --publish never",
     "lint": "eslint .",
+    "build:tv": "node scripts/tv-build.mjs",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"**/*.{js,jsx,mjs,cjs,css,json,md}\"",
     "format:check": "prettier --check \"**/*.{js,jsx,mjs,cjs,css,json,md}\""

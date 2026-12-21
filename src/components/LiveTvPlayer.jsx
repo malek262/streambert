@@ -8,6 +8,7 @@ import {
 } from "../utils/iptvDirectory.mjs";
 import usePlayerFullscreen from "../utils/usePlayerFullscreen";
 import { playerPageOptions } from "../utils/playerPageOptions.mjs";
+import PlayerGuest from "../components/PlayerGuest";
 import {
   SKIP_CONTROLS_JS,
   REMOVE_SKIP_CONTROLS_JS,
@@ -306,7 +307,7 @@ function PlaybackAttempt({ channel, onResult, onRetry, onStop, wrapRef, fullscre
         ref={wrapRef}
       >
         {phase !== "failed" && (
-          <webview
+          <PlayerGuest
             ref={guestRef}
             // A custom channel's guest is attached blank and pointed at the
             // app's own player page by the effect above; the guard refuses

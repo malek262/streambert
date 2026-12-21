@@ -67,6 +67,7 @@ import { buildContinueRows } from "./utils/continueWatching.mjs";
 import useSeasonCounts from "./utils/useSeasonCounts";
 import { hydrateUserState, pruneResumeTimes } from "./utils/storage";
 import { logger } from "./utils/logger";
+import { capabilities } from "./platform/capabilities.js";
 
 // Lazy-loaded pages: each chunk is only downloaded when the user first visits
 const HomePage = lazy(() => import("./pages/HomePage"));
@@ -542,6 +543,7 @@ export default function App() {
   useEffect(() => {
     if (!window.electron) return;
     let mounted = true;
+    if (!capabilities.downloads) return;
     window.electron.getDownloads().then(async (list) => {
       if (!mounted || !Array.isArray(list)) return;
 
@@ -579,6 +581,7 @@ export default function App() {
   // Listen for live progress events from main process
   useEffect(() => {
     if (!window.electron) return;
+    if (!capabilities.downloads) return undefined;
     const handler = window.electron.onDownloadProgress((update) => {
       // ── Desktop notification ──────────────────────
       if (
@@ -928,6 +931,23 @@ export default function App() {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [navigateBack]);
+
+  // ── Android TV: the host asks the page before it leaves the app ──────────
+  useEffect(() => {
+    if (!capabilities.tv) return undefined;
+    const host = window.__STREAMBERT_TV__;
+    if (!host) return undefined;
+    host.backHandler = () => {
+      if (navStack.length === 0) return false;
+      navigateBack();
+      return true;
+    };
+    host.searchHandler = () => setShowSearch(true);
+    return () => {
+      host.backHandler = null;
+      host.searchHandler = null;
+    };
+  }, [navStack, navigateBack]);
 
   // ── Controller / gamepad navigation ─────────────────────────────────────
   const [gamepadEnabled, setGamepadEnabled] = useState(
@@ -1618,7 +1638,7 @@ export default function App() {
                 initialSection={selected?.section}
               />
             )}
-            {page === "downloads" && (
+            {page === "downloads" && capabilities.downloads && (
               <DownloadsPage
                 downloads={downloads}
                 apiKey={apiKey}

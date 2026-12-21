@@ -1,0 +1,70 @@
+/* Android TV adjustments.
+   Everything is scoped under html.tv, which the TV entry adds after the
+   bridge handshake, so the desktop build is unaffected. */
+
+html.tv {
+  --tv-safe-x: 4vw;
+  --tv-safe-y: 4vh;
+  --tv-focus-width: 3px;
+}
+
+html.tv body {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+/* Overscan: keep the important controls inside the safe area. The backdrop
+   artwork still bleeds to the edge because it is absolutely positioned. */
+html.tv #root {
+  padding-left: var(--tv-safe-x);
+  padding-right: var(--tv-safe-x);
+}
+
+/* The remote focus has to be obvious from the sofa and never rely on colour
+   alone: a thick ring plus a lift. */
+html.tv .gamepad-focused {
+  outline: var(--tv-focus-width) solid var(--accent-color, #e50914) !important;
+  outline-offset: 3px !important;
+  border-radius: 8px;
+  box-shadow: 0 0 0 6px rgba(0, 0, 0, 0.55);
+  transform: translateY(-2px);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+/* Pointer-only affordances do not exist on a TV. */
+html.tv .tv-hide,
+html.tv [data-tv-hide="true"] {
+  display: none !important;
+}
+
+/* Guest frames fill the player wrapper; the provider page brings its own
+   background. */
+html.tv iframe[title="streambert-guest"] {
+  background: #000;
+  outline: none;
+}
+
+html.tv iframe[title="streambert-guest"]:focus,
+html.tv iframe[title="streambert-guest"].gamepad-focused {
+  outline: var(--tv-focus-width) solid rgba(255, 255, 255, 0.85);
+  outline-offset: -3px;
+}
+
+.tv-boot-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 60vh;
+  padding: 8vh 6vw;
+  color: #f0f0f0;
+  font-size: 1.4rem;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.tv .gamepad-focused {
+    transition: none;
+    transform: none;
+  }
+}

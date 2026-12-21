@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { capabilities } from "../platform/capabilities.js";
 import { imgUrl } from "../utils/api";
 import { useSeasonalEvent } from "../components/seasonalEvents.jsx";
 import {
@@ -193,6 +194,7 @@ export default function Sidebar({
         icon={<HistoryIcon />}
         label={t("sidebar.library")}
       />
+      {capabilities.downloads && (
       <SideBtn
         active={railPage === "downloads"}
         onClick={() => onNavigate("downloads")}
@@ -200,6 +202,7 @@ export default function Sidebar({
         label={t("sidebar.downloads")}
         badge={activeDownloads > 0 ? activeDownloads : null}
       />
+      )}
 
       <div className="sidebar-sep" />
 

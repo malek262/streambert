@@ -1,0 +1,332 @@
+package com.streambert.tv
+
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.streambert.tv.bridge.Bridge
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+
+/**
+ * The TV host: one WebView, the packaged React app, and the native services
+ * behind the bridge. Everything the viewer sees is the existing web UI; the
+ * native side owns the things a web page cannot do on a television.
+ */
+class MainActivity : AppCompatActivity() {
+    private lateinit var webView: WebView
+    private lateinit var bridge: Bridge
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val root = FrameLayout(this)
+        webView = WebView(this)
+        root.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        setContentView(root)
+
+        bridge = Bridge(this, webView)
+        bridge.cursorView().let { view ->
+            root.addView(
+                view,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+        }
+
+        configureWebView()
+        installBridge()
+        loadShell()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView() {
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            mediaPlaybackRequiresUserGesture = false
+            userAgentString = DESKTOP_USER_AGENT
+            cacheMode = WebSettings.LOAD_DEFAULT
+            setGeolocationEnabled(false)
+        }
+        webView.setBackgroundColor(Color.BLACK)
+        webView.isFocusable = true
+        webView.isFocusableInTouchMode = true
+        webView.requestFocus()
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+    }
+
+    private fun installBridge() {
+        val supported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        if (supported) {
+            WebViewCompat.addWebMessageListener(
+                webView,
+                "streambertNative",
+                setOf(APP_ORIGIN),
+            ) { _, message, sourceOrigin, isMainFrame, _ ->
+                val data = message.data
+                if (data is String) bridge.onMessage(data, sourceOrigin, isMainFrame)
+            }
+        }
+
+        val bootScript = bootScript()
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(webView, bootScript, setOf("*"))
+            WebViewCompat.addDocumentStartJavaScript(webView, guestAgent(), setOf("*"))
+        }
+
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val url = request.url
+                val scheme = url.scheme?.lowercase()
+                if (scheme != "http" && scheme != "https" && scheme != "data" && scheme != "blob") {
+                    bridge.countBlockedRequest()
+                    return emptyResponse()
+                }
+                val response = assetLoader.shouldInterceptRequest(url)
+                if (response == null && url.host == ASSET_HOST && url.path?.startsWith("/assets/") == true) {
+                    // A packaged path that does not exist must not fall back to
+                    // the network.
+                    return emptyResponse()
+                }
+                return response
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (!request.isForMainFrame) return false
+                val url = request.url
+                val allowed = url.host == ASSET_HOST || url.toString() == "about:blank"
+                return !allowed
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                val url = request.url
+                if (url.host == ASSET_HOST) return
+                bridge.postEvent(
+                    "guest.error",
+                    JSONObject()
+                        .put("url", url.toString())
+                        .put("isMainFrame", request.isForMainFrame)
+                        .put("errorCode", error.errorCode)
+                        .put("errorDescription", error.description?.toString() ?: "ERR_FAILED"),
+                )
+            }
+
+            override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
+                handler.cancel()
+            }
+
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    view.evaluateJavascript(bootScript, null)
+                    view.evaluateJavascript(guestAgent(), null)
+                }
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                request.deny()
+            }
+
+            override fun onConsoleMessage(message: ConsoleMessage): Boolean = true
+
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                if (customView != null) {
+                    callback.onCustomViewHidden()
+                    return
+                }
+                customView = view
+                customViewCallback = callback
+                webView.visibility = View.GONE
+                (window.decorView as ViewGroup).addView(
+                    view,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+
+            override fun onHideCustomView() {
+                val view = customView ?: return
+                (window.decorView as ViewGroup).removeView(view)
+                customView = null
+                webView.visibility = View.VISIBLE
+                customViewCallback?.onCustomViewHidden()
+                customViewCallback = null
+            }
+        }
+    }
+
+    private fun bootScript(): String {
+        val boot = JSONObject()
+            .put("protocol", 1)
+            .put("appVersion", BuildConfig.VERSION_NAME)
+            .put("platform", "android-tv")
+            .put("userAgent", DESKTOP_USER_AGENT)
+            .put("capabilities", bridge.capabilities())
+        val json = boot.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+        return """
+            (function () {
+              if (window.__STREAMBERT_TV__) return;
+              window.__STREAMBERT_TV__ = {
+                boot: $json,
+                queue: [],
+                receive: function (message) { this.queue.push(message); }
+              };
+            })();
+        """.trimIndent()
+    }
+
+    private fun guestAgent(): String = try {
+        assets.open("guest-agent.js").use { it.readBytes().toString(Charsets.UTF_8) }
+    } catch (_: Exception) {
+        "/* guest agent missing */"
+    }
+
+    private fun loadShell() {
+        webView.loadUrl("$APP_ORIGIN/assets/www/index.html")
+    }
+
+    private fun emptyResponse() = WebResourceResponse(
+        "text/plain",
+        "utf-8",
+        204,
+        "No Content",
+        emptyMap(),
+        ByteArrayInputStream(ByteArray(0)),
+    )
+
+    // ── Lifecycle and input ──────────────────────────────────────────────────
+
+    override fun onPause() {
+        // Leaving the app must silence playback immediately.
+        webView.evaluateJavascript(
+            "document.querySelectorAll('video').forEach(function (v) { try { v.pause(); } catch (e) {} });",
+            null,
+        )
+        webView.onPause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+        webView.requestFocus()
+    }
+
+    override fun onDestroy() {
+        bridge.shutdown()
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        // The page decides first: it closes the innermost overlay, then
+        // navigates back, and only at the root does the app leave.
+        webView.evaluateJavascript(
+            "(function(){try{return !!(window.__STREAMBERT_TV__ && window.__STREAMBERT_TV__.onBackKey && window.__STREAMBERT_TV__.onBackKey());}catch(e){return false;}})()",
+        ) { value ->
+            if (value != "true") {
+                if (customView != null) {
+                    webView.webChromeClient?.onHideCustomView()
+                } else {
+                    finish()
+                }
+            }
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!webView.hasFocus()) webView.requestFocus()
+        return super.dispatchKeyEvent(event)
+    }
+
+    /** Instrumentation reaches the shell through this; production code does not. */
+    internal fun webViewForTest(): WebView = webView
+
+    fun showNotification(params: JSONObject): Boolean {        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        val channelId = "streambert"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(channelId, "Streambert", NotificationManager.IMPORTANCE_LOW),
+            )
+        }
+        val notification = NotificationCompat.Builder(this, channelId)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(params.optString("title", "Streambert"))
+            .setContentText(params.optString("body", ""))
+            .setSilent(params.optBoolean("silent", false))
+            .build()
+        return try {
+            manager.notify(1, notification)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    companion object {
+        const val ASSET_HOST = "appassets.androidplatform.net"
+        const val APP_ORIGIN = "https://$ASSET_HOST"
+
+        /**
+         * Provider pages are written for desktop browsers; a WebView user
+         * agent ("wv") gets several of them rejected outright.
+         */
+        const val DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                "Chrome/131.0.0.0 Safari/537.36"
+    }
+}

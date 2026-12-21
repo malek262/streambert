@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CloseIcon, ExternalLinkIcon } from "./Icons";
+import PlayerGuest from "../components/PlayerGuest";
 
 // The renderer is loaded from file://, so a plain embed navigation would carry
 // no Referer and YouTube answers with "Error 153". A real navigation referrer
@@ -231,7 +232,7 @@ export default function TrailerModal({ trailerKey, title, onClose }) {
               </button>
             </div>
           ) : (
-            <webview
+            <PlayerGuest
               ref={webviewRef}
               src="about:blank"
               partition="persist:trailer"
