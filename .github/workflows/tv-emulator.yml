@@ -56,4 +56,15 @@ jobs:
           arch: x86
           profile: tv_1080p
           disable-animations: true
-          script: gradle -p android :app:connectedDebugAndroidTest --no-daemon
+          script: |
+            status=0
+            gradle -p android :app:connectedDebugAndroidTest --no-daemon || status=$?
+            adb logcat -d > "$GITHUB_WORKSPACE/logcat.txt" || true
+            exit $status
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-logcat
+          path: logcat.txt
+          retention-days: 7
