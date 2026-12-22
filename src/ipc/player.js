@@ -44,30 +44,20 @@ async function runInGuestFrames(wc, js) {
 // Same validation logic applies to every entry below, adding a new source
 // means adding a row here, not a new code path.
 //
-// IMPORTANT: GitHub and Codeberg use completely different asset URL structures:
-//   GitHub:   https://github.com/<owner>/<repo>/releases/download/<tag>/<file>
-//   Codeberg: https://codeberg.org/attachments/<uuid>
-//             (Gitea stores release attachments under /attachments/, not under the repo path)
+// Releases are published on this repository:
+//   https://github.com/<owner>/<repo>/releases/download/<tag>/<file>
 const TRUSTED_UPDATE_SOURCES = [
   {
     id: "github",
     origin: "https://github.com",
     // Must match the full repo path so an attacker can't use
     // a different repo on github.com to serve a malicious binary.
-    pathPrefix: "/truelockmc/streambert/releases/download/",
+    pathPrefix: "/malek262/streambert-app/releases/download/",
     redirectHosts: [
       "github.com",
       "objects.githubusercontent.com",
       "release-assets.githubusercontent.com",
     ],
-  },
-  {
-    id: "codeberg",
-    origin: "https://codeberg.org",
-    // Codeberg (Gitea) release assets are served from /attachments/<uuid>.
-    // The UUID is random and unguessable.
-    pathPrefix: "/attachments/",
-    redirectHosts: ["codeberg.org"],
   },
 ];
 
@@ -646,8 +636,7 @@ function register(getMainWindow, { writeSecretMigration }) {
         return { ok: false, error: "Invalid URL" };
       }
 
-      // Same check for every trusted source (GitHub, Codeberg, ...)
-      // see TRUSTED_UPDATE_SOURCES above.
+      // Same check for every trusted source, see TRUSTED_UPDATE_SOURCES above.
       const trustedSource = findTrustedUpdateSource(parsed);
       if (!trustedSource) {
         return { ok: false, error: "Unauthorized update source" };

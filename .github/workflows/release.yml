@@ -1,0 +1,100 @@
+name: Release
+
+# A release is cut by pushing a version tag. The tag must match package.json,
+# and the title, the assets and the APK version all come from that one number.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Linux packages + signed APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: The tag must match package.json
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="${GITHUB_REF_NAME#v}"
+          if [ "$VERSION" != "$TAG" ]; then
+            echo "tag $TAG does not match package.json version $VERSION" >&2
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Tests
+        run: npm test
+
+      - name: Install Linux packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools
+
+      - name: Build the Linux packages
+        run: npm run dist:linux
+
+      - name: Build the TV web bundle
+        run: npm run build:tv
+
+      - name: Restore the release key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/streambert-release.jks
+          {
+            echo "storeFile=streambert-release.jks"
+            echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+            echo "keyPassword=$ANDROID_KEY_PASSWORD"
+          } > android/keystore.properties
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build the signed APK
+        run: gradle -p android :app:assembleRelease --no-daemon
+
+      - name: Collect the assets
+        run: |
+          mkdir -p release
+          cp android/app/build/outputs/apk/release/app-release.apk "release/streambert-${VERSION}-android.apk"
+          for f in dist/*.deb; do cp "$f" "release/streambert-${VERSION}-amd64.deb"; done
+          for f in dist/*.AppImage; do cp "$f" "release/streambert-${VERSION}-x86_64.AppImage"; done
+          for f in dist/*.rpm; do cp "$f" "release/streambert-${VERSION}-1.x86_64.rpm"; done
+          for f in dist/*.pkg.tar.zst; do cp "$f" "release/streambert-${VERSION}-1-x86_64.pkg.tar.zst"; done
+          ls -la release
+
+      - name: Verify the APK signature
+        run: |
+          SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+          "$SIGNER" verify --print-certs "release/streambert-${VERSION}-android.apk" | head -4
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${VERSION}" \
+            --title "Streambert ${VERSION}" \
+            --notes "Linux (deb, AppImage, rpm, Arch) and Android TV / Google TV (signed APK), both built from the same version." \
+            --generate-notes \
+            release/*

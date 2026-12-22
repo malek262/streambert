@@ -1,14 +1,14 @@
-[![Downloads@latest](https://img.shields.io/github/downloads/truelockmc/streambert/latest/total?style=for-the-badge)](https://codeberg.org/truelockmc/streambert/releases/latest/)
-[![Release Version Badge](https://img.shields.io/github/v/release/truelockmc/streambert?style=for-the-badge)](https://github.com/truelockmc/streambert/releases)
-[![Issues Badge](https://img.shields.io/github/issues/truelockmc/streambert?style=for-the-badge)](https://github.com/truelockmc/streambert/issues)
-[![Closed Issues Badge](https://img.shields.io/github/issues-closed/truelockmc/streambert?color=%238256d0&style=for-the-badge)](https://github.com/truelockmc/streambert/issues?q=is%3Aissue+is%3Aclosed)<br>
+[![Downloads@latest](https://img.shields.io/github/downloads/malek262/streambert-app/latest/total?style=for-the-badge)](https://github.com/malek262/streambert-app/releases/latest)
+[![Release Version Badge](https://img.shields.io/github/v/release/malek262/streambert-app?style=for-the-badge)](https://github.com/malek262/streambert-app/releases)
+[![Issues Badge](https://img.shields.io/github/issues/malek262/streambert-app?style=for-the-badge)](https://github.com/malek262/streambert-app/issues)
+[![Closed Issues Badge](https://img.shields.io/github/issues-closed/malek262/streambert-app?color=%238256d0&style=for-the-badge)](https://github.com/malek262/streambert-app/issues?q=is%3Aissue+is%3Aclosed)<br>
 
-[![GitHub](https://img.shields.io/badge/GitHub-truelockmc%2Fstreambert-181717?style=for-the-badge&logo=github)](https://github.com/truelockmc/streambert)
-[![Codeberg](https://img.shields.io/badge/Codeberg-truelockmc%2Fstreambert-2185D0?style=for-the-badge&logo=codeberg)](https://codeberg.org/truelockmc/streambert)
-[![AUR Version](https://img.shields.io/aur/version/streambert-bin?style=for-the-badge&logo=archlinux)](https://aur.archlinux.org/packages/streambert-bin)
+[![GitHub](https://img.shields.io/badge/GitHub-malek262%2Fstreambert-app-181717?style=for-the-badge&logo=github)](https://github.com/malek262/streambert-app)
 # Streambert
+
+> **Modified build by Malek-Rsh.** One codebase, two builds: the Electron desktop app
+> (Linux) and the Android TV / Google TV app. Both ship from the same release.
 A cross-platform Electron Desktop App to stream and download any Movie, TV Series or Anime in the World. Zero Ads and Tracking[*](#privacy-disclaimer) <br></br>
-<a href="https://trendshift.io/repositories/31115" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/31115" alt="truelockmc%2Fstreambert | Trendshift" width="250" height="55"/></a>
 
 ![Logo](public/logo.svg)
 
@@ -34,7 +34,7 @@ A cross-platform Electron Desktop App to stream and download any Movie, TV Serie
 ![Download Subtitles](screenshots/subs.png)
 ![Download Everything](screenshots/download.png)
 ---
-[![Stargazers](https://reporoster.com/stars/dark/truelockmc/streambert)](https://github.com/truelockmc/streambert/stargazers)
+[![Stargazers](https://reporoster.com/stars/dark/malek262/streambert-app)](https://github.com/malek262/streambert-app/stargazers)
 ---
 ## Streaming
 The Application gets video streams from different hosters/aggregators, see [PLAYER_SOURCES](src/utils/api.js). <br></br>
@@ -55,7 +55,7 @@ Media Files for Animes are scraped from AllManga.to (i stole this mechanic from 
 
 ## Requirements
 
-- [Node.js](https://nodejs.org/) (>=22.12.0) installed (only if you aren't using [prebuilt Binaries](https://codeberg.org/truelockmc/streambert/releases/latest))
+- [Node.js](https://nodejs.org/) (>=22.12.0) installed (only if you aren't using [prebuilt Binaries](https://github.com/malek262/streambert-app/releases/latest))
 - A free TMDB API Read Access Token ([Guide on how to get one](tmdb-tutorial.md))
 - For downloading, [this Program](https://github.com/truelockmc/vid-dl-cli-only/releases/latest) somewhere on your PC and [ffmpeg](https://ffmpeg.org/download.html) installed
 
@@ -66,7 +66,7 @@ It's saved locally, you only need to do this once.
 
 ### Linux, Manual (.deb / .AppImage / .pacman)
 
-Download the latest `.deb` `.pacman` or `.AppImage` from the [Releases](https://codeberg.org/truelockmc/streambert/releases/latest) page.
+Download the latest `.deb` `.rpm` `.pacman` or `.AppImage` from the [Releases](https://github.com/malek262/streambert-app/releases/latest) page. The same release carries the Android TV / Google TV APK.
 ```bash
 # .deb
 sudo dpkg -i streambert_*.deb
@@ -80,10 +80,10 @@ chmod +x Streambert-x64.AppImage && ./Streambert-x64.AppImage
 
 ### Windows
 
-Download the latest `Streambert Setup *.exe` from the [Releases](https://codeberg.org/truelockmc/streambert/releases/latest) page and run it.
+Download the latest `Streambert Setup *.exe` from the [Releases](https://github.com/malek262/streambert-app/releases/latest) page and run it.
 
 ### macOS
-Download the latest `Streambert-*-universal.dmg` from the [Releases](https://codeberg.org/truelockmc/streambert/releases/latest) page, open it and drag Streambert to your Applications folder.
+Download the latest `Streambert-*-universal.dmg` from the [Releases](https://github.com/malek262/streambert-app/releases/latest) page, open it and drag Streambert to your Applications folder.
 
 ---
 
@@ -171,7 +171,7 @@ This application is provided "as is" for educational purposes. The developer:
 - Does not control third-party content providers
 - Encourages users to support content creators through legal means
 
-[![RepoStars](https://repostars.dev/api/embed?repo=truelockmc%2Fstreambert&theme=dark)](https://repostars.dev/?repos=truelockmc%2Fstreambert&theme=dark)
+[![RepoStars](https://repostars.dev/api/embed?repo=malek262%2Fstreambert-app&theme=dark)](https://repostars.dev/?repos=malek262%2Fstreambert-app&theme=dark)
 
 <details>
     <summary>Project Structure</summary>

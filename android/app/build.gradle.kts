@@ -1,12 +1,17 @@
 import java.util.Properties
+import groovy.json.JsonSlurper
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersionName = "2.7.0-tv.1"
-val appVersionCode = 27001
+// One version for both builds: package.json is the source of truth, so a
+// desktop release and an Android release can never drift apart.
+val packageJson = JsonSlurper().parse(rootProject.file("../package.json")) as Map<*, *>
+val appVersionName = packageJson["version"] as String
+val versionParts = appVersionName.split(".").map { it.toIntOrNull() ?: 0 }
+val appVersionCode = versionParts[0] * 10000 + versionParts[1] * 100 + versionParts[2]
 
 android {
     namespace = "com.streambert.tv"
@@ -22,18 +27,22 @@ android {
     }
 
     signingConfigs {
-        // A release keystore is supplied by the owner through keystore.properties
-        // (never committed). Without it the release variant stays unsigned and
-        // the build prints which property was missing.
+        // The release key comes from android/keystore.properties (never
+        // committed) or from the STREAMBERT_KEYSTORE_* environment variables
+        // a CI job sets. Without a key the release build stops instead of
+        // producing an APK nobody can install.
         create("release") {
             val props = Properties()
             val file = rootProject.file("keystore.properties")
             if (file.exists()) {
                 file.inputStream().use { props.load(it) }
-                storeFile = rootProject.file(props.getProperty("storeFile"))
-                storePassword = props.getProperty("storePassword")
-                keyAlias = props.getProperty("keyAlias")
-                keyPassword = props.getProperty("keyPassword")
+            }
+            val storePath = props.getProperty("storeFile") ?: System.getenv("STREAMBERT_KEYSTORE_FILE")
+            if (!storePath.isNullOrBlank()) {
+                storeFile = rootProject.file(storePath)
+                storePassword = props.getProperty("storePassword") ?: System.getenv("STREAMBERT_KEYSTORE_PASSWORD")
+                keyAlias = props.getProperty("keyAlias") ?: System.getenv("STREAMBERT_KEY_ALIAS")
+                keyPassword = props.getProperty("keyPassword") ?: System.getenv("STREAMBERT_KEY_PASSWORD")
             }
         }
     }
@@ -70,6 +79,23 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+// A release APK without a signature cannot be installed, so the packaging
+// task stops and says what is missing instead of shipping it.
+val releaseSigningConfigured = android.signingConfigs.getByName("release").storeFile != null
+gradle.taskGraph.whenReady { graph ->
+    val buildsRelease = graph.allTasks.any {
+        it.name == "assembleRelease" || it.name == "packageRelease" || it.name == "bundleRelease"
+    }
+    if (buildsRelease && !releaseSigningConfigured) {
+        throw GradleException(
+            "release signing is not configured: add android/keystore.properties " +
+                "(storeFile, storePassword, keyAlias, keyPassword) or set " +
+                "STREAMBERT_KEYSTORE_FILE, STREAMBERT_KEYSTORE_PASSWORD, " +
+                "STREAMBERT_KEY_ALIAS and STREAMBERT_KEY_PASSWORD",
+        )
     }
 }
 

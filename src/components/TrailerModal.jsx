@@ -8,7 +8,7 @@ import PlayerGuest from "../components/PlayerGuest";
 // plus a matching `origin` parameter is what the player requires; `loadURL`
 // sets it, `src` cannot.
 const EMBED_ORIGIN = "https://github.com";
-const EMBED_REFERRER = "https://github.com/malek262/streambert";
+const EMBED_REFERRER = "https://github.com/malek262/streambert-app";
 
 const embedUrl = (key, autoplay) =>
   `https://www.youtube-nocookie.com/embed/${key}` +

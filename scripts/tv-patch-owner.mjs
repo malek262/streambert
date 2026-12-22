@@ -20,7 +20,7 @@ function patch(file, edits) {
   console.log(`patched ${file}`);
 }
 
-const REPO = "malek262/streambert-android";
+const REPO = "malek262/streambert-app";
 const OWNER_URL = "https://github.com/malek262";
 
 // ── Updates: the repo is the owner's, and Codeberg is gone ──────────────────

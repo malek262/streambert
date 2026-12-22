@@ -270,11 +270,11 @@ export default function KeyboardShortcutsModal({ onClose }) {
             </div>
           </div>
           <a
-            href="https://github.com/malek262/streambert-android"
+            href="https://github.com/malek262/streambert-app"
             onClick={(e) => {
               e.preventDefault();
               window.electron?.openExternal(
-                "https://github.com/malek262/streambert-android",
+                "https://github.com/malek262/streambert-app",
               );
             }}
             style={{

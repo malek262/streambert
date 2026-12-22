@@ -3,7 +3,7 @@
 //
 // Releases are published on the owner's GitHub repository.
 
-export const GITHUB_REPO = "malek262/streambert-android";
+export const GITHUB_REPO = "malek262/streambert-app";
 
 // ── Source registry ───────────────────────────────────────────────────────────
 // Each entry just describes *where* to fetch from and how to build the
@@ -81,8 +81,11 @@ export async function checkForUpdates(source = DEFAULT_UPDATE_SOURCE) {
     if (name.endsWith(".appimage")) assets.appimage = downloadUrl;
     else if (name.endsWith(".deb")) assets.deb = downloadUrl;
     else if (name.endsWith(".exe")) assets.exe = downloadUrl;
-    else if (name.endsWith(".pacman")) assets.pacman = downloadUrl;
+    // An Arch package is *.pkg.tar.zst; ".pacman" is not a real extension.
+    else if (name.endsWith(".pacman") || name.endsWith(".pkg.tar.zst")) assets.pacman = downloadUrl;
+    else if (name.endsWith(".rpm")) assets.rpm = downloadUrl;
     else if (name.endsWith(".dmg")) assets.dmg = downloadUrl;
+    else if (name.endsWith(".apk")) assets.apk = downloadUrl;
   }
 
   return {

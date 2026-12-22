@@ -719,18 +719,48 @@ export default function UpdateModal({
             <div
               style={{ fontSize: 12, color: "var(--text3)", marginBottom: 12 }}
             >
-              Could not detect install format. Use the{" "}
-              <a
-                href={url}
-                onClick={(e) => {
-                  e.preventDefault();
-                  window.electron?.openExternal(url);
-                }}
-                style={{ color: "var(--red)", cursor: "pointer" }}
-              >
-                {sourceLabel || "GitHub"} releases page
-              </a>{" "}
-              to download manually.
+              {assets?.apk ? (
+                <>
+                  This build cannot install an update by itself. Download{" "}
+                  <a
+                    href={assets.apk}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      window.electron?.openExternal(assets.apk);
+                    }}
+                    style={{ color: "var(--red)", cursor: "pointer" }}
+                  >
+                    the APK
+                  </a>{" "}
+                  and install it over this app, or open the{" "}
+                  <a
+                    href={url}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      window.electron?.openExternal(url);
+                    }}
+                    style={{ color: "var(--red)", cursor: "pointer" }}
+                  >
+                    {sourceLabel || "GitHub"} releases page
+                  </a>
+                  .
+                </>
+              ) : (
+                <>
+                  Could not detect install format. Use the{" "}
+                  <a
+                    href={url}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      window.electron?.openExternal(url);
+                    }}
+                    style={{ color: "var(--red)", cursor: "pointer" }}
+                  >
+                    {sourceLabel || "GitHub"} releases page
+                  </a>{" "}
+                  to download manually.
+                </>
+              )}
             </div>
           )}
 

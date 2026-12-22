@@ -2521,7 +2521,7 @@ function SubtitleSettingsSection() {
                 }}
                 onClick={() =>
                   window.electron?.openExternal(
-                    "https://codeberg.org/truelockmc/streambert/src/branch/main/wyzie-tutorial.md",
+                    "https://github.com/malek262/streambert-app/blob/main/wyzie-tutorial.md",
                   )
                 }
               >
