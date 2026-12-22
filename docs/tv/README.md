@@ -66,13 +66,24 @@ device run before it can be called working.
 - On an Android TV emulator image (API 30, `android-tv`), the installed app
   loads the packaged shell, completes the bridge handshake and mounts the
   React app: `android/app/src/androidTest/.../SmokeTest.kt`, 2/2 passing.
+- On a Google TV emulator (`sdk_google_atv64_x86_64`), driven over the WebView
+  debugger:
+  - the title-resolved sources answer exactly as the desktop resolver does for
+    the same title: Akwam (mp4) and Shahid4u (m3u8) resolve and play through
+    the app's own player, and the providers that have no match for a title
+    report the same "No playable stream found" as the desktop does;
+  - the desktop's ad/tracker blocklist blocks guest requests (a guest frame to
+    a listed host and a real provider page both raise the blocked counter),
+    while the app's own traffic stays untouched;
+  - the TMDB token survives a restart through the Android Keystore.
 
 ## Known gaps
 
 - **No physical TV has been used.** Everything device-dependent (readability
   from the sofa, WebView video decoding, memory, remote feel) is unverified.
-- **No provider has been played.** The framing table below is a header probe;
-  playback, seeking, subtitles and progress on a real device are untested.
+- **Foreign providers have not been played end to end.** Their guest documents
+  load and their ad requests are blocked, but playback inside a guest frame
+  still needs a device run.
 - **aether cannot be framed** and has no fallback viewer yet.
 - **Guest pages that need a pointer** rely on the remote cursor; the cursor
   only exists while the guest frame has focus.
