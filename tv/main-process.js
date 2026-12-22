@@ -12,10 +12,18 @@ const { ipcMain } = electron;
 const playerHost = require("./player-host.js");
 const { callNativeSafe } = require("../src/platform/tv/bridge.js");
 
-// The Arabic tier logs its decisions only when ARABIC_DEBUG is on (the esbuild
-// define reads the flag from localStorage). Those lines are the only way to see
-// where a provider stops, so on the TV they are mirrored into the app's own
-// diagnostics log.
+// The Arabic tier logs its decisions only when ARABIC_DEBUG is on; the build
+// points that at this global, which Settings turns on through localStorage.
+// It has to be set before the tier is required.
+try {
+  globalThis.__STREAMBERT_ARABIC_DEBUG__ =
+    localStorage.getItem("streambert.arabicDebug") === "1" ? "1" : "";
+} catch {
+  globalThis.__STREAMBERT_ARABIC_DEBUG__ = "";
+}
+
+// Those lines are the only way to see where a provider stops, so on the TV
+// they are mirrored into the app's own diagnostics log.
 const consoleError = console.error.bind(console);
 console.error = (...args) => {
   consoleError(...args);

@@ -60,10 +60,9 @@ await build({
     electron: shim("electron"),
   },
   // The Arabic tier's own logging is behind ARABIC_DEBUG; on the TV the flag
-  // comes from localStorage so it can be turned on from Settings.
+  // is a global the entry fills from localStorage, so Settings can turn it on.
   define: {
-    "process.env.ARABIC_DEBUG":
-      "String((typeof localStorage !== 'undefined' && localStorage.getItem('streambert.arabicDebug')) || '')",
+    "process.env.ARABIC_DEBUG": "__STREAMBERT_ARABIC_DEBUG__",
   },
 });
 
