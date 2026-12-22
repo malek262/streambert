@@ -19,6 +19,22 @@ const MATCH_THRESHOLD = 0.5;
 const AMBIGUOUS_DELTA = 0.07;
 
 /**
+ * MyCima reads a colon in a query as syntax: "Dexter: Resurrection" returns
+ * its home page while "Dexter Resurrection" returns matching titles. Keep the
+ * input and add a search-only variant; punctuation remains available to match
+ * scoring, and other punctuation (e.g. "S.W.A.T.") remains intact.
+ */
+const QUERY_SYNTAX = /[:：]+/g;
+
+/** A query with the same words and none of the syntax punctuation. */
+function searchSafeQuery(text) {
+  return String(text ?? "")
+    .replace(QUERY_SYNTAX, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
  * Ordered query candidates for a title-only provider search.
  * Original title first (Arabic content is indexed under its Arabic name),
  * then the localised/English title, then year-suffixed variants, then the
@@ -70,6 +86,10 @@ function buildQueryTitles({
       const withSeason = `${text} الموسم ${ordinal} الحلقة ${episode}`;
       if (!out.includes(withSeason)) out.push(withSeason);
     }
+  }
+  for (const text of [...out]) {
+    const safe = searchSafeQuery(text);
+    if (safe && safe !== text && !out.includes(safe)) out.push(safe);
   }
   return out;
 }
@@ -294,6 +314,7 @@ function dedupeCandidates(candidates) {
 module.exports = {
   buildQueryTitles,
   buildBareQueryTitles,
+  searchSafeQuery,
   scoreCandidate,
   tokenDice,
   pickBestCandidate,

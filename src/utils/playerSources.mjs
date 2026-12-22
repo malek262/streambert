@@ -77,10 +77,26 @@ const arabicSource = ({ id, label, note, home, disabled = false }) => ({
   tvUrl: () => home,
 });
 
+/**
+ * Providers the provider directory turned off (`enabled: false` in
+ * src/ipc/arabicProviders.json, shipped or downloaded). The main process
+ * already refuses to resolve them; this keeps them out of the pickers too,
+ * without an app update. Empty until the directory is read.
+ */
+const remoteDisabled = new Set();
+
+/** Feed the directory's answer in once: `getArabicProviders()` in the renderer. */
+export function applyArabicProviderDirectory(status) {
+  remoteDisabled.clear();
+  for (const provider of status?.providers || []) {
+    if (provider?.enabled === false && provider.id) remoteDisabled.add(provider.id);
+  }
+}
+
 const ARABIC_SOURCES = [
   arabicSource({ id: "cinemana", label: "Cinemana", note: "AR", home: "https://cinamana.online" }),
   arabicSource({ id: "akwam", label: "Akwam", note: "AR", home: "https://akwam.ss" }),
-  arabicSource({ id: "alooytv", label: "AlooyTV", note: "AR", home: "https://bt.alooy-tv.xyz" }),
+  arabicSource({ id: "alooytv", label: "AlooyTV", note: "AR", home: "https://w.ilooytv.xyz" }),
   arabicSource({ id: "wecima", label: "Wecima", note: "AR", home: "https://wecima.energy" }),
   arabicSource({ id: "mycima", label: "Mycima", note: "AR", home: "https://mycima.directory" }),
   arabicSource({ id: "faselhd", label: "FaselHD", note: "AR", home: "https://faselhd.pro" }),
@@ -730,7 +746,8 @@ export const sourceNoDownload = (sourceId) => flag(sourceId, "noDownload");
 export const sourceNoSubtitles = (sourceId) => flag(sourceId, "noSubtitles");
 
 // Source is switched off in the picker (nothing can be resolved from it today)
-export const sourceIsDisabled = (sourceId) => !!strictSource(sourceId)?.disabled;
+export const sourceIsDisabled = (sourceId) =>
+  !!strictSource(sourceId)?.disabled || remoteDisabled.has(sourceId);
 
 /**
  * Sources grouped for the picker, in SOURCE_GROUPS order.
@@ -742,7 +759,9 @@ export const getGroupedSources = ({ type = "movie" } = {}) =>
     ...group,
     sources: PLAYER_SOURCES.filter(
       (source) =>
-        source.group === group.id && !(type === "tv" && source.movieOnly),
+        source.group === group.id &&
+        !(type === "tv" && source.movieOnly) &&
+        !remoteDisabled.has(source.id),
     ),
   })).filter((group) => group.sources.length > 0);
 
@@ -756,7 +775,7 @@ export const getGroupedSources = ({ type = "movie" } = {}) =>
  */
 export const getNextSourceId = (currentId, { type = "movie", isAnime } = {}) => {
   const usable = PLAYER_SOURCES.filter(
-    (source) => !(type === "tv" && source.movieOnly) && !source.disabled,
+    (source) => !(type === "tv" && source.movieOnly) && !sourceIsDisabled(source.id),
   );
   const known = PLAYER_SOURCES.some((source) => source.id === currentId);
   const startIndex = known

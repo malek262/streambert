@@ -36,6 +36,7 @@ import {
 import Sidebar from "./components/Sidebar";
 import usePageScroll from "./utils/usePageScroll";
 import { orderWithShortcuts, setShortcut } from "./utils/sidebar.mjs";
+import { applyArabicProviderDirectory } from "./utils/playerSources.mjs";
 import SearchModal from "./components/SearchModal";
 import SetupScreen from "./components/SetupScreen";
 import CloseConfirmModal from "./components/CloseConfirmModal";
@@ -106,6 +107,24 @@ export default function App() {
   useEffect(() => {
     configureBrands(apiKey);
   }, [apiKey]);
+
+  // The provider directory (seeds / domains) ships inside the app and is
+  // refreshed from the repository by the main process. Reading it here keeps a
+  // provider the directory turned off out of the source pickers.
+  useEffect(() => {
+    let alive = true;
+    const apply = status => {
+      if (alive && status) applyArabicProviderDirectory(status);
+    };
+    const check = () => window.electron?.refreshArabicProviders?.().then(apply).catch(() => {});
+    window.electron?.getArabicProviders?.().then(apply).catch(() => {}).finally(() => { if (alive) check(); });
+    // The registry enforces the daily interval, also across app restarts.
+    const timer = setInterval(check, 3600000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
   const [apiKeyLoaded, setApiKeyLoaded] = useState(false);
   const [skipped, setSkipped] = useState(false);
   const [apiKeyStatus, setApiKeyStatus] = useState("checking"); // 'checking' | 'ok' | 'invalid_token' | 'unreachable'

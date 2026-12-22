@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import i18n from "../i18n";
-import { resolveWebviewStream } from "./arabicSourceFlow";
+import { normalizeServers, resolveArabicServerFlow, resolveWebviewStream } from "./arabicSourceFlow";
 import { createPlaybackRecovery } from "./playbackRecovery.mjs";
 import { sourceResolver } from "./playerSources.mjs";
 import { storage } from "./storage";
@@ -18,20 +18,30 @@ export function usePlaybackRecovery({
   setWebviewLoading,
   setUnhealthyHost,
   setResolveError,
+  resolveError,
   streamHeadersRef,
   setM3u8Url,
 }) {
   const [pickNonce, setPickNonce] = useState(0);
   const recovery = useRef(null);
   const pendingPage = useRef(null);
+  const [selection, setSelection] = useState(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const selectionRef = useRef(null);
+  const refreshSelectedServerRef = useRef(null);
+  selectionRef.current = selection;
 
   useEffect(() => {
     recovery.current = createPlaybackRecovery();
     pendingPage.current = null;
-  }, [progressKey, playerSource, dubMode]);
+    setSelection(null);
+    setPickerOpen(false);
+  }, [playing, progressKey, playerSource, dubMode]);
 
   const restart = useCallback(() => {
     pendingPage.current = null;
+    setSelection(null);
+    setPickerOpen(false);
     resetPlayerState();
     setUnhealthyHost(false);
     setWebviewLoading(true);
@@ -52,7 +62,11 @@ export function usePlaybackRecovery({
         resolvedPlayerUrlRef.current,
         event?.token,
       );
-      if (action === "refresh") restart();
+      if (action === "refresh") {
+        Promise.resolve(refreshSelectedServerRef.current?.())
+          .then(ok => { if (!ok) restart(); })
+          .catch(restart);
+      }
       if (action === "exhausted") {
         resetPlayerState();
         setResolveError(i18n.t("sources.streamRejected"));
@@ -78,11 +92,57 @@ export function usePlaybackRecovery({
 
   const openWebview = useCallback(
     (res) => {
-      recovery.current.open(res.servers);
+      // The recovery rotates through the player URLs that are *not* playing;
+      // the picker shows the same list with the names the provider gave them.
+      // The playing one goes first because `open` drops the head of the list,
+      // and it is not necessarily the page's first server.
+      const others = normalizeServers(res)
+        .map((server) => server.url)
+        .filter((url) => url && url !== res.url);
+      recovery.current.open([res.url, ...others]);
       loadPage(res.url);
     },
     [loadPage],
   );
+
+  /**
+   * A server the viewer picked: the current recovery budget belongs to the
+   * previous choice, and a full restart would resolve the title again.
+   */
+  const switchPlayer = useCallback((res) => {
+    recovery.current = createPlaybackRecovery();
+    pendingPage.current = null;
+    setPickerOpen(false);
+    setSelection(res);
+    setResolveError(null);
+    setWebviewLoading(true);
+    resolvedPlayerUrlRef.current = res.playerUrl;
+    setResolvedPlayerUrl(res.playerUrl);
+    streamHeadersRef.current = {
+      url: res.streamUrl,
+      headers: res.headers || {},
+      followRedirects: res.followRedirects !== false,
+    };
+    setM3u8Url(res.streamUrl);
+  }, [resolvedPlayerUrlRef, setResolvedPlayerUrl, setM3u8Url, setResolveError, setWebviewLoading, streamHeadersRef]);
+
+  const refreshSelectedServer = useCallback(async () => {
+    const selected = selectionRef.current;
+    if (!selected?.sourceId || !selected.pageUrl || selected.serverId == null) return false;
+    const current = () => playing && selectionRef.current === selected;
+    const result = await resolveArabicServerFlow(
+      { sourceId: selected.sourceId, url: selected.pageUrl, serverId: selected.serverId },
+      { startTime: storage.get("dlTime_" + progressKey) || 0, isCurrent: current },
+    );
+    if (!current() || !result.ok) return false;
+    if (result.kind === "webview") {
+      setSelection(result);
+      recovery.current = createPlaybackRecovery();
+      loadPage(result.url);
+    } else switchPlayer(result);
+    return true;
+  }, [playing, progressKey, loadPage, setSelection, switchPlayer]);
+  refreshSelectedServerRef.current = refreshSelectedServer;
 
   useEffect(() => {
     if (!playing || !resolvedPlayerUrl || pendingPage.current !== resolvedPlayerUrl)
@@ -94,10 +154,15 @@ export function usePlaybackRecovery({
       const res = await resolveWebviewStream(guest, {
         startTime: storage.get("dlTime_" + progressKey) || 0,
         signal,
+        pageUrl: selection?.pageUrl,
       }).catch(() => ({ ok: false, error: "player-start" }));
       if (signal.aborted || pendingPage.current !== resolvedPlayerUrl) return;
       pendingPage.current = null;
       if (res.ok) {
+        setSelection(previous => {
+          const active = previous?.servers?.find(row => row.url === resolvedPlayerUrl);
+          return active ? { ...previous, serverId: active.id, serverLabel: active.label } : previous;
+        });
         resolvedPlayerUrlRef.current = res.playerUrl;
         setResolvedPlayerUrl(res.playerUrl);
         streamHeadersRef.current = {
@@ -135,7 +200,15 @@ export function usePlaybackRecovery({
     streamHeadersRef,
     loadPage,
     restart,
+    selection,
   ]);
 
-  return { pickNonce, setPickNonce, openWebview, retryPlayback };
+  const canPick = playing && selection?.sourceId === playerSource &&
+    selection?.servers?.length > 1 && selection.pageUrl && resolvedPlayerUrl && !pendingPage.current && !resolveError;
+  const serverPicker = canPick ? {
+    selection, progressKey, onReady: switchPlayer, onClose: () => setPickerOpen(false),
+    isCurrent: () => resolvedPlayerUrlRef.current === resolvedPlayerUrl,
+  } : null;
+  return { pickNonce, setPickNonce, openWebview, retryPlayback, setSelection, serverPicker,
+    arabicPickerOpen: !!serverPicker && pickerOpen, setPickerOpen };
 }

@@ -111,6 +111,7 @@ import ArabicSourcePicker from "../components/ArabicSourcePicker";
 import EmbedwaveSourcePicker from "../components/EmbedwaveSourcePicker";
 import EmbedwaveLoader from "../components/EmbedwaveLoader";
 import PlayerServerStatus from "../components/PlayerServerStatus";
+import ArabicServerPicker from "../components/ArabicServerPicker";
 import { sourceSummary } from "../utils/embedwaveFormat.mjs";
 import { playerPageOptions } from "../utils/playerPageOptions.mjs";
 import {
@@ -627,7 +628,8 @@ export default function MoviePage({
     };
   }, [item.id, isAnime]);
 
-  const { pickNonce, setPickNonce, openWebview, retryPlayback } = usePlaybackRecovery({
+  const { pickNonce, setPickNonce, openWebview, retryPlayback, setSelection, serverPicker,
+    arabicPickerOpen, setPickerOpen } = usePlaybackRecovery({
     playing,
     playerSource,
     progressKey,
@@ -744,6 +746,7 @@ export default function MoviePage({
           setMatchedSource(
             res.matched ? { ...res.matched, source: playerSource } : null,
           );
+          if (!isEmbedwave) setSelection(res);
           if (res.kind === "webview") {
             openWebview(res);
             return;
@@ -817,7 +820,7 @@ export default function MoviePage({
         embedwaveRequestIdRef.current = null;
       }
     };
-  }, [playing, item.id, playerSource, dubMode, pickNonce, openWebview]);
+  }, [playing, item.id, playerSource, dubMode, pickNonce, openWebview, setSelection]);
 
   // The native EmbedWave resolver paints its provider list as answers arrive
   useEffect(() => {
@@ -882,6 +885,11 @@ export default function MoviePage({
       if (resolveEpochRef.current === epoch) setEmbedwaveLoading(false);
     }
   }, [embedwaveArgs, embedwaveProviders.length]);
+
+  const handleOpenArabicPicker = () => {
+    setShowSourceMenu(false);
+    setPickerOpen(true);
+  };
 
   const handleLoadEmbedwaveSources = useCallback(
     async (provider) => {
@@ -1087,13 +1095,13 @@ export default function MoviePage({
   }, []);
 
   useEffect(() => {
-    setPlayerGamepadActive(gamepadEnabled && playing);
+    setPlayerGamepadActive(gamepadEnabled && playing && !arabicPickerOpen);
     return () => setPlayerGamepadActive(false);
-  }, [playing, gamepadEnabled]);
+  }, [playing, gamepadEnabled, arabicPickerOpen]);
 
   useEffect(() => {
     const wv = webviewRef.current;
-    if (!wv || !playing || !gamepadEnabled) return;
+    if (!wv || !playing || !gamepadEnabled || arabicPickerOpen) return;
 
     const inject = () => {
       wv.executeJavaScript(GAMEPAD_PLAYER_SCRIPT).catch(() => {});
@@ -1122,7 +1130,7 @@ export default function MoviePage({
       } catch {}
     };
     // playerSource: the webview is remounted when the UA mode changes
-  }, [playing, gamepadEnabled, playerSource]);
+  }, [playing, gamepadEnabled, playerSource, arabicPickerOpen]);
 
   // Attach webview load events so we know when the new source has painted
   useEffect(() => {
@@ -2098,6 +2106,15 @@ export default function MoviePage({
                   {t("sources.embedwave.servers")}
                 </button>
               )}
+              {serverPicker && (
+                <button
+                  className="player-overlay-btn player-overlay-btn--servers"
+                  onClick={handleOpenArabicPicker}
+                  title={t("sources.embedwave.servers")}
+                >
+                  {t("sources.embedwave.servers")}
+                </button>
+              )}
               {matchedSource?.title && (
                 <span className="player-overlay-matched" title={matchedSource.title}>
                   {matchedSource.title}
@@ -2255,6 +2272,12 @@ export default function MoviePage({
               onOpen={handleOpenEmbedwavePicker}
             />
           )}
+          {serverPicker && (
+            <PlayerServerStatus
+              current={{ providerName: serverPicker.selection.serverLabel }}
+              onOpen={handleOpenArabicPicker}
+            />
+          )}
 
           {displayPct > 0 && (
             <div className="progress-bar-row">
@@ -2342,6 +2365,8 @@ export default function MoviePage({
           onClose={() => setSourcePicker(null)}
         />
       )}
+
+      {arabicPickerOpen && <ArabicServerPicker {...serverPicker} />}
 
       {embedwavePickerOpen && (
         <EmbedwaveSourcePicker

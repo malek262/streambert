@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "version": "2026-12-22.1",
+  "updatedAt": "2026-12-22T12:00:00Z",
+  "providers": {
+    "cinemana": {
+      "name": "Cinemana",
+      "home": "https://cinamana.online",
+      "enabled": true,
+      "seeds": ["https://cinamana.online", "https://cinamana.cc", "https://cinemana.cc"],
+      "landings": []
+    },
+    "akwam": {
+      "name": "Akwam",
+      "home": "https://akwam.ss",
+      "enabled": true,
+      "seeds": ["https://akwam.ss", "https://akwam.net"],
+      "landings": []
+    },
+    "alooytv": {
+      "name": "AlooyTV",
+      "home": "https://w.ilooytv.xyz",
+      "enabled": true,
+      "seeds": ["https://w.ilooytv.xyz"],
+      "landings": [
+        {
+          "url": "https://ilooytv.com/",
+          "domain": "ilooytv.xyz"
+        }
+      ]
+    },
+    "wecima": {
+      "name": "Wecima",
+      "home": "https://wecima.energy",
+      "enabled": true,
+      "seeds": ["https://wecima.digital", "https://wecima.energy"],
+      "landings": []
+    },
+    "mycima": {
+      "name": "MyCima",
+      "home": "https://mycima.directory",
+      "enabled": true,
+      "seeds": ["https://mycima.directory", "https://mycima.coupons", "https://mycima.house"],
+      "landings": []
+    },
+    "faselhd": {
+      "name": "FaselHD",
+      "home": "https://faselhd.pro",
+      "enabled": true,
+      "seeds": ["https://faselhd.pro", "https://web121012x.faselhdx.life"],
+      "landings": []
+    },
+    "lodynet": {
+      "name": "Lodynet",
+      "home": "https://lodynet.watch",
+      "enabled": false,
+      "seeds": ["https://lodynet.watch"],
+      "landings": []
+    },
+    "shahid4u": {
+      "name": "Shahid4u",
+      "home": "https://shiid4u.here",
+      "enabled": true,
+      "seeds": ["https://shiid4u.here", "https://shhed4u.net", "https://shahied-4u.net"],
+      "landings": []
+    }
+  }
+}

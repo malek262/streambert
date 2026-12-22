@@ -17,6 +17,7 @@ const defaultHttp = require("./arabicHttp");
 const { SEEDS, createDomainResolver, isHostFailure } = require("./arabicDomains");
 const { createCache } = require("./arabicCache");
 const { createMemo } = require("./arabicMemo");
+const { createProviderRegistry } = require("./arabicProviders.js");
 
 // Pure helpers are CommonJS and live next to this file: everything the main
 // process loads at runtime must stay inside the packaged roots (src/ipc/**),
@@ -29,13 +30,15 @@ const _mods = {
 };
 
 const DEBUG = !!process.env.ARABIC_DEBUG;
+const redact = message => String(message).replace(/https?:\/\/[^\s]+/gi, link => {
+  try { return new URL(link).origin; } catch { return "[url]"; }
+});
 const log = (...args) => {
-  if (DEBUG) console.error("[arabic]", ...args);
+  if (DEBUG) console.error("[arabic]", ...args.map(redact));
 };
 
 /** How many pages a paginating provider search walks. */
 const CINEMANA_PAGES = 3;
-const SHAHID_PAGES = 3;
 const LODYNET_PAGES = 2;
 /** FaselHD's live search answers 429 after ~8 rapid calls. */
 const FASELHD_MIN_GAP_MS = 1100;
@@ -49,7 +52,7 @@ const JUNK_TITLES =
   /^(عرض|عرض جميع|عرض الكل|show all|all results|more|next|previous|التالي|السابق|تحميل|مشاهدة|watch|download)$/i;
 
 const httpError = (url, status) => {
-  const error = new Error(`HTTP ${status} from ${url}`);
+  const error = new Error(`HTTP ${status} from ${redact(url)}`);
   error.status = status;
   error.url = url;
   return error;
@@ -81,9 +84,31 @@ function createLayer(options = {}) {
     get: (key) => cache.get(`origin:${key}`)?.value ?? null,
     set: (key, value) => cache.set(`origin:${key}`, value),
   };
-  const domains =
-    options.domains ||
-    createDomainResolver({ request: http.request, now, store: domainStore, log });
+  // The provider directory: built-in file, refreshed from the repo at most once
+  // a day. The resolver reads it through live views, so a refresh takes effect
+  // on the next resolve without rebuilding anything.
+  const providers =
+    options.providers || createProviderRegistry({ request: http.request, now, log });
+  let activeDirectory;
+  let activeDomains;
+  function domainsForRevision() {
+    if (options.domains) return options.domains;
+    const revision = providers.version();
+    if (activeDirectory === revision) return activeDomains;
+    activeDirectory = revision;
+    activeDomains = createDomainResolver({
+      request: http.request,
+      now,
+      store: {
+        get: id => domainStore.get(`${revision}:${id}`),
+        set: (id, value) => domainStore.set(`${revision}:${id}`, value),
+      },
+      log,
+      seeds: Object.fromEntries(SOURCE_IDS.map(id => [id, providers.seedsFor(id)])),
+      landings: Object.fromEntries(SOURCE_IDS.map(id => [id, providers.landingsFor(id)])),
+    });
+    return activeDomains;
+  }
   const lastSearchAt = new Map();
 
   // ── Session cache ──────────────────────────────────────────────────────────
@@ -124,7 +149,7 @@ function createLayer(options = {}) {
       if (requested !== ctx.base) return res;
       if (finalOrigin !== ctx.base && res.status >= 200 && res.status < 400) {
         ctx.base = finalOrigin;
-        domains.remember(ctx.sourceId, finalOrigin);
+        ctx.domains.remember(ctx.sourceId, finalOrigin);
       }
       return res;
     };
@@ -164,7 +189,7 @@ function createLayer(options = {}) {
       poolKey: null,
       usePool: true,
       cache,
-      domains,
+      domains: domainsForRevision(),
       now,
     };
     ctx.http = wrapHttp(ctx);
@@ -178,6 +203,7 @@ function createLayer(options = {}) {
    * a 404 on one post or a 403 from a bare POST says nothing about the host.
    */
   async function withBase(sourceId, ctx, fn) {
+    const domains = ctx.domains;
     const origin = await domains.resolveBase(sourceId, { jar: ctx.jar });
     if (!origin) throw new Error(`${sourceId}: no reachable domain`);
     ctx.base = origin;
@@ -839,14 +865,25 @@ function createLayer(options = {}) {
 
     return withBase("alooytv", ctx, async () => {
       const headers = { Referer: `${ctx.base}/` };
-      // `/?s=` is ignored by the site and answers with its homepage; the real
-      // search lives at /search?q=.
+      // The site renders its search page with JavaScript; the catalogue search
+      // behind it is the theme's autocomplete endpoint.
       const search = async (query) => {
-        const html = await ctx.http.getText(
-          `${ctx.base}/search?q=${encodeURIComponent(query)}`,
-          { jar: ctx.jar, headers },
+        const res = await ctx.http.request(
+          `${ctx.base}/home/autocompleteajax?term=${encodeURIComponent(query)}`,
+          {
+            jar: ctx.jar,
+            headers: {
+              ...headers,
+              "X-Requested-With": "XMLHttpRequest",
+              Accept: "application/json",
+            },
+            maxBytes: 1024 * 1024,
+          },
         );
-        return mods.parseAlooySearch(html, ctx.base);
+        if (res.status < 200 || res.status >= 300) {
+          throw httpError(`${ctx.base}/home/autocompleteajax`, res.status);
+        }
+        return mods.parseAlooyAutocomplete(res.body, ctx.base);
       };
 
       ctx.report("search");
@@ -1000,7 +1037,9 @@ function createLayer(options = {}) {
       );
       if (episodes.length) return episodes;
     }
-    return page.ownEpisodes;
+    // An inactive season with a failed AJAX request must never inherit the
+    // active season's episode list.
+    return page.seasons.length === 1 ? page.ownEpisodes : [];
   }
 
   /** The URL of one episode, reached through the series' own season list. */
@@ -1030,7 +1069,7 @@ function createLayer(options = {}) {
    * A dead provider host is skipped, never fatal: several of them rotate
    * domains or disappear between runs.
    */
-  async function serverStreams(ctx, serverUrl, pageUrl) {
+  async function serverStreams(ctx, serverUrl) {
     const out = [];
     const url = mods.unwrapMycimafsd(serverUrl);
 
@@ -1103,29 +1142,59 @@ function createLayer(options = {}) {
     return out;
   }
 
-  /** Watch page → the first server that actually serves a playable stream. */
-  async function resolveWatchPage(ctx, pageUrl, entry) {
+  // Provider tokens and ordering change on every read. Use the server name
+  // and disambiguate duplicate names within the page.
+  function identifyServers(rows) {
+    const counts = new Map();
+    return rows.map((row, index) => {
+      const label = String(row.label || `Server ${index + 1}`).trim().slice(0, 90);
+      const key = label.toLowerCase();
+      const n = (counts.get(key) || 0) + 1;
+      counts.set(key, n);
+      return { ...row, id: `${key.length}:${key}:${n}`, label: n === 1 ? label : `${label} (${n})` };
+    });
+  }
+
+  const verifiedStreams = new WeakSet();
+  function watchServerList(html) {
+    return identifyServers(mods.parseWatchServerList(html));
+  }
+
+  /**
+   * Watch page → the first server that actually serves a playable stream.
+   * The whole list travels with the result so the player can offer the others,
+   * and `only` resolves one named server instead of the first working one.
+   */
+  async function resolveWatchPage(ctx, pageUrl, entry, only = null) {
     const html = await ctx.http.getText(pageUrl, {
       jar: ctx.jar,
       headers: siteHeaders(ctx),
     });
-    const servers = mods.parseWatchServers(html);
+    const servers = watchServerList(html);
     if (!servers.length) {
       log(`${ctx.sourceId}: no data-watch servers on ${pageUrl}`);
       return null;
     }
-    for (const server of servers) {
-      const candidates = await serverStreams(ctx, server, pageUrl);
+    const wanted = only == null ? servers : servers.filter(server => server.id === only);
+    for (const server of wanted) {
+      const candidates = await serverStreams(ctx, server.url);
       for (const candidate of candidates) {
         const result = {
           kind: candidate.kind,
           url: candidate.url,
           headers: candidate.headers || {},
           followRedirects: true,
-          matched: { title: entry.title, url: pageUrl },
+          matched: { title: entry?.title ?? null, url: pageUrl },
+          pageUrl,
+          servers,
+          serverId: server.id,
+          serverLabel: server.label,
         };
-        if (await verifyStream(result, ctx)) return result;
-        log(`${ctx.sourceId}: dead candidate ${candidate.url.slice(0, 90)}`);
+        if (await verifyStream(result, ctx)) {
+          verifiedStreams.add(result);
+          return result;
+        }
+        log(`${ctx.sourceId}: rejected stream from ${server.label}`);
       }
     }
     return null;
@@ -1228,7 +1297,7 @@ function createLayer(options = {}) {
       const search = async (query) => {
         const res = await ctx.http.postForm(
           `${ctx.base}/filtering/`,
-          { keywords: query },
+          { keywords: mods.searchSafeQuery(query) || query },
           {
             jar: ctx.jar,
             headers: siteHeaders(ctx, {
@@ -1331,6 +1400,11 @@ function createLayer(options = {}) {
     }
   }
 
+  /** The players of a FaselHD episode page, with ids and the page's own names. */
+  function faselServerList(html, base) {
+    return identifyServers(mods.parseFaselServerList(html, base));
+  }
+
   async function faselGetText(ctx, url) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -1344,10 +1418,31 @@ function createLayer(options = {}) {
   }
 
   /**
+   * The episode of one season page, or null when the page is another season.
+   * A page whose episode slugs carry no ordinal still belongs to exactly one
+   * season, and playing another season's page would answer a different
+   * question, so the page's own season is read before its episodes are used.
+   */
+  function faselEpisodeOn(html, base, season, episode, { linkSeason = null, ambiguousSeason = false } = {}) {
+    const rows = mods.parseFaselDirectEpisodes(html, base);
+    const exact = rows.find(e => e.number === episode && e.season === season);
+    if (exact) return exact.url;
+    const pageSeason = mods.parseFaselPageSeason(html, base);
+    if (pageSeason != null && pageSeason !== season) return null;
+    if (rows.some(e => e.season != null && e.season !== season)) return null;
+    if (pageSeason == null && (ambiguousSeason || linkSeason !== season)) return null;
+    return rows.find(e => e.number === episode && e.season == null)?.url ?? null;
+  }
+
+  /**
    * The episode page of a season, across every seasons page the search offered
    * for this title: a hub links to its seasons, a single-season page renders
    * its episodes itself, and the best-scoring hit is not always the season the
    * viewer asked for.
+   *
+   * A season link whose slug carries no ordinal ("/series/dexter-resurrection"
+   * is season 1 of a two-season show) cannot be numbered from the hub, so it is
+   * read and the page decides which season it is.
    */
   async function faselEpisodePage(ctx, pages, season, episode) {
     const tried = new Set();
@@ -1361,27 +1456,29 @@ function createLayer(options = {}) {
         continue;
       }
 
-      const seasonLink = pickSeason(mods.parseFaselSeasons(html, ctx.base), season);
-      if (seasonLink) {
+      const links = mods.parseFaselSeasons(html, ctx.base);
+      const exact = pickSeason(links, season);
+      const order = [
+        ...(exact ? [exact] : []),
+        ...links.filter((link) => link !== exact && link.number == null),
+      ];
+      for (const link of order) {
+        if (!link?.url || link.url === page.url) continue;
+        let seasonHtml;
         try {
-          const seasonHtml = await faselGetText(ctx, seasonLink.url);
-          const wanted = mods
-            .parseFaselEpisodes(seasonHtml, ctx.base)
-            .find((entry) => Number(entry.number) === episode);
-          if (wanted) return wanted.url;
+          seasonHtml = await faselGetText(ctx, link.url);
         } catch {
-          // fall back to what this page renders itself
+          continue;
         }
+        const found = faselEpisodeOn(seasonHtml, ctx.base, season, episode, {
+          linkSeason: link.number,
+          ambiguousSeason: links.length > 1 && link.number == null,
+        });
+        if (found) return found;
       }
 
-      const direct = mods
-        .parseFaselDirectEpisodes(html, ctx.base)
-        .find(
-          (entry) =>
-            Number(entry.number) === episode &&
-            (entry.season == null || Number(entry.season) === season),
-        );
-      if (direct) return direct.url;
+      const direct = faselEpisodeOn(html, ctx.base, season, episode);
+      if (direct) return direct;
     }
     return null;
   }
@@ -1460,15 +1557,18 @@ function createLayer(options = {}) {
 
       ctx.report("stream");
       const pageHtml = await faselGetText(ctx, freshPage(pageUrl));
-      const players = mods.parseFaselPlayerUrls(pageHtml, ctx.base);
-      if (!players.length) return null;
+      const servers = faselServerList(pageHtml, ctx.base);
+      if (!servers.length) return null;
 
       return {
         kind: "webview",
-        url: players[0],
+        url: servers[0].url,
         // The page offers several servers; one whose token has expired is
         // replaced by the next one instead of leaving a black player.
-        servers: players,
+        servers,
+        serverId: servers[0].id,
+        serverLabel: servers[0].label,
+        pageUrl,
         headers: {},
         followRedirects: true,
         matched: { title: entry.title, url: pageUrl },
@@ -1639,6 +1739,89 @@ function createLayer(options = {}) {
     };
   }
 
+  /**
+   * The watch page's own servers: honey tokens removed, best-ranked first.
+   * The page is fetched unless its HTML is already in hand.
+   */
+  async function shahidWatchServers(ctx, watchUrl, { html = null, referer = null } = {}) {
+    const watchHtml =
+      html ??
+      (await ctx.http.getText(watchUrl, {
+        jar: ctx.jar,
+        headers: { Referer: referer || `${ctx.base}/` },
+      }));
+    const meta = mods.parseShahidWatchMeta(watchHtml);
+    log(
+      `shahid4u: meta key=${!!meta.key} csrf=${!!meta.csrf} resolve=${meta.resolveUrl} servers=[${meta.servers
+        .map((s) => s.name)
+        .join(",")}] honey=${meta.honeyTokens.length}`,
+    );
+    if (!meta.key || !meta.csrf || !meta.resolveUrl) return { meta, servers: [] };
+    // A `data-honeytoken` token is a trap: using it kills the session.
+    const honey = new Set(meta.honeyTokens);
+    const rank = (name) => {
+      const index = SHAHID_SERVER_ORDER.indexOf(String(name || "").toLowerCase());
+      return index === -1 ? SHAHID_SERVER_ORDER.length : index;
+    };
+    const servers = meta.servers
+      .filter((server) => server?.resolve_token && !honey.has(server.resolve_token))
+      .sort((a, b) => rank(a.name) - rank(b.name));
+    return { meta, servers };
+  }
+
+  const shahidServerId = (server) => String(server?.id ?? server?.name ?? "").toLowerCase();
+
+  /** One shahid4u server → its stream candidate, or null. */
+  async function shahidServerStream(ctx, meta, server, watchUrl) {
+    let payload = null;
+    try {
+      const resolveRes = await ctx.http.postJson(
+        meta.resolveUrl,
+        { key: meta.key, token: server.resolve_token, human_signal: null },
+        {
+          jar: ctx.jar,
+          headers: {
+            "X-CSRF-TOKEN": meta.csrf,
+            "X-Requested-With": "XMLHttpRequest",
+            "X-FP-Event-ID": String(now()),
+            Origin: ctx.base,
+            Referer: watchUrl,
+          },
+        },
+      );
+      payload = JSON.parse(resolveRes.body);
+    } catch (error) {
+      log(`shahid4u: ${server.name} resolve failed → ${error?.message || error}`);
+      return null;
+    }
+    if (!payload?.ok || !payload.url) return null;
+
+    let embedUrl = null;
+    try {
+      const wrapperHtml = await ctx.http.getText(`${ctx.base}${payload.url}`, {
+        jar: ctx.jar,
+        headers: { Referer: watchUrl },
+      });
+      embedUrl = mods.parseShahidWrapper(wrapperHtml);
+    } catch (error) {
+      log(`shahid4u: ${server.name} wrapper failed → ${error?.message || error}`);
+      return null;
+    }
+    if (!embedUrl) return null;
+
+    try {
+      const stream = await resolveShahidEmbed(embedUrl, ctx, watchUrl);
+      if (!stream) {
+        log(`shahid4u: ${server.name} exposes no extractable stream (${embedUrl})`);
+        return null;
+      }
+      return stream;
+    } catch (error) {
+      log(`shahid4u: ${server.name} embed failed → ${error?.message || error}`);
+      return null;
+    }
+  }
+
   async function resolveShahid4u(args, ctx) {
     const { type, queries } = args;
     const season = Number(args.season ?? 1);
@@ -1716,7 +1899,10 @@ function createLayer(options = {}) {
             ...mods.parseShahidEpisodeList(entryHtml, ctx.base),
             ...mods.parseShahidEpisodes(entryHtml, ctx.base),
           ];
-          const wanted = episodes.find((e) => Number(e.number) === episode);
+          const wanted = episodes.find((e) => {
+            const listedSeason = mods.parseTitleParts(e.title, e.url).season ?? parts.season;
+            return Number(e.number) === episode && (listedSeason == null || listedSeason === season);
+          });
           if (!wanted) {
             log(`shahid4u: "${entry.title}" is not S${season}E${episode}`);
             return null;
@@ -1740,83 +1926,32 @@ function createLayer(options = {}) {
       log(`shahid4u: entry ${pageUrl} → watch ${watchUrl}`);
       if (!watchUrl) return null;
 
-      const watchHtml =
-        watchUrl === pageUrl
-          ? pageHtml
-          : await ctx.http.getText(watchUrl, {
-              jar: ctx.jar,
-              headers: { Referer: pageUrl },
-            });
-      const meta = mods.parseShahidWatchMeta(watchHtml);
-      log(
-        `shahid4u: meta key=${!!meta.key} csrf=${!!meta.csrf} resolve=${meta.resolveUrl} servers=[${meta.servers
-          .map((s) => s.name)
-          .join(",")}] honey=${meta.honeyTokens.length}`,
-      );
-      if (!meta.key || !meta.csrf || !meta.resolveUrl) return null;
-
-      // A `data-honeytoken` token is a trap: using it kills the session.
-      const honey = new Set(meta.honeyTokens);
-      const rank = (name) => {
-        const index = SHAHID_SERVER_ORDER.indexOf(String(name || "").toLowerCase());
-        return index === -1 ? SHAHID_SERVER_ORDER.length : index;
-      };
-      const servers = meta.servers
-        .filter((server) => server?.resolve_token && !honey.has(server.resolve_token))
-        .sort((a, b) => rank(a.name) - rank(b.name));
+      const { meta, servers } = await shahidWatchServers(ctx, watchUrl, {
+        html: watchUrl === pageUrl ? pageHtml : null,
+        referer: pageUrl,
+      });
       if (!servers.length) return null;
 
       ctx.report("stream");
+      const list = servers.map((server) => ({
+        id: shahidServerId(server),
+        label: server.name,
+        url: watchUrl,
+      }));
       for (const server of servers) {
-        let payload = null;
-        try {
-          const resolveRes = await ctx.http.postJson(
-            meta.resolveUrl,
-            { key: meta.key, token: server.resolve_token, human_signal: null },
-            {
-              jar: ctx.jar,
-              headers: {
-                "X-CSRF-TOKEN": meta.csrf,
-                "X-Requested-With": "XMLHttpRequest",
-                "X-FP-Event-ID": String(now()),
-                Origin: ctx.base,
-                Referer: watchUrl,
-              },
-            },
-          );
-          payload = JSON.parse(resolveRes.body);
-        } catch (error) {
-          log(`shahid4u: ${server.name} resolve failed → ${error?.message || error}`);
-          continue;
-        }
-        if (!payload?.ok || !payload.url) continue;
-
-        let embedUrl = null;
-        try {
-          const wrapperHtml = await ctx.http.getText(`${ctx.base}${payload.url}`, {
-            jar: ctx.jar,
-            headers: { Referer: watchUrl },
-          });
-          embedUrl = mods.parseShahidWrapper(wrapperHtml);
-        } catch (error) {
-          log(`shahid4u: ${server.name} wrapper failed → ${error?.message || error}`);
-          continue;
-        }
-        if (!embedUrl) continue;
-
-        let stream = null;
-        try {
-          stream = await resolveShahidEmbed(embedUrl, ctx, watchUrl);
-        } catch (error) {
-          log(`shahid4u: ${server.name} embed failed → ${error?.message || error}`);
-          continue;
-        }
-        if (!stream) {
-          log(`shahid4u: ${server.name} exposes no extractable stream (${embedUrl})`);
-          continue;
-        }
-        log(`shahid4u: stream via ${server.name} → ${embedUrl}`);
-        return { ...stream, matched: { title: entry.title, url: watchUrl } };
+        const candidate = await shahidServerStream(ctx, meta, server, watchUrl);
+        const stream = candidate && await verifyWithQualities(candidate, ctx);
+        if (!stream) continue;
+        const result = {
+          ...stream,
+          matched: { title: entry.title, url: watchUrl },
+          pageUrl: watchUrl,
+          servers: list,
+          serverId: shahidServerId(server),
+          serverLabel: server.name,
+        };
+        verifiedStreams.add(result);
+        return result;
       }
       return null;
     });
@@ -1882,7 +2017,7 @@ function createLayer(options = {}) {
           // redirect here means the player would show nothing.
           return false;
         } catch (error) {
-          return /too large/i.test(String(error?.message || ""));
+          return alive(error?.status) && /too large/i.test(String(error?.message || ""));
         }
       }
 
@@ -1893,47 +2028,30 @@ function createLayer(options = {}) {
           maxBytes: 1000000,
         });
         if (master.status < 200 || master.status >= 300) return false;
-        const text = master.body;
-        if (!text.trimStart().startsWith("#EXTM3U")) return false;
-        const firstVariant = text
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .find((line) => line && !line.startsWith("#"));
-        // a media playlist has no variants and is playable as-is
-        if (!firstVariant) return true;
-        const variantUrl = new URL(firstVariant, master.url).href;
-        let variantBody = "";
-        let variantFinalUrl = variantUrl;
-        try {
-          const variant = await http.request(variantUrl, {
-            jar: ctx.jar,
-            headers,
-            maxBytes: 1000000,
+        // HLS tags distinguish master and media playlists even for extensionless URLs.
+        const firstUri = body => body.split(/\r?\n/).map(line => line.trim())
+          .find(line => line && !line.startsWith("#"));
+        let media = master;
+        if (!master.body.trimStart().startsWith("#EXTM3U")) return false;
+        if (/^#EXT-X-STREAM-INF:/m.test(master.body)) {
+          const variant = firstUri(master.body);
+          if (!variant) return false;
+          media = await http.request(new URL(variant, master.url).href, {
+            jar: ctx.jar, headers, maxBytes: 1000000,
           });
-          if (variant.status < 200 || variant.status >= 300) return false;
-          variantBody = variant.body;
-          variantFinalUrl = variant.url;
-        } catch (error) {
-          // A long media playlist can exceed the read cap; that still means the
-          // origin is serving it.
-          return /too large/i.test(String(error?.message || ""));
+          if (!alive(media.status) || !media.body.trimStart().startsWith("#EXTM3U")) return false;
         }
-        // A playlist alone proves little: an IP-bound CDN answers 200 for the
-        // manifest and 403 for the media. The first segment settles it.
-        const segment = variantBody
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .find((line) => line && !line.startsWith("#"));
-        if (!segment) return true;
+        const segment = firstUri(media.body);
+        if (!segment || !/^#EXTINF:/m.test(media.body)) return false;
         try {
-          const segRes = await http.request(new URL(segment, variantFinalUrl).href, {
+          const segRes = await http.request(new URL(segment, media.url).href, {
             jar: ctx.jar,
             headers: { ...headers, Range: "bytes=0-1" },
             maxBytes: 65536,
           });
-          return segRes.status === 200 || segRes.status === 206;
+          return alive(segRes.status);
         } catch (error) {
-          return /too large/i.test(String(error?.message || ""));
+          return alive(error?.status) && /too large/i.test(String(error?.message || ""));
         }
       }
 
@@ -1950,6 +2068,7 @@ function createLayer(options = {}) {
    * offered when the first one is dead.
    */
   async function verifyWithQualities(result, ctx) {
+    if (verifiedStreams.has(result)) return result;
     if (await verifyStream(result, ctx)) return result;
     for (const quality of result.qualities || []) {
       if (!quality?.url || quality.url === result.url) continue;
@@ -1970,7 +2089,10 @@ function createLayer(options = {}) {
   async function resolveArabicSource(args, context = {}) {
     const sourceId = String(args?.sourceId || "");
     const resolver = SOURCES[sourceId];
-    if (!resolver) return { ok: false, error: `Unknown source: ${sourceId}` };
+    if (!Object.hasOwn(SOURCES, sourceId)) return { ok: false, error: `Unknown source: ${sourceId}` };
+    if (!providers.isEnabled(sourceId)) {
+      return { ok: false, error: `${sourceId} is turned off` };
+    }
 
     const isTv = args?.type === "tv";
     // TMDB's alternative titles for the same work: these sites index a show
@@ -2068,6 +2190,154 @@ function createLayer(options = {}) {
       if (!retryWithAltNames) return strip(first);
       log(`${sourceId}: retrying with the provider's own titles (${altTitles.join(" / ")})`);
       return strip(await runPass(allQueries, allBareQueries));
+    } catch (error) {
+      return { ok: false, error: String(error?.message || error).slice(0, 200) };
+    }
+  }
+
+  // ── Internal servers (the ones a provider's own watch page offers) ─────────
+  //
+  // A watch page lists several servers; the resolver plays the first one that
+  // serves a stream and hands the whole list to the player, so the viewer can
+  // switch. These two calls re-read that page and resolve one named server.
+
+  /** The origin of a page URL, or null. */
+  const originOf = (url) => {
+    try {
+      return new URL(url).origin;
+    } catch {
+      return null;
+    }
+  };
+
+  /** A context pinned to the origin of the page, which is all a server needs. */
+  function pageContext(sourceId, url) {
+    const origin = originOf(url);
+    if (!origin) return null;
+    const ctx = createContext({}, sourceId);
+    ctx.base = origin;
+    return ctx;
+  }
+
+  /**
+   * The servers of one watch page, as the player lists them.
+   * @param {{sourceId: string, url: string}} args  `url` is the watch page
+   */
+  async function listArabicServers(args) {
+    const sourceId = String(args?.sourceId || "");
+    const url = String(args?.url || "");
+    if (!url) return { ok: false, error: "Missing url" };
+    if (!providers.isEnabled(sourceId)) {
+      return { ok: false, error: `${sourceId} is turned off` };
+    }
+    if (options.requirePageIssuer && args?.pageIssuer !== options.requirePageIssuer) return { ok: false, error: "Unknown watch page" };
+    const ctx = pageContext(sourceId, url);
+    if (!ctx) return { ok: false, error: "Invalid url" };
+
+    try {
+      if (sourceId === "mycima" || sourceId === "wecima") {
+        const html = await ctx.http.getText(url, {
+          jar: ctx.jar,
+          headers: { Referer: `${ctx.base}/` },
+        });
+        return { ok: true, servers: watchServerList(html) };
+      }
+
+      if (sourceId === "faselhd") {
+        const html = await faselGetText(ctx, freshPage(url));
+        return { ok: true, servers: faselServerList(html, ctx.base) };
+      }
+
+      if (sourceId === "shahid4u") {
+        const { servers } = await shahidWatchServers(ctx, url, { referer: `${ctx.base}/` });
+        return {
+          ok: true,
+          servers: servers.map((server) => ({
+            id: shahidServerId(server),
+            label: server.name,
+            url,
+          })),
+        };
+      }
+
+      // The other providers serve one stream (or one set of qualities) and
+      // have no internal server list to switch between.
+      return { ok: true, servers: [] };
+    } catch (error) {
+      return { ok: false, error: String(error?.message || error).slice(0, 200) };
+    }
+  }
+
+  /**
+   * One server of a watch page → a playable stream.
+   * @param {{sourceId: string, url: string, serverId?: string|null,
+   *          serverUrl?: string|null}} args
+   */
+  async function resolveArabicServer(args) {
+    const sourceId = String(args?.sourceId || "");
+    const url = String(args?.url || "");
+    const serverId = args?.serverId != null ? String(args.serverId) : null;
+    if (!serverId) return { ok: false, error: "Missing server" };
+    if (!url) return { ok: false, error: "Missing url" };
+    if (!providers.isEnabled(sourceId)) {
+      return { ok: false, error: `${sourceId} is turned off` };
+    }
+    if (options.requirePageIssuer && args?.pageIssuer !== options.requirePageIssuer) return { ok: false, error: "Unknown watch page" };
+    const ctx = pageContext(sourceId, url);
+    if (!ctx) return { ok: false, error: "Invalid url" };
+    const dead = { ok: false, error: "This server has no playable stream" };
+
+    try {
+      if (sourceId === "mycima" || sourceId === "wecima") {
+        const result = await resolveWatchPage(ctx, url, null, serverId);
+      return result ? { ok: true, source: sourceId, ...result } : dead;
+      }
+
+      if (sourceId === "faselhd") {
+        // The token of a cached page has already expired, so the page is read
+        // again before the player URL is handed out.
+        const html = await faselGetText(ctx, freshPage(url));
+        const servers = faselServerList(html, ctx.base);
+        const wanted = servers.find(server => server.id === serverId);
+        if (!wanted) return dead;
+        return {
+          ok: true,
+          source: sourceId,
+          kind: "webview",
+          url: wanted.url,
+          servers,
+          serverId: wanted.id,
+          serverLabel: wanted.label,
+          pageUrl: url,
+          headers: {},
+          followRedirects: true,
+          matched: { title: null, url },
+        };
+      }
+
+      if (sourceId === "shahid4u") {
+        const { meta, servers } = await shahidWatchServers(ctx, url, { referer: `${ctx.base}/` });
+        const wanted = servers.find(server => shahidServerId(server) === serverId);
+        if (!wanted) return dead;
+        const stream = await shahidServerStream(ctx, meta, wanted, url);
+        if (!stream) return dead;
+        const result = {
+          ...stream,
+          matched: { title: null, url },
+          pageUrl: url,
+          servers: servers.map((server) => ({
+            id: shahidServerId(server),
+            label: server.name,
+            url,
+          })),
+          serverId: shahidServerId(wanted),
+          serverLabel: wanted.name,
+        };
+        const verified = await verifyWithQualities(result, ctx);
+        return verified ? { ok: true, source: sourceId, ...verified } : dead;
+      }
+
+      return { ok: false, error: `No servers for ${sourceId}` };
     } catch (error) {
       return { ok: false, error: String(error?.message || error).slice(0, 200) };
     }
@@ -2174,11 +2444,13 @@ function createLayer(options = {}) {
           const out = [];
           for (const season of seasons) {
             const seasonHtml = await get(season.url);
+            const number = mods.parseFaselPageSeason(seasonHtml, season.url) ?? season.number;
             out.push({
-              number: season.number,
-              label: season.label,
+              number,
+              label: number == null ? season.label : `موسم ${number}`,
               episodes: mods
-                .parseFaselEpisodes(seasonHtml, season.url)
+                .parseFaselDirectEpisodes(seasonHtml, season.url)
+                .filter(e => e.season == null || e.season === number)
                 .map((e) => ({ number: e.number, url: e.url })),
             });
           }
@@ -2227,8 +2499,11 @@ function createLayer(options = {}) {
 
   return {
     SOURCE_IDS,
+    providers,
     resolveArabicSource,
     listArabicEpisodes,
+    listArabicServers,
+    resolveArabicServer,
     // exported for tests
     searchAll,
     withBase,
@@ -2245,10 +2520,44 @@ function createLayer(options = {}) {
   };
 }
 
-const defaultLayer = createLayer();
+let defaultLayer = createLayer();
 const SOURCE_IDS = defaultLayer.SOURCE_IDS;
 
 // ── IPC ──────────────────────────────────────────────────────────────────────
+
+/**
+ * Where the downloaded provider list is kept.
+ * The TV build runs this module inside a WebView whose filesystem is
+ * memory-only, so durable state goes to localStorage there and to a file in
+ * userData on the desktop.
+ */
+function createProviderStore(dir) {
+  if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
+    const prefix = "streambert.arabicProviders.";
+    return {
+      get: (key) => {
+        try {
+          return localStorage.getItem(prefix + key);
+        } catch {
+          return null;
+        }
+      },
+      set: (key, value) => {
+        try {
+          if (value == null) localStorage.removeItem(prefix + key);
+          else localStorage.setItem(prefix + key, value);
+        } catch {
+          // a full or blocked storage must not break playback
+        }
+      },
+    };
+  }
+  const cache = createCache({ dir, namespace: "arabic-providers" });
+  return {
+    get: (key) => cache.get(key)?.value ?? null,
+    set: (key, value) => cache.set(key, value),
+  };
+}
 
 const asString = (value, max = 300) =>
   typeof value === "string" ? value.slice(0, max) : "";
@@ -2274,10 +2583,29 @@ function register() {
   } catch {
     dir = null;
   }
+  const origins = createCache({ dir, namespace: "arabic-domains" });
+  const pages = new WeakMap();
+  const issuer = Object.freeze({});
+  const pageKey = args => `${args.sourceId}|${args.url}`;
   const layer = createLayer({
     cache: createCache({ dir, namespace: "arabic-index" }),
-    domainStore: createCache({ dir, namespace: "arabic-domains" }),
+    domainStore: {
+      get: key => origins.get(key)?.value ?? null,
+      set: (key, value) => origins.set(key, value),
+    },
+    providers: createProviderRegistry({
+      store: createProviderStore(dir),
+      request: defaultHttp.request,
+      log,
+    }),
+    requirePageIssuer: issuer,
   });
+  defaultLayer = layer;
+  const publicResult = result => {
+    if (result.error) return { ...result, error: redact(result.error) };
+    if (!result.servers || result.kind === "webview") return result;
+    return { ...result, servers: result.servers.map(({ id, label }) => ({ id, label })) };
+  };
 
   ipcMain.handle("resolve-arabic-source", async (event, args = {}) => {
     const report = (stage) => {
@@ -2289,7 +2617,7 @@ function register() {
         // renderer went away
       }
     };
-    return layer.resolveArabicSource(
+    const result = await layer.resolveArabicSource(
       {
         sourceId: asString(args.sourceId, 40),
         type: args.type === "tv" ? "tv" : "movie",
@@ -2312,8 +2640,15 @@ function register() {
               }
             : null,
       },
-      { report },
+      { report, pageIssuer: issuer },
     );
+    if (result.ok && result.pageUrl && result.servers?.length) {
+      const known = pages.get(event.sender) || new Map();
+      known.set(pageKey({ sourceId: result.source, url: result.pageUrl }), issuer);
+      if (known.size > 32) known.delete(known.keys().next().value);
+      pages.set(event.sender, known);
+    }
+    return publicResult(result);
   });
 
   ipcMain.handle("list-arabic-episodes", async (_event, args = {}) =>
@@ -2322,12 +2657,41 @@ function register() {
       url: asString(args.url, 2048),
     }),
   );
+
+  const forPage = resolve => async (event, args = {}) => {
+    const input = { sourceId: asString(args?.sourceId, 40), url: asString(args?.url, 4096), serverId: asString(args?.serverId, 120) };
+    if (pages.get(event.sender)?.get(pageKey(input)) !== issuer) return { ok: false, error: "Unknown watch page" };
+    const result = await resolve({ ...input, pageIssuer: issuer });
+    if (result.ok && result.pageUrl) {
+      const known = pages.get(event.sender);
+      known.delete(pageKey(input));
+      known.set(pageKey(input), issuer);
+    }
+    return publicResult(result);
+  };
+  ipcMain.handle("list-arabic-servers", forPage(layer.listArabicServers));
+  ipcMain.handle("resolve-arabic-server", forPage(layer.resolveArabicServer));
+  ipcMain.handle("verify-fasel-media", async (event, args) => {
+    const url = asString(args?.url, 8192);
+    const pageUrl = asString(args?.pageUrl, 4096);
+    if (pages.get(event.sender)?.get(`faselhd|${pageUrl}`) !== issuer || !/^https:\/\//i.test(url)) return false;
+    const kind = /\.m3u8(?:[?#]|$)/i.test(url) ? "m3u8" : "mp4";
+    return layer.verifyStream({ kind, url }, layer.createContext({}, "faselhd"));
+  });
+
+  ipcMain.handle("get-arabic-providers", async () => layer.providers.status());
+
+  ipcMain.handle("refresh-arabic-providers", async (_event, args) =>
+    layer.providers.refresh({ force: args?.force === true }),
+  );
 }
 
 module.exports = {
   register,
   resolveArabicSource: (args, context) => defaultLayer.resolveArabicSource(args, context),
   listArabicEpisodes: (args) => defaultLayer.listArabicEpisodes(args),
+  listArabicServers: (args) => defaultLayer.listArabicServers(args),
+  resolveArabicServer: (args) => defaultLayer.resolveArabicServer(args),
   createLayer,
   SOURCE_IDS,
   DOMAINS: SEEDS,

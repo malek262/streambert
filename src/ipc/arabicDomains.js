@@ -21,29 +21,25 @@
 
 "use strict";
 
-const SEEDS = {
-  cinemana: ["https://cinamana.online", "https://cinamana.cc", "https://cinemana.cc"],
-  akwam: ["https://akwam.ss", "https://akwam.net"],
-  alooytv: ["https://n.alooytv19.xyz", "https://alooytv19.xyz"],
-  wecima: ["https://wecima.digital", "https://wecima.energy"],
-  mycima: ["https://mycima.directory", "https://mycima.coupons", "https://mycima.house"],
-  faselhd: ["https://faselhd.pro", "https://web121012x.faselhdx.life"],
-  lodynet: ["https://lodynet.watch"],
-  shahid4u: ["https://shiid4u.here", "https://shhed4u.net", "https://shahied-4u.net"],
-};
+const { BUILT_IN } = require("./arabicProviders.js");
+
+/**
+ * The seeds that ship with the app. The live list comes from the provider
+ * registry (built-in file, refreshed from the repo); these are the defaults the
+ * resolver falls back to and what the unit tests assert against.
+ */
+const SEEDS = Object.fromEntries(
+  Object.values(BUILT_IN.providers).map((provider) => [provider.id, [...provider.seeds]]),
+);
 
 /**
  * Providers whose host carries a version (`n.alooytv19.xyz`) announce the
  * current one on a landing page. When no seed answers, that page is the only
  * place that knows the new host.
  */
-const LANDINGS = {
-  alooytv: {
-    url: "https://ilooytv.com/",
-    pattern: /https?:\/\/(?:[a-z0-9-]+\.)?alooytv\d+\.xyz/gi,
-    prefer: /^https?:\/\/n\./i,
-  },
-};
+const LANDINGS = Object.fromEntries(
+  Object.values(BUILT_IN.providers).map(p => [p.id, p.landings]),
+);
 
 /** How long a probed origin is trusted without another health check. */
 const LIVE_TTL = 30 * 60 * 1000;
@@ -103,6 +99,7 @@ function createDomainResolver({
 
   function remember(sourceId, origin) {
     if (!origin) return;
+    dead.delete(`${sourceId}|${origin}`);
     live.set(sourceId, { origin, at: now() });
     try {
       store?.set(sourceId, origin);
@@ -136,10 +133,20 @@ function createDomainResolver({
     });
   }
 
-  /** Asks a provider's landing page which host it currently serves from. */
+  /** Asks a provider's landing pages which host it currently serves from. */
   async function discover(sourceId, jar, skip) {
-    const landing = landings[sourceId];
-    if (!landing) return null;
+    const raw = landings[sourceId];
+    const list = (Array.isArray(raw) ? raw : raw ? [raw] : []).filter(
+      (entry) => entry?.url && (entry?.domain || entry?.pattern),
+    );
+    for (const landing of list) {
+      const found = await discoverFrom(sourceId, landing, jar, skip);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  async function discoverFrom(sourceId, landing, jar, skip) {
     let body = "";
     try {
       const res = await request(landing.url, { jar, timeoutMs: 15000, maxRedirects: 6 });
@@ -151,10 +158,12 @@ function createDomainResolver({
       return null;
     }
     const found = [];
-    for (const match of body.match(landing.pattern) || []) {
+    for (const match of body.match(landing.pattern || /https:\/\/[a-z0-9.-]+(?=[/\s"'])/gi) || []) {
       let origin;
       try {
         origin = new URL(match).origin;
+        const host = new URL(origin).hostname;
+        if (landing.domain && host !== landing.domain && !host.endsWith(`.${landing.domain}`)) continue;
       } catch {
         continue;
       }
@@ -212,6 +221,7 @@ function createDomainResolver({
           } catch {
             // keep the seed itself
           }
+          if (origin === skip) continue;
           remember(sourceId, origin);
           return origin;
         }

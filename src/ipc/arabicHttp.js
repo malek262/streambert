@@ -160,7 +160,7 @@ function requestOnce(urlStr, options) {
         res.on("data", (chunk) => {
           size += chunk.length;
           if (size > maxBytes) {
-            req.destroy(new Error("response too large"));
+            req.destroy(Object.assign(new Error("response too large"), { status: res.statusCode }));
             return;
           }
           chunks.push(chunk);

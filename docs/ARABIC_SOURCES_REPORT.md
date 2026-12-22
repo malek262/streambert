@@ -476,3 +476,87 @@ file, `git diff --check`. Packaging stays on GitHub Actions.
 - **No subtitle tracks** on these sources — Arabic is burned in. The app's subtitle pipeline stays
   relevant only for the foreign providers.
 - These are unofficial sources, the same posture as the providers the app already embeds.
+
+---
+
+## Verified fixes — 2026-12-22
+
+Verified live against the sites (no fixtures) with the desktop resolver.
+
+### 1. FaselHD: a season link whose slug carries no ordinal
+
+`/seasons/مسلسل-dexter-resurrection` links to its seasons as
+
+* `/series/dexter-resurrection` — **season 1**, no ordinal anywhere in the slug
+* `/series/مسلسل-dexter-resurrection-الموسم-الثاني` — season 2
+
+`parseFaselSeasons` could only number a link from its slug, so season 1 came
+back as `number: null`; `pickSeason` needs an exact number (or a single
+unnumbered block), so the season-1 page was never opened and the hub's own
+episode list — which is season 2 — did not match either. Result: *"This stream
+could not be played"*, for a title the site carries.
+
+Fix: a season link whose ordinal is unknown is opened, and the page decides
+which season it is (`parseFaselPageSeason`: the season its own episode slugs
+carry, else its own heading). A page that names another season is never
+played. `test/arabic-sources.test.mjs` covers both the recovery and the
+refusal.
+
+### 2. Every provider: punctuation in the search query
+
+MyCima's `/filtering/` answers a query containing a colon with its **unfiltered
+home page** (13 navigation links) instead of results: `Dexter: Resurrection`
+finds nothing, `Dexter Resurrection` finds all 19 episodes of both seasons.
+The query builder now adds a colon-free search variant (`:` and `：`) while
+retaining the original query. The candidate list still uses the unmodified
+title, so search punctuation cannot lower the match score or merge distinct
+titles. Dots, dashes and underscores stay (`S.W.A.T.`, `Spider-Man`).
+
+### 3. Every m3u8 provider: a media playlist was verified as if it were a master
+
+`verifyStream` took the first non-comment line of the playlist, fetched it and
+parsed **its body as a playlist**. For a media playlist that line is a segment,
+so the resolver requested a URL built from the segment's bytes, got a 400 and
+declared a perfectly good stream dead. This is what made MyCima fail even
+after its search worked (govid serves a media playlist).
+
+Fix: the fetched entry is only parsed as a playlist when its body starts with
+`#EXTM3U`; otherwise it is a segment that was served, which is the proof the
+check was after.
+
+### 4. AlooYTV moved to a new site
+
+`n.alooytv19.xyz` and the old landing now redirect to a landing page that links
+to a static site at `https://w.ilooytv.xyz`. Its search page renders results
+with JavaScript; the catalogue search is
+`GET /home/autocompleteajax?term=<query>` (JSON, five items). The watch page
+keeps the old shape (`<source src>`, `<div class="season">`, `?key=` episodes),
+so only the search and the seeds changed.
+
+### 5. Internal servers
+
+A watch page's servers now travel with the resolved stream:
+`servers: [{ id, label, url }]`, `serverId`, `serverLabel`, `pageUrl`, and two
+calls — `list-arabic-servers` and `resolve-arabic-server` — re-read the page
+and resolve one named server. Providers: MyCima/Wecima (`data-watch` list with
+the page's own names), FaselHD (`سيرفر المشاهدة #01`…), Shahid4u (the names its
+watch page carries). Cinemana, Akwam and AlooYTV serve one stream and have no
+list. Several of the listed servers are dead at any moment — the page lists
+what its embed hosts answer with — so the picker marks the one playing and a
+failed switch leaves the current stream alone. FaselHD's temporary JW link is
+checked before the current stream is replaced. If a selected page's link tokens
+rotate, the refreshed name-based list is used; a missing name reports unavailable
+instead of silently selecting the first entry.
+
+The switch and verification calls are restricted to watch pages already resolved
+in the requesting renderer frame. Server embed URLs are kept in the main process
+and are not returned through IPC.
+
+### 6. Provider directory
+
+`src/ipc/arabicProviders.json` holds every seed, landing and `enabled` flag.
+It ships inside the app and is refreshed from the repository at most once a
+day (`If-None-Match`, so an unchanged file costs one 304), validated, stored
+(userData on desktop, localStorage on TV) and used from then on. Anything
+invalid, unreachable or older than the built-in copy is ignored. Settings →
+Sources shows the version, where it came from, and a manual *Update now*.

@@ -26,6 +26,43 @@ async function discardLocalPlayer(playerUrl) {
 const abandoned = () => ({ ok: false, abandoned: true, error: "Abandoned" });
 
 /**
+ * The servers of a resolve result as the player shows them.
+ * Older results carried plain URLs; every entry is normalised to
+ * `{ id, label, url }` so the picker and the recovery flow agree on the shape.
+ */
+export function normalizeServers(res) {
+  const out = [];
+  (Array.isArray(res?.servers) ? res.servers : []).forEach((entry, index) => {
+    if (typeof entry === "string") {
+      if (entry) out.push({ id: String(index), label: `Server ${index + 1}`, url: entry });
+      return;
+    }
+    if (entry?.id != null || entry?.url) {
+      out.push({
+        id: String(entry.id ?? index),
+        label: entry.label || `Server ${index + 1}`,
+        url: entry.url,
+      });
+    }
+  });
+  if (!out.length && res?.kind === "webview" && res.url) out.push({ id: "0", label: "Server 1", url: res.url });
+  return out;
+}
+
+/** The server list plus which one is playing, as the picker needs it. */
+function serverInfo(res, sourceId) {
+  const servers = normalizeServers(res);
+  const current = servers.find((server) => server.id === String(res?.serverId ?? "")) ?? null;
+  return {
+    servers,
+    serverId: current?.id ?? (servers.length ? servers[0].id : null),
+    serverLabel: res?.serverLabel || current?.label || null,
+    pageUrl: res?.pageUrl || res?.matched?.url || null,
+    sourceId: sourceId ?? res?.source ?? null,
+  };
+}
+
+/**
  * Resolve a stream and start the local player for it.
  * @param {object} args  resolve-arabic-source payload
  * @param {{startTime?: number}} [options]
@@ -63,13 +100,12 @@ export async function resolveArabicFlow(args, { startTime = 0, isCurrent = null 
       ok: true,
       kind: "webview",
       url: res.url,
-      servers: Array.isArray(res.servers) && res.servers.length ? res.servers : [res.url],
-      pageUrl: res.pageUrl || res.matched?.url || null,
+      ...serverInfo(res, args?.sourceId),
       matched: res.matched || null,
     };
   }
 
-  return startLocalPlayer({
+  const started = await startLocalPlayer({
     url: res.url,
     kind: res.kind,
     headers: res.headers || {},
@@ -81,6 +117,56 @@ export async function resolveArabicFlow(args, { startTime = 0, isCurrent = null 
     matched: res.matched || null,
     isCurrent,
   });
+  if (!started.ok) return started;
+  return { ...started, ...serverInfo(res, args?.sourceId) };
+}
+
+/**
+ * One server of a watch page → the local player for it.
+ * The page is re-read in the main process, so a server whose link expired is
+ * resolved again instead of replaying a dead URL.
+ *
+ * @param {{sourceId: string, url: string, serverId?: string, serverUrl?: string}} args
+ * @param {{startTime?: number, isCurrent?: () => boolean}} [options]
+ */
+export async function resolveArabicServerFlow(args, { startTime = 0, isCurrent = null } = {}) {
+  const api = window.electron;
+  if (!api?.resolveArabicServer) return { ok: false, error: "Resolver unavailable" };
+
+  const res = await api.resolveArabicServer(args);
+  if (!res) return { ok: false, error: "No response from resolver" };
+  if (isCurrent && !isCurrent()) return abandoned();
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: res.error || "This server has no playable stream",
+      ...serverInfo(res, args?.sourceId),
+    };
+  }
+
+  if (res.kind === "webview") {
+    return {
+      ok: true,
+      kind: "webview",
+      url: res.url,
+      ...serverInfo(res, args?.sourceId),
+      matched: res.matched || null,
+    };
+  }
+
+  const started = await startLocalPlayer({
+    url: res.url,
+    kind: res.kind,
+    headers: res.headers || {},
+    followRedirects: res.followRedirects !== false,
+    startTime,
+    qualities: res.qualities || null,
+    subtitles: res.subtitles || null,
+    contentType: res.contentType || null,
+    matched: res.matched || null,
+    isCurrent,
+  });
+  return { ...started, ...serverInfo(res, args?.sourceId) };
 }
 
 /**
@@ -180,6 +266,7 @@ async function startLocalPlayer({
     streamUrl: url,
     // The downloader has to replay these: hosts reject a bare request.
     headers: headers || {},
+    followRedirects: followRedirects !== false,
     matched,
     qualities,
   };
@@ -190,11 +277,15 @@ async function startLocalPlayer({
  * @param {HTMLElement} webview the <webview> showing the provider player page
  * @param {{startTime?: number, timeoutMs?: number, signal?: AbortSignal}} [options]
  */
-export async function resolveWebviewStream(webview, { startTime = 0, timeoutMs, signal } = {}) {
+export async function resolveWebviewStream(webview, { startTime = 0, timeoutMs, signal, pageUrl } = {}) {
   const file = await extractJwFile(webview, { timeoutMs, signal });
   if (signal?.aborted) return abandoned();
   if (file === EXPIRED) return { ok: false, error: "token-expired" };
   if (!file) return { ok: false, error: "no-config" };
+  if (pageUrl && !await window.electron.verifyFaselMedia({ url: file, pageUrl })) {
+    return { ok: false, error: "unavailable" };
+  }
+  if (signal?.aborted) return abandoned();
   return startLocalPlayer({
     url: file,
     kind: /\.m3u8(\?|$)/i.test(file) ? "m3u8" : "mp4",

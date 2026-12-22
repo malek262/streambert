@@ -24,6 +24,10 @@ import {
   parseSitemapIndex,
   parseAkwamSitemap,
   parseWatchServers,
+  parseWatchServerList,
+  parseAlooyAutocomplete,
+  parseFaselPageSeason,
+  parseFaselServerList,
   uqloadEmbedUrl,
   unwrapMycimafsd,
   parseLodynetSearch,
@@ -368,6 +372,84 @@ test("parses FaselHD search, player tokens, seasons and episodes", () => {
     "https://web12318x.faselhdx.life",
   );
   assert.equal(episodes[0].number, 1);
+});
+
+// ── Internal servers ────────────────────────────────────────────────────────
+
+test("reads the watch servers with the names the page gives them", () => {
+  const servers = parseWatchServerList(
+    `<li data-watch="https://govid.live/play/=abc">Vidsharing</li>
+     <li data-watch="https://govid.live/play/=def"><span>StreamHG</span></li>
+     <li data-honeytoken="x">ad</li>
+     <div data-watch="https://mycima-my.com/?edn_player=1GCDU">no list markup</div>`,
+  );
+  assert.deepEqual(servers, [
+    { url: "https://govid.live/play/=abc", label: "Vidsharing" },
+    { url: "https://govid.live/play/=def", label: "StreamHG" },
+    { url: "https://mycima-my.com/?edn_player=1GCDU", label: null },
+  ]);
+  // the plain list stays the plain list
+  assert.deepEqual(parseWatchServers(`<li data-watch="a">x</li><li data-watch="a">y</li>`), ["a"]);
+});
+
+test("reads the FaselHD players with their names and numbers a page's own season", () => {
+  const servers = parseFaselServerList(
+    `<li class="active" onclick="player_iframe.location.href = 'https://web1.faselhdx.life/video_player?player_token=ABC%3D'">
+       <a href="javascript:;"><i class="fa fa-play-circle"></i>سيرفر المشاهدة #01 </a>
+     </li>
+     <li onclick="player_iframe.location.href = 'https://web1.faselhdx.life/video_player?player_token=DEF%3D'">
+       <a href="javascript:;">سيرفر المشاهدة #02 </a>
+     </li>`,
+    "https://web1.faselhdx.life",
+  );
+  assert.deepEqual(servers, [
+    { url: "https://web1.faselhdx.life/video_player?player_token=ABC%3D", label: "سيرفر المشاهدة #01" },
+    { url: "https://web1.faselhdx.life/video_player?player_token=DEF%3D", label: "سيرفر المشاهدة #02" },
+  ]);
+
+  const base = "https://web1.faselhdx.life";
+  assert.equal(
+    parseFaselPageSeason(
+      `<a href="${base}/episodes/x-الموسم-الأول-الحلقة-1">الحلقة 1</a>
+       <a href="${base}/episodes/x-الموسم-الأول-الحلقة-2">الحلقة 2</a>`,
+      base,
+    ),
+    1,
+  );
+  // a page whose episodes carry no ordinal is numbered by its own heading
+  assert.equal(
+    parseFaselPageSeason(
+      `<h1>مسلسل Dexter: Resurrection الموسم الثاني</h1>
+       <a href="${base}/episodes/x-الحلقة-1">الحلقة 1</a>`,
+      base,
+    ),
+    2,
+  );
+  assert.equal(parseFaselPageSeason("<p>nothing</p>", base), null);
+});
+
+test("reads the AlooYTV autocomplete payload", () => {
+  assert.deepEqual(
+    parseAlooyAutocomplete(
+      JSON.stringify([
+        { title: " مسلسل ما تراه ليس كما يبدو ", type: "TV-Series", url: "/watch/abc.html", image: "i.jpg" },
+        { title: "no url", type: "Movie" },
+        { title: "duplicate", url: "/watch/abc.html" },
+      ]),
+      "https://w.ilooytv.xyz",
+    ),
+    [
+      {
+        url: "https://w.ilooytv.xyz/watch/abc.html",
+        title: "مسلسل ما تراه ليس كما يبدو",
+        type: "TV-Series",
+        image: "i.jpg",
+      },
+    ],
+  );
+  // the endpoint answers `null` when nothing matches
+  assert.deepEqual(parseAlooyAutocomplete("null", "https://w.ilooytv.xyz"), []);
+  assert.deepEqual(parseAlooyAutocomplete("<html>", "https://w.ilooytv.xyz"), []);
 });
 
 // ── Lodynet ─────────────────────────────────────────────────────────────────

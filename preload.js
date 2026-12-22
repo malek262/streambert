@@ -96,6 +96,14 @@ contextBridge.exposeInMainWorld("electron", {
   resolveArabicSource: (args) => ipcRenderer.invoke("resolve-arabic-source", args),
   listArabicEpisodes: (args) =>
     ipcRenderer.invoke("list-arabic-episodes", args),
+  // the servers a provider's own watch page offers, and one of them resolved
+  listArabicServers: (args) => ipcRenderer.invoke("list-arabic-servers", args),
+  verifyFaselMedia: (args) => ipcRenderer.invoke("verify-fasel-media", args),
+  resolveArabicServer: (args) =>
+    ipcRenderer.invoke("resolve-arabic-server", args),
+  // the provider directory (seeds / domains), and a forced refresh of it
+  getArabicProviders: () => ipcRenderer.invoke("get-arabic-providers"),
+  refreshArabicProviders: (args) => ipcRenderer.invoke("refresh-arabic-providers", args),
   setArabicPlayerVideo: (args) =>
     ipcRenderer.invoke("set-arabic-player-video", args),
   // Drop a local player page that will never be shown (the title changed

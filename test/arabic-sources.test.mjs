@@ -553,11 +553,13 @@ test("Akwam falls back to the cached sitemap index when the search has no season
 
 const alooyBase = "https://bt.alooy-tv.xyz";
 
-test("AlooyTV searches /search?q= and forces the media type of its MP4", async () => {
+test("AlooyTV searches its autocomplete endpoint and forces the media type of its MP4", async () => {
   const http = stubHttp((url) => {
-    if (url.startsWith(`${alooyBase}/search?q=`)) {
+    if (url.startsWith(`${alooyBase}/home/autocompleteajax?term=`)) {
       return {
-        body: `<a href="${alooyBase}/watch/abc123.html">فيلم Oppenheimer 2023 مترجم</a>`,
+        body: JSON.stringify([
+          { title: "فيلم Oppenheimer 2023 مترجم", type: "Movie", url: `${alooyBase}/watch/abc123.html` },
+        ]),
       };
     }
     if (url === `${alooyBase}/watch/abc123.html`) {
@@ -585,18 +587,22 @@ test("AlooyTV searches /search?q= and forces the media type of its MP4", async (
   assert.equal(res.contentType, "video/mp4");
   assert.equal(res.followRedirects, false);
   assert.equal(res.headers.Referer, `${alooyBase}/`);
-  // `/?s=` is ignored by the site and answers with its homepage
+  // The site renders its search page with JavaScript; `/?s=` answers with the
+  // homepage, so the catalogue endpoint is the only search that works.
   assert.equal(http.calls.some((call) => call.url.includes("/?s=")), false);
+  assert.ok(http.calls.some((call) => call.url.includes("/home/autocompleteajax?term=")));
 });
 
 test("AlooyTV keeps other seasons out of the picker", async () => {
   const http = stubHttp((url) => {
-    if (url.startsWith(`${alooyBase}/search?q=`)) {
+    if (url.startsWith(`${alooyBase}/home/autocompleteajax?term=`)) {
       return {
-        body: `<a href="${alooyBase}/watch/s1a.html">مسلسل لعبة الحبار ج1 مترجم</a>
-          <a href="${alooyBase}/watch/s1b.html">مسلسل لعبة الحبار ج1 مدبلج</a>
-          <a href="${alooyBase}/watch/s2.html">مسلسل لعبة الحبار ج2 مترجم</a>
-          <a href="${alooyBase}/watch/s3.html">مسلسل لعبة الحبار ج3 مترجم</a>`,
+        body: JSON.stringify([
+          { title: "مسلسل لعبة الحبار ج1 مترجم", type: "TV-Series", url: `${alooyBase}/watch/s1a.html` },
+          { title: "مسلسل لعبة الحبار ج1 مدبلج", type: "TV-Series", url: `${alooyBase}/watch/s1b.html` },
+          { title: "مسلسل لعبة الحبار ج2 مترجم", type: "TV-Series", url: `${alooyBase}/watch/s2.html` },
+          { title: "مسلسل لعبة الحبار ج3 مترجم", type: "TV-Series", url: `${alooyBase}/watch/s3.html` },
+        ]),
       };
     }
     return null;
@@ -621,10 +627,16 @@ test("AlooyTV keeps other seasons out of the picker", async () => {
 
 test("a dead stream retries the next ranked title of the same provider", async () => {
   const http = stubHttp((url) => {
-    if (url.startsWith(`${alooyBase}/search?q=`)) {
+    if (url.startsWith(`${alooyBase}/home/autocompleteajax?term=`)) {
       return {
-        body: `<a href="${alooyBase}/watch/dead.html">فيلم Oppenheimer 2023 مترجم</a>
-               <a href="${alooyBase}/watch/good.html">فيلم Oppenheimer 2023 مترجم نسخة ثانية</a>`,
+        body: JSON.stringify([
+          { title: "فيلم Oppenheimer 2023 مترجم", type: "Movie", url: `${alooyBase}/watch/dead.html` },
+          {
+            title: "فيلم Oppenheimer 2023 مترجم نسخة ثانية",
+            type: "Movie",
+            url: `${alooyBase}/watch/good.html`,
+          },
+        ]),
       };
     }
     if (url === `${alooyBase}/watch/dead.html`) {
@@ -1017,6 +1029,336 @@ test("FaselHD warms the session, throttles a 429 and uses the direct episode lin
   assert.ok(posts >= 2, "the 429 was retried");
   // /seasons/<slug> renders the episodes itself: no /series/ hop
   assert.equal(http.calls.some((call) => call.url.includes("/series/")), false);
+});
+
+// ── FaselHD: a season link whose slug carries no ordinal ────────────────────
+
+test("FaselHD numbers a season link without an ordinal from the page it points at", async () => {
+  const base = "https://web12226x.faselhdx.life";
+  const hub = `${base}/seasons/مسلسل-dexter-resurrection`;
+  const season1 = `${base}/series/dexter-resurrection`;
+  const season2 = `${base}/series/مسلسل-dexter-resurrection-الموسم-الثاني`;
+  const episode = (season, n) =>
+    `${base}/episodes/مسلسل-dexter-resurrection-الموسم-${season}-الحلقة-${n}`;
+  const http = stubHttp((rawUrl) => {
+    // the resolver hands out percent-encoded URLs; the fixtures are not
+    const url = decodeURIComponent(rawUrl);
+    if (url.endsWith("/admin-ajax.php")) {
+      return { body: `<a href="${hub}"><img alt="مسلسل Dexter Resurrection"></a>` };
+    }
+    if (url === hub) {
+      // The hub links to both seasons; the first one has no ordinal in its
+      // slug and its title block belongs to the previous season.
+      return {
+        body: `<script>window.location.href = '${season1}'</script>
+               <script>window.location.href = '${season2}'</script>
+               <a href="${episode("الثاني", 1)}">الحلقة 1</a>`,
+      };
+    }
+    if (url === season1) {
+      return { body: `<a href="${episode("الأول", 1)}">الحلقة 1</a>` };
+    }
+    if (url === season2) {
+      return { body: `<a href="${episode("الثاني", 1)}">الحلقة 1</a>` };
+    }
+    if (url.startsWith(`${base}/episodes/`)) {
+      return { body: `<iframe src="${base}/video_player?player_token=ABC"></iframe>` };
+    }
+    return null;
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(base) });
+
+  const res = await layer.resolveArabicSource({
+    sourceId: "faselhd",
+    type: "tv",
+    title: "Dexter: Resurrection",
+    originalTitle: "Dexter: Resurrection",
+    season: 1,
+    episode: 1,
+  });
+
+  assert.equal(res.ok, true);
+  // season 1 lives on the unnumbered link, never on the hub's own season-2 list
+  assert.equal(decodeURIComponent(res.matched.url), episode("الأول", 1));
+  assert.equal(
+    http.calls.some((call) => decodeURIComponent(call.url) === season2),
+    false,
+  );
+});
+
+test("FaselHD never plays another season's page when the link is unnumbered", async () => {
+  const base = "https://web12226x.faselhdx.life";
+  const hub = `${base}/seasons/مسلسل-x`;
+  const season2 = `${base}/series/مسلسل-x-الموسم-الثاني`;
+  const http = stubHttp((rawUrl) => {
+    const url = decodeURIComponent(rawUrl);
+    if (url.endsWith("/admin-ajax.php")) {
+      return { body: `<a href="${hub}"><img alt="مسلسل X"></a>` };
+    }
+    if (url === hub) {
+      return { body: `<script>window.location.href = '${season2}'</script>` };
+    }
+    if (url === season2) {
+      return {
+        body: `<a href="${base}/episodes/مسلسل-x-الموسم-الثاني-الحلقة-1">الحلقة 1</a>`,
+      };
+    }
+    if (url.startsWith(`${base}/episodes/`)) {
+      return { body: `<iframe src="${base}/video_player?player_token=ABC"></iframe>` };
+    }
+    return null;
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(base) });
+
+  const res = await layer.resolveArabicSource({
+    sourceId: "faselhd",
+    type: "tv",
+    title: "X",
+    originalTitle: "X",
+    season: 1,
+    episode: 1,
+  });
+
+  assert.equal(res.ok, false);
+});
+
+// ── Stream verification ─────────────────────────────────────────────────────
+
+test("a media playlist verifies: its first entry is a segment, not a playlist", async () => {
+  const http = stubHttp((url) => {
+    if (url === "https://cdn.test/master.m3u8") {
+      return {
+        body: `#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10.0,\nhttps://cdn.test/seg-1.ts`,
+      };
+    }
+    if (url === "https://cdn.test/seg-1.ts") return { status: 200, body: "\u0000\u0001binary" };
+    return null;
+  });
+  const layer = fastLayer({ http });
+  const ctx = layer.createContext({}, "site");
+
+  assert.equal(
+    await layer.verifyStream({ kind: "m3u8", url: "https://cdn.test/master.m3u8", headers: {} }, ctx),
+    true,
+  );
+  // the segment is never parsed as if it were a playlist
+  assert.equal(http.calls.length, 2);
+});
+
+test("a master playlist still verifies its first variant's segment", async () => {
+  const http = stubHttp((url) => {
+    if (url === "https://cdn.test/master.m3u8") {
+      return { body: `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://cdn.test/v1.m3u8` };
+    }
+    if (url === "https://cdn.test/v1.m3u8") {
+      return { body: `#EXTM3U\n#EXTINF:10.0,\nhttps://cdn.test/seg-1.ts` };
+    }
+    if (url === "https://cdn.test/seg-1.ts") return { status: 206 };
+    return null;
+  });
+  const layer = fastLayer({ http });
+  const ctx = layer.createContext({}, "site");
+
+  assert.equal(
+    await layer.verifyStream({ kind: "m3u8", url: "https://cdn.test/master.m3u8", headers: {} }, ctx),
+    true,
+  );
+
+  const dead = stubHttp((url) => {
+    if (url === "https://cdn.test/master.m3u8") {
+      return { body: `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://cdn.test/v1.m3u8` };
+    }
+    if (url === "https://cdn.test/v1.m3u8") {
+      return { body: `#EXTM3U\n#EXTINF:10.0,\nhttps://cdn.test/seg-1.ts` };
+    }
+    return { status: 403 };
+  });
+  const deadLayer = fastLayer({ http: dead });
+  assert.equal(
+    await deadLayer.verifyStream(
+      { kind: "m3u8", url: "https://cdn.test/master.m3u8", headers: {} },
+      deadLayer.createContext({}, "site"),
+    ),
+    false,
+  );
+});
+
+// ── Internal servers ────────────────────────────────────────────────────────
+
+const watchPage = (base) => `
+  <div class="WatchServers"><titleshape>سيرفرات المشاهدة</titleshape>
+    <ul id="watch">
+      <li data-watch="${base}/?edn_player=1">Vidsharing</li>
+      <li data-watch="${base}/?edn_player=2">StreamHG</li>
+    </ul>
+  </div>`;
+
+test("a resolved stream carries the watch page's servers and the one playing", async () => {
+  const base = "https://mycima.test";
+  const http = stubHttp((url) => {
+    if (url === `${base}/filtering/`) {
+      return {
+        body: `<div id="MainFiltar"><a href="${base}/watch/ep1"><strong>مسلسل Dexter Resurrection الموسم الاول الحلقة 1 مترجمة</strong></a></div>`,
+      };
+    }
+    if (url === `${base}/watch/ep1`) return { body: watchPage(base) };
+    if (url === `${base}/?edn_player=1`) {
+      return { body: `<script>const videoUrl = "https://cdn.test/one.m3u8"</script>` };
+    }
+    if (url === `${base}/?edn_player=2`) {
+      return { body: `<script>const videoUrl = "https://cdn.test/two.m3u8"</script>` };
+    }
+    if (url === "https://cdn.test/one.m3u8") {
+      return { body: `#EXTM3U\n#EXTINF:10.0,\nhttps://cdn.test/one.ts` };
+    }
+    if (url === "https://cdn.test/one.ts") return { status: 200, body: "binary" };
+    return null;
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(base) });
+
+  const res = await layer.resolveArabicSource({
+    sourceId: "mycima",
+    type: "tv",
+    title: "Dexter: Resurrection",
+    originalTitle: "Dexter: Resurrection",
+    season: 1,
+    episode: 1,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.url, "https://cdn.test/one.m3u8");
+  assert.equal(res.pageUrl, `${base}/watch/ep1`);
+  assert.equal(res.serverId, res.servers[0].id);
+  assert.equal(res.serverLabel, "Vidsharing");
+  assert.deepEqual(
+    res.servers.map((server) => server.label),
+    ["Vidsharing", "StreamHG"],
+  );
+});
+
+test("one named server of a watch page resolves on its own", async () => {
+  const base = "https://mycima.test";
+  const http = stubHttp((url) => {
+    if (url === `${base}/watch/ep1`) return { body: watchPage(base) };
+    if (url === `${base}/?edn_player=1`) {
+      return { body: `<script>const videoUrl = "https://cdn.test/one.m3u8"</script>` };
+    }
+    if (url === `${base}/?edn_player=2`) {
+      return { body: `<script>const videoUrl = "https://cdn.test/two.m3u8"</script>` };
+    }
+    for (const name of ["one", "two"]) {
+      if (url === `https://cdn.test/${name}.m3u8`) {
+        return { body: `#EXTM3U\n#EXTINF:10.0,\nhttps://cdn.test/${name}.ts` };
+      }
+      if (url === `https://cdn.test/${name}.ts`) return { status: 200, body: "binary" };
+    }
+    return null;
+  });
+  const layer = fastLayer({ http });
+
+  const listed = await layer.listArabicServers({ sourceId: "mycima", url: `${base}/watch/ep1` });
+  assert.equal(listed.ok, true);
+  assert.deepEqual(listed.servers.map(s => s.label), ["Vidsharing", "StreamHG"]);
+
+  const res = await layer.resolveArabicServer({
+    sourceId: "mycima",
+    url: `${base}/watch/ep1`,
+    serverId: listed.servers[1].id,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.url, "https://cdn.test/two.m3u8");
+  assert.equal(res.serverLabel, "StreamHG");
+  // A manual choice must never quietly play another server.
+  const gone = await layer.resolveArabicServer({
+    sourceId: "mycima",
+    url: `${base}/watch/ep1`,
+    serverId: "9",
+  });
+  assert.equal(gone.ok, false);
+  assert.ok(!http.calls.some(({ url }) => url.includes("edn_player=1")));
+});
+
+test("manual picks follow names through rotated tokens and reordered lists", async () => {
+  const url = "https://mycima.test/watch/ep1";
+  let rotated = false;
+  const http = stubHttp((target) => {
+    if (target === url) {
+      const names = rotated ? ["B", "A"] : ["A", "B"];
+      return { body: names.map(name => `<li data-watch="https://mycima.test/?edn_player=${name}${Number(rotated)}">${name}</li>`).join("") };
+    }
+    if (target.endsWith("=B1")) return { body: `const videoUrl = "https://cdn.test/b.mp4"` };
+    if (target.endsWith("b.mp4")) return { status: 206 };
+  });
+  const layer = fastLayer({ http });
+  const page = { sourceId: "mycima", url };
+  const old = (await layer.listArabicServers(page)).servers[1];
+  rotated = true;
+  const picked = await layer.resolveArabicServer({ ...page, serverId: old.id, serverUrl: old.url });
+  assert.equal(picked.serverLabel, "B");
+});
+
+test("FaselHD rejects an unmarked episode under a conflicting heading", async () => {
+  const base = "https://fasel.test";
+  const http = stubHttp(url => {
+    if (url.includes("admin-ajax")) return { body: `<a href="/seasons/show">Dexter Resurrection</a>` };
+    if (url.includes("/seasons/")) return { body: `<div onclick="window.location.href='/series/show'"></div>` };
+    if (url.includes("/series/")) return { body: `<h1>الموسم الثاني</h1><a href="/episodes/show">الحلقة 1</a>` };
+    return { body: `video_player?player_token=BAD` };
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(base) });
+  const res = await layer.resolveArabicSource({sourceId:"faselhd", type:"tv", title:"Dexter Resurrection", season:1, episode:1});
+  assert.ok(http.calls.some(call => call.url.includes("/series/")));
+  assert.equal(res.ok, false);
+});
+
+test("a broken variant returning an HTML page cannot pass HLS validation", async () => {
+  const http = stubHttp(url => ({ body: url.endsWith("/master") ? "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nvariant" : "<html>error</html>" }));
+  const layer = fastLayer({ http });
+  assert.equal(await layer.verifyStream({kind:"m3u8", url:"https://cdn.test/master"}, layer.createContext()), false);
+});
+
+test("an unmarked Fasel episode from a two-season page is not guessed as season one", async () => {
+  const base = "https://fasel.test";
+  const first = `${base}/series/show`;
+  const second = `${base}/series/show-season-2`;
+  const episode = `${base}/episodes/show-episode-1`;
+  const http = stubHttp(url => {
+    if (url.endsWith("admin-ajax.php")) return { body: `<a href="${base}/seasons/show">Dexter Resurrection</a>` };
+    if (url.includes("/seasons/")) return { body: `<script>window.location.href='${first}'</script><script>window.location.href='${second}'</script>` };
+    if (url === first || url === second) return { body: `<h1>show</h1><a href="${episode}">Episode 1</a>` };
+    if (url.includes("/episodes/")) return { body: `<iframe src="${base}/video_player?player_token=bad"></iframe>` };
+    return null;
+  });
+  const layer = fastLayer({ http, domains: fixedDomains(base) });
+  const result = await layer.resolveArabicSource({ sourceId: "faselhd", type: "tv", title: "Dexter Resurrection", season: 1, episode: 1 });
+  assert.equal(result.ok, false);
+  assert.ok(!http.calls.some(call => call.url.includes("/episodes/")));
+});
+
+test("server page authorization rejects an arbitrary URL before any network request", async () => {
+  const authority = {};
+  const http = stubHttp(() => { throw new Error("should not make request"); });
+  const layer = createLayer({ http, requirePageIssuer: authority });
+  const page = { sourceId: "mycima", url: "https://mycima.test/watch/one" };
+  assert.deepEqual(await layer.listArabicServers(page), { ok: false, error: "Unknown watch page" });
+  assert.deepEqual(await layer.resolveArabicServer({ ...page, serverId: "vidsharing" }), {
+    ok: false,
+    error: "Unknown watch page",
+  });
+  assert.equal(http.calls.length, 0);
+});
+
+test("oversized playlist segment failures retain HTTP status when deciding validity", async () => {
+  const verify = status => {
+    const http = stubHttp(url => {
+      if (url.endsWith("/master")) return { body: "#EXTM3U\n#EXTINF:10,\nhttps://cdn.test/segment" };
+      throw Object.assign(new Error("response too large"), { status });
+    });
+    const layer = fastLayer({ http });
+    return layer.verifyStream({ kind: "m3u8", url: "https://cdn.test/master" }, layer.createContext());
+  };
+  assert.equal(await verify(200), true);
+  assert.equal(await verify(403), false);
 });
 
 // ── Shahid4u ────────────────────────────────────────────────────────────────

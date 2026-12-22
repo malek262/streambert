@@ -124,6 +124,7 @@ import ArabicSourcePicker from "../components/ArabicSourcePicker";
 import EmbedwaveSourcePicker from "../components/EmbedwaveSourcePicker";
 import EmbedwaveLoader from "../components/EmbedwaveLoader";
 import PlayerServerStatus from "../components/PlayerServerStatus";
+import ArabicServerPicker from "../components/ArabicServerPicker";
 import { sourceSummary } from "../utils/embedwaveFormat.mjs";
 import { playerPageOptions } from "../utils/playerPageOptions.mjs";
 import {
@@ -840,7 +841,8 @@ export default function TVPage({
   const currentProgressKey = selectedEp
     ? `tv_${item.id}_s${selectedSeason}e${selectedEp.episode_number}`
     : null;
-  const { pickNonce, setPickNonce, openWebview, retryPlayback } = usePlaybackRecovery({
+  const { pickNonce, setPickNonce, openWebview, retryPlayback, setSelection, serverPicker,
+    arabicPickerOpen, setPickerOpen } = usePlaybackRecovery({
     playing,
     playerSource,
     progressKey: currentProgressKey,
@@ -960,6 +962,7 @@ export default function TVPage({
           setMatchedSource(
             res.matched ? { ...res.matched, source: playerSource } : null,
           );
+          if (!isEmbedwave) setSelection(res);
           if (res.kind === "webview") {
             openWebview(res);
             return;
@@ -1033,7 +1036,7 @@ export default function TVPage({
         embedwaveRequestIdRef.current = null;
       }
     };
-  }, [playing, currentProgressKey, playerSource, dubMode, pickNonce, openWebview]);
+  }, [playing, currentProgressKey, playerSource, dubMode, pickNonce, openWebview, setSelection]);
 
   // The native EmbedWave resolver paints its provider list as answers arrive
   useEffect(() => {
@@ -1111,6 +1114,11 @@ export default function TVPage({
       if (resolveEpochRef.current === epoch) setEmbedwaveLoading(false);
     }
   }, [embedwaveArgs, embedwaveProviders.length]);
+
+  const handleOpenArabicPicker = () => {
+    setShowSourceMenu(false);
+    setPickerOpen(true);
+  };
 
   const handleLoadEmbedwaveSources = useCallback(
     async (provider) => {
@@ -2178,13 +2186,13 @@ export default function TVPage({
   }, []);
 
   useEffect(() => {
-    setPlayerGamepadActive(gamepadEnabled && playing);
+    setPlayerGamepadActive(gamepadEnabled && playing && !arabicPickerOpen);
     return () => setPlayerGamepadActive(false);
-  }, [playing, gamepadEnabled]);
+  }, [playing, gamepadEnabled, arabicPickerOpen]);
 
   useEffect(() => {
     const wv = webviewRef.current;
-    if (!wv || !playing || !gamepadEnabled) return;
+    if (!wv || !playing || !gamepadEnabled || arabicPickerOpen) return;
 
     const inject = () => {
       wv.executeJavaScript(GAMEPAD_PLAYER_SCRIPT).catch(() => {});
@@ -2213,7 +2221,7 @@ export default function TVPage({
       } catch {}
     };
     // playerSource: the webview is remounted when the UA mode changes
-  }, [playing, gamepadEnabled, playerSource]);
+  }, [playing, gamepadEnabled, playerSource, arabicPickerOpen]);
 
   const playEpisode = useCallback(
     (ep) => {
@@ -3203,6 +3211,15 @@ export default function TVPage({
                       {t("sources.embedwave.servers")}
                     </button>
                   )}
+                  {serverPicker && (
+                    <button
+                      className="player-overlay-btn player-overlay-btn--servers"
+                      onClick={handleOpenArabicPicker}
+                      title={t("sources.embedwave.servers")}
+                    >
+                      {t("sources.embedwave.servers")}
+                    </button>
+                  )}
                   {matchedSource?.title && (
                     <span
                       className="player-overlay-matched"
@@ -3487,6 +3504,12 @@ export default function TVPage({
                   onOpen={handleOpenEmbedwavePicker}
                 />
               )}
+              {serverPicker && (
+                <PlayerServerStatus
+                  current={{ providerName: serverPicker.selection.serverLabel }}
+                  onOpen={handleOpenArabicPicker}
+                />
+              )}
 
               {currentProgressKey && (
                 <div className="progress-mark-row">
@@ -3755,6 +3778,8 @@ export default function TVPage({
           onClose={() => setSourcePicker(null)}
         />
       )}
+
+      {arabicPickerOpen && <ArabicServerPicker {...serverPicker} />}
 
       {embedwavePickerOpen && (
         <EmbedwaveSourcePicker

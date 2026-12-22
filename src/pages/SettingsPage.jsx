@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
+import { applyArabicProviderDirectory } from "../utils/playerSources.mjs";
 import { useTranslation, Trans } from "react-i18next";
 import { capabilities } from "../platform/capabilities.js";
 import { UI_LANGUAGES, resolveLanguage } from "../i18n";
@@ -804,6 +805,7 @@ function VersionSection() {
       </div>
 
       <DiagnosticsPanel />
+      <ProvidersPanel />
 
       {/* Auto-check toggle */}
       <div
@@ -4951,6 +4953,130 @@ function DiagnosticsPanel() {
           {lines.join("\n")}
         </pre>
       )}
+    </div>
+  );
+}
+
+/**
+ * The provider directory: which hosts every source is reached at, and where
+ * that list came from. It ships inside the app and is refreshed from the
+ * repository at most once a day, so a provider that changed its domain does
+ * not need an app update.
+ */
+function ProvidersPanel() {
+  const [status, setStatus] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(null);
+
+  const load = useCallback(async () => {
+    try {
+      const next = await window.electron?.getArabicProviders?.();
+      if (next) setStatus(next);
+    } catch {
+      // the panel is informational: a missing bridge must not break Settings
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const refresh = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const res = await window.electron?.refreshArabicProviders?.({ force: true });
+      if (res) {
+        setStatus(res);
+        applyArabicProviderDirectory(res);
+      }
+      if (res?.error) setNote(res.error);
+      else if (res?.updated) setNote("Updated.");
+      else if (res?.notModified) setNote("Already up to date.");
+      else if (res?.older) setNote("The repository carries an older list than this app.");
+      else setNote("Checked.");
+    } catch (error) {
+      setNote(String(error?.message || error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!status) return null;
+
+  const checked = status.lastCheckedAt
+    ? new Date(status.lastCheckedAt).toLocaleString()
+    : "never";
+
+  return (
+    <div style={{ marginTop: 24 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8 }}>
+        <div
+          style={{
+            fontSize: 12,
+            letterSpacing: 1.5,
+            textTransform: "uppercase",
+            color: "var(--text3)",
+          }}
+        >
+          Sources
+        </div>
+        <button
+          type="button"
+          onClick={refresh}
+          disabled={busy}
+          style={{
+            fontSize: 11,
+            padding: "4px 10px",
+            borderRadius: 6,
+            border: "1px solid var(--border)",
+            background: "var(--surface2)",
+            color: "var(--text2)",
+            cursor: busy ? "default" : "pointer",
+            opacity: busy ? 0.6 : 1,
+          }}
+        >
+          {busy ? "Checking…" : "Update now"}
+        </button>
+        {note ? (
+          <span style={{ fontSize: 11, color: "var(--text3)" }}>{note}</span>
+        ) : null}
+      </div>
+      <div style={{ fontSize: 12, color: "var(--text3)", lineHeight: 1.6 }}>
+        List {status.version} · {status.source === "remote" ? "downloaded" : "built in"} · last
+        checked {checked}
+      </div>
+      <div
+        style={{
+          marginTop: 8,
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+          gap: 6,
+        }}
+      >
+        {(status.providers || []).map((provider) => (
+          <div
+            key={provider.id}
+            style={{
+              padding: "6px 10px",
+              borderRadius: 8,
+              background: "var(--surface2)",
+              border: "1px solid var(--border)",
+              fontSize: 11,
+              color: provider.enabled ? "var(--text2)" : "var(--text3)",
+            }}
+          >
+            <div style={{ fontWeight: 600 }}>
+              {provider.name}
+              {provider.enabled ? "" : " — off"}
+            </div>
+            <div style={{ wordBreak: "break-all", opacity: 0.8 }}>
+              {provider.seeds[0]}
+              {provider.seeds.length > 1 ? ` +${provider.seeds.length - 1}` : ""}
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

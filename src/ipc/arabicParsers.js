@@ -394,6 +394,29 @@ function parseWatchServers(html) {
   return out;
 }
 
+/**
+ * The same servers with the name the page gives each one
+ * (`<li data-watch="…">Vidsharing</li>`), in page order.
+ * A server rendered without the list markup still counts; it just has no name.
+ * @returns {Array<{url: string, label: string|null}>}
+ */
+function parseWatchServerList(html) {
+  const text = String(html ?? "");
+  const out = [];
+  const re = /<li\b[^>]*\bdata-watch=["']([^"']+)["'][^>]*>([\s\S]*?)<\/li>/gi;
+  let m;
+  while ((m = re.exec(text))) {
+    const url = m[1].replace(/&amp;/g, "&").trim();
+    if (!url || out.some((entry) => entry.url === url)) continue;
+    const label = cleanText(m[2].replace(/<[^>]+>/g, " "));
+    out.push({ url, label: label || null });
+  }
+  for (const url of parseWatchServers(text)) {
+    if (!out.some((entry) => entry.url === url)) out.push({ url, label: null });
+  }
+  return out;
+}
+
 /** govid.live `/play/=<token>` wrapper → the provider embed it frames. */
 function parseGovidIframe(html) {
   const re = /<iframe\b[^>]*?src=["']([^"']+)["']/gi;
@@ -513,6 +536,31 @@ function parseAlooySearch(html, base = "https://bt.alooy-tv.xyz") {
     if (!byUrl.has(url)) byUrl.set(url, entry);
   }
   return [...byUrl.values()];
+}
+
+/**
+ * `/home/autocompleteajax?term=` payload → [{ url, title, type, image }].
+ * The site's own search page renders its results with JavaScript; this
+ * endpoint is the catalogue search behind it, capped at five items.
+ */
+function parseAlooyAutocomplete(body, base) {
+  const json = safeJsonParse(body);
+  if (!Array.isArray(json)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of json) {
+    const url = absoluteUrl(base, String(item?.url ?? ""));
+    const title = cleanText(String(item?.title ?? ""));
+    if (!/^https?:\/\//i.test(url) || !title || seen.has(url)) continue;
+    seen.add(url);
+    out.push({
+      url,
+      title,
+      type: item?.type ? cleanText(String(item.type)) : null,
+      image: item?.image ? String(item.image) : null,
+    });
+  }
+  return out;
 }
 
 /**
@@ -860,7 +908,33 @@ function parseFaselPlayerUrls(html, base) {
   return out;
 }
 
-/** A seasons page → [{ url, label, number }] */
+/**
+ * The same players with the name the page gives each one
+ * (`<li onclick="player_iframe.location.href = '…'">…سيرفر المشاهدة #01</li>`).
+ * @returns {Array<{url: string, label: string|null}>}
+ */
+function parseFaselServerList(html, base) {
+  const text = String(html ?? "");
+  const out = [];
+  const re =
+    /<li\b[^>]*onclick=["'][^"']*player_iframe\.location\.href\s*=\s*['"]([^'"]+)['"][^>]*>([\s\S]*?)<\/li>/gi;
+  let m;
+  while ((m = re.exec(text))) {
+    const url = parseFaselPlayerUrls(m[1], base)[0];
+    if (!url || out.some((entry) => entry.url === url)) continue;
+    const label = cleanText(m[2].replace(/<[^>]+>/g, " "));
+    out.push({ url, label: label || null });
+  }
+  for (const url of parseFaselPlayerUrls(text, base)) {
+    if (!out.some((entry) => entry.url === url)) out.push({ url, label: null });
+  }
+  return out;
+}
+
+/** A seasons page → [{ url, label, number }].
+ * Legacy navigation cards may omit the ordinal from their slug; the season
+ * resolver then reads the destination page's own heading and episode slugs.
+ */
 function parseFaselSeasons(html, base) {
   const text = String(html ?? "");
   const out = [];
@@ -872,15 +946,9 @@ function parseFaselSeasons(html, base) {
     if (!link || seen.has(link.url)) continue;
     seen.add(link.url);
     const slug = slugToText(link.slug);
-    const label =
-      cleanText(
-        text
-          .slice(Math.max(0, m.index - 400), m.index)
-          .match(/<div class="title">([\s\S]*?)<\/div>/)?.[1] ?? "",
-      ) || slug;
-    // The slug carries the season ordinal ("…-الموسم-الثاني"); the title block
-    // above the script belongs to the previous season on these pages.
-    out.push({ url: link.url, label, number: parseSeasonLabel(slug) ?? parseSeasonLabel(label) });
+    // A preceding title block belongs to the previous card. Leave ambiguous
+    // links unnumbered until the resolver reads their own page.
+    out.push({ url: link.url, label: slug, number: parseSeasonLabel(slug) });
   }
   return out;
 }
@@ -922,6 +990,29 @@ function parseFaselDirectEpisodes(html, base) {
     });
   }
   return out;
+}
+
+/**
+ * The season a FaselHD page is for, read from the page itself.
+ * A season link whose slug carries no ordinal ("/series/dexter-resurrection"
+ * is season 1) can only be numbered by the page it points at: the slugs of the
+ * episodes it lists carry the ordinal, and so does its own heading.
+ * @returns {number|null}
+ */
+function parseFaselPageSeason(html, base) {
+  const text = String(html ?? "");
+  const counts = new Set();
+  for (const entry of parseFaselDirectEpisodes(text, base)) {
+    if (entry.season == null) continue;
+    counts.add(entry.season);
+  }
+  if (counts.size === 1) return [...counts][0];
+  if (counts.size > 1) return null;
+  const heading =
+    text.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ??
+    text.match(/<title>([\s\S]*?)<\/title>/i)?.[1] ??
+    "";
+  return parseSeasonLabel(cleanText(heading.replace(/<[^>]+>/g, " ")));
 }
 
 // ── Lodynet (lodynet.watch) ──────────────────────────────────────────────────
@@ -1188,6 +1279,7 @@ module.exports = {
   parseWecimaRestSearch,
   parseAjaxtConfig,
   parseWatchServers,
+  parseWatchServerList,
   parseGovidIframe,
   parseGovidHex,
   parsePackedLinks,
@@ -1211,6 +1303,7 @@ module.exports = {
   parseMycimaWatch,
   parseMycimaPlayer,
   parseAlooySearch,
+  parseAlooyAutocomplete,
   parseAlooyWatch,
   parseWecimaNonce,
   parseWecimaSearch,
@@ -1224,9 +1317,11 @@ module.exports = {
   parseOkstreamEmbed,
   parseFaselSearch,
   parseFaselPlayerUrls,
+  parseFaselServerList,
   parseFaselSeasons,
   parseFaselEpisodes,
   parseFaselDirectEpisodes,
+  parseFaselPageSeason,
   parseLodynetSearch,
   parseLodynetSearchPage,
   parseLodynetServers,

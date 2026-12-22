@@ -7479,12 +7479,24 @@ html[data-win-titlebar][data-maximized] .main {
     display: flex !important;
 }
 
-.player-wrap--fullscreen .player-overlay-group > :not(.player-overlay-btn--subs) {
+.player-wrap--fullscreen .player-overlay-group > :not(.player-overlay-btn--subs):not(.player-overlay-btn--servers) {
     display: none !important;
 }
 
+.player-wrap--fullscreen .player-overlay-group > .player-overlay-btn--servers,
 .player-wrap--fullscreen .player-overlay-group > .player-overlay-btn--subs {
     display: flex !important;
+}
+
+.player-wrap .player-overlay-group:focus-within,
+.player-wrap .player-overlay-btn--servers:focus {
+    opacity: 1;
+}
+
+.arabic-servers-overlay { z-index: 10010; }
+.arabic-servers-overlay button:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: -3px;
 }
 
 /* ── Native EmbedWave: the server that is playing ────────────────────────── */
