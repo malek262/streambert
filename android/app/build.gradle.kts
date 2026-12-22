@@ -1,7 +1,5 @@
 import java.util.Properties
 import groovy.json.JsonSlurper
-import org.gradle.api.Action
-import org.gradle.api.execution.TaskExecutionGraph
 
 plugins {
     id("com.android.application")
@@ -87,12 +85,9 @@ android {
 // A release APK without a signature cannot be installed, so the packaging
 // task stops and says what is missing instead of shipping it.
 val releaseSigningConfigured = android.signingConfigs.getByName("release").storeFile != null
-gradle.taskGraph.whenReady(
-    Action<TaskExecutionGraph> { graph ->
-        val buildsRelease = graph.allTasks.any { task ->
-            task.name == "assembleRelease" || task.name == "packageRelease" || task.name == "bundleRelease"
-        }
-        if (buildsRelease && !releaseSigningConfigured) {
+val checkReleaseSigning = tasks.register("checkReleaseSigning") {
+    doLast {
+        if (!releaseSigningConfigured) {
             throw GradleException(
                 "release signing is not configured: add android/keystore.properties " +
                     "(storeFile, storePassword, keyAlias, keyPassword) or set " +
@@ -100,8 +95,10 @@ gradle.taskGraph.whenReady(
                     "STREAMBERT_KEY_ALIAS and STREAMBERT_KEY_PASSWORD",
             )
         }
-    },
-)
+    }
+}
+tasks.matching { it.name == "assembleRelease" || it.name == "packageRelease" || it.name == "bundleRelease" }
+    .configureEach { dependsOn(checkReleaseSigning) }
 
 // The TV web bundle is produced by `npm run build:tv` on the build host and
 // synced into a generated assets directory. The task declares its inputs so a
