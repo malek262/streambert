@@ -93,8 +93,6 @@ const GuestFrame = forwardRef(function GuestFrame(
       // frame, so the attribute is not applied here. The host keeps the same
       // protections it had: navigation away from the packaged origin is
       // refused, popups are dropped, and no bridge is exposed to the guest.
-      // eslint-disable-next-line no-unused-vars
-      data-sandbox={sandbox ? "ignored" : undefined}
       allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
       allowFullScreen={allowFullScreen}
       {...rest}
