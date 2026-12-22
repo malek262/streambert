@@ -4855,16 +4855,23 @@ export default function SettingsPage({
 
 function DiagnosticsPanel() {
   const [lines, setLines] = useState([]);
+  const [verbose, setVerbose] = useState(() => {
+    try {
+      return localStorage.getItem("streambert.arabicDebug") === "1";
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     let alive = true;
     window.electron
-      ?.readLog?.(60)
+      ?.readLog?.(120)
       .then((entries) => {
         if (!alive || !Array.isArray(entries)) return;
         const picked = entries
           .map((line) => String(line))
-          .filter((line) => /error|failed|bridge|dead|unreachable/i.test(line))
+          .filter((line) => /error|failed|bridge|dead|unreachable|\[arabic\]/i.test(line))
           .slice(-15);
         setLines(picked);
       })
@@ -4872,41 +4879,78 @@ function DiagnosticsPanel() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [verbose]);
 
-  if (!lines.length) return null;
+  // The resolver's own log is the only way to see where a provider stops, so
+  // it can be turned on here; the app reloads to pick the flag up.
+  const toggleVerbose = () => {
+    const next = !verbose;
+    try {
+      if (next) localStorage.setItem("streambert.arabicDebug", "1");
+      else localStorage.removeItem("streambert.arabicDebug");
+    } catch {
+      return;
+    }
+    setVerbose(next);
+    window.location.reload();
+  };
 
   return (
     <div style={{ marginTop: 24 }}>
       <div
         style={{
-          fontSize: 12,
-          letterSpacing: 1.5,
-          textTransform: "uppercase",
-          color: "var(--text3)",
+          display: "flex",
+          alignItems: "center",
+          gap: 12,
           marginBottom: 8,
         }}
       >
-        Recent errors
+        <div
+          style={{
+            fontSize: 12,
+            letterSpacing: 1.5,
+            textTransform: "uppercase",
+            color: "var(--text3)",
+          }}
+        >
+          Diagnostics
+        </div>
+        <button
+          type="button"
+          onClick={toggleVerbose}
+          style={{
+            fontSize: 11,
+            padding: "4px 10px",
+            borderRadius: 6,
+            border: "1px solid var(--border)",
+            background: verbose ? "var(--accent)" : "var(--surface2)",
+            color: verbose ? "#fff" : "var(--text2)",
+            cursor: "pointer",
+          }}
+        >
+          {verbose ? "Resolver logs: on" : "Resolver logs: off"}
+        </button>
       </div>
-      <pre
-        style={{
-          margin: 0,
-          padding: 12,
-          borderRadius: 8,
-          background: "var(--surface2)",
-          border: "1px solid var(--border)",
-          color: "var(--text2)",
-          fontSize: 11,
-          lineHeight: 1.5,
-          maxHeight: 220,
-          overflow: "auto",
-          whiteSpace: "pre-wrap",
-          wordBreak: "break-word",
-        }}
-      >
-        {lines.join("\n")}
-      </pre>
+      {lines.length > 0 && (
+        <pre
+          style={{
+            margin: 0,
+            padding: 12,
+            borderRadius: 8,
+            background: "var(--surface2)",
+            border: "1px solid var(--border)",
+            color: "var(--text2)",
+            fontSize: 11,
+            lineHeight: 1.5,
+            maxHeight: 220,
+            overflow: "auto",
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-word",
+          }}
+        >
+          {lines.join("\n")}
+        </pre>
+      )}
     </div>
   );
 }

@@ -10,6 +10,19 @@
 const electron = require("./node/electron.js");
 const { ipcMain } = electron;
 const playerHost = require("./player-host.js");
+const { callNativeSafe } = require("../src/platform/tv/bridge.js");
+
+// The Arabic tier logs its decisions only when ARABIC_DEBUG is on (the esbuild
+// define reads the flag from localStorage). Those lines are the only way to see
+// where a provider stops, so on the TV they are mirrored into the app's own
+// diagnostics log.
+const consoleError = console.error.bind(console);
+console.error = (...args) => {
+  consoleError(...args);
+  const text = args.map((value) => (typeof value === "string" ? value : String(value))).join(" ");
+  if (!text.startsWith("[arabic]")) return;
+  callNativeSafe("log.write", { entries: [{ level: "debug", message: text }] });
+};
 
 // The desktop modules read the node globals directly.
 const { Buffer } = require("./node/buffer.js");

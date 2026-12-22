@@ -59,6 +59,12 @@ await build({
     "node:buffer": shim("buffer"),
     electron: shim("electron"),
   },
+  // The Arabic tier's own logging is behind ARABIC_DEBUG; on the TV the flag
+  // comes from localStorage so it can be turned on from Settings.
+  define: {
+    "process.env.ARABIC_DEBUG":
+      "String((typeof localStorage !== 'undefined' && localStorage.getItem('streambert.arabicDebug')) || '')",
+  },
 });
 
 execFileSync(process.execPath, [join(root, "node_modules", "vite", "bin", "vite.js"), "build", "--config", "vite.tv.config.mjs"], {

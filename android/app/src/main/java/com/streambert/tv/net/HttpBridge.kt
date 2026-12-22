@@ -60,8 +60,15 @@ class HttpBridge {
         val body = if (bodyBase64.isNullOrEmpty()) {
             null
         } else {
+            // OkHttp replaces the Content-Type header with the body's media
+            // type, so the type the caller asked for has to be the body's own.
+            val declared = headers?.let { sent ->
+                sent.keys().asSequence()
+                    .firstOrNull { it.equals("content-type", ignoreCase = true) }
+                    ?.let { sent.stringOrNull(it) }
+            }
             android.util.Base64.decode(bodyBase64, android.util.Base64.DEFAULT)
-                .toRequestBody("application/octet-stream".toMediaTypeOrNull())
+                .toRequestBody((declared?.takeIf { it.isNotBlank() } ?: "application/octet-stream").toMediaTypeOrNull())
         }
         // OkHttp rejects a body on GET/HEAD; node allows one, but nothing in
         // the ported modules sends it.
