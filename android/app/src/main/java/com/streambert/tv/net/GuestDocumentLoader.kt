@@ -136,7 +136,6 @@ class GuestDocumentLoader {
             "content-length",
             "cookie",
             "host",
-            "referer",
             "origin",
         )
 

@@ -93,6 +93,13 @@ class MainActivity : AppCompatActivity() {
         webView.isFocusable = true
         webView.isFocusableInTouchMode = true
         webView.requestFocus()
+        // Provider pages embed their player in third-party frames and those
+        // frames need their cookies; the WebView blocks them by default,
+        // while the desktop's persist:player session did not.
+        android.webkit.CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, true)
+        }
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
     }
 

@@ -87,10 +87,16 @@ const GuestFrame = forwardRef(function GuestFrame(
       tabIndex={0}
       className={className}
       style={style}
-      sandbox={sandbox}
+      // Electron's <webview sandbox> is the OS-level process sandbox, not the
+      // iframe restriction, so the desktop guest could open windows and show
+      // dialogs. Providers check for exactly that and refuse a sandboxed
+      // frame, so the attribute is not applied here. The host keeps the same
+      // protections it had: navigation away from the packaged origin is
+      // refused, popups are dropped, and no bridge is exposed to the guest.
+      // eslint-disable-next-line no-unused-vars
+      data-sandbox={sandbox ? "ignored" : undefined}
       allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
       allowFullScreen={allowFullScreen}
-      referrerPolicy="no-referrer"
       {...rest}
     />
   );
