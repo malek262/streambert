@@ -132,8 +132,13 @@ val syncHlsJs = tasks.register<Copy>("syncHlsJs") {
     into(generatedAssets)
 }
 
-tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
-    dependsOn(syncTvWeb, syncGuestAgent, syncHlsJs)
+// Every task that reads the generated assets has to wait for the sync tasks.
+// Gradle validates this and fails the build otherwise, and the lint model
+// task reads them too.
+tasks.configureEach { task ->
+    if (task.name.contains("Assets") || task.name.contains("Lint")) {
+        task.dependsOn(syncTvWeb, syncGuestAgent, syncHlsJs)
+    }
 }
 
 dependencies {
