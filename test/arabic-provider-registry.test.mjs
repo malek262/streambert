@@ -15,14 +15,11 @@ test("invalid revision and partial directories stay rejected after persistence",
 
 test("server listing and resolution refuse a URL without page authority", async () => {
   let requests = 0;
-  const layer = arabicSources.createLayer({
-    requirePageIssuer: {},
-    http: {
-      request: async () => { requests += 1; return { status: 200, headers: {}, body: "" }; },
-      getText: async () => { requests += 1; return ""; },
-      createCookieJar: () => new Map(),
-    },
-  });
+  const layer = arabicSources.createLayer({ http: {
+    request: async () => { requests += 1; return { status: 200, headers: {}, body: "" }; },
+    getText: async () => { requests += 1; return ""; },
+    createCookieJar: () => new Map(),
+  }, requirePageIssuer: {} });
   const page = { sourceId: "mycima", url: "https://mycima.test/watch/episode" };
   assert.deepEqual(await layer.listArabicServers(page), { ok: false, error: "Unknown watch page" });
   assert.deepEqual(await layer.resolveArabicServer({ ...page, serverId: "vidsharing" }), {

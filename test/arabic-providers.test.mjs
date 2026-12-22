@@ -92,6 +92,31 @@ test("a newer file is downloaded, stored and used", async () => {
   assert.equal(again.status().source, "remote");
 });
 
+test("a server rollback rejects both its data and its ETag", async () => {
+  const store = memoryStore();
+  const base = file("2026-12-22.1", { faselhd: { seeds: ["https://faselhd.pro"] } });
+  store.set("directory", JSON.stringify({
+    file: file("2026-12-23.1", { faselhd: { seeds: ["https://faselhd.new"] } }),
+    etag: '"new"', checkedAt: 900,
+  }));
+  let calls = 0;
+  const registry = createProviderRegistry({
+    store, builtIn: base, now: () => 1000,
+    request: async (_url, options) => {
+      calls += 1;
+      assert.equal(options.headers["If-None-Match"], '"new"');
+      return { status: 200, headers: { etag: '"old"' }, body: JSON.stringify(base) };
+    },
+  });
+  assert.deepEqual(registry.seedsFor("faselhd"), ["https://faselhd.new"]);
+  const result = await registry.refresh({ force: true });
+  assert.equal(result.older, true);
+  assert.equal(registry.status().version, "2026-12-23.1");
+  const saved = JSON.parse(store.get("directory"));
+  assert.equal(saved.etag, '"new"');
+  assert.equal(calls, 1);
+});
+
 test("an unchanged file answers 304 and keeps the current list", async () => {
   const store = memoryStore();
   let calls = 0;

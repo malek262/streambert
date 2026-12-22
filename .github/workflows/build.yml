@@ -22,6 +22,8 @@ jobs:
         run: npm run lint
       - name: Unit tests
         run: npm test
+      - name: Build the desktop renderer
+        run: npx vite build
       - name: Render discovery controls in Electron
         timeout-minutes: 3
         run: |
