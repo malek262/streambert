@@ -136,7 +136,7 @@ val syncHlsJs = tasks.register<Copy>("syncHlsJs") {
 // Gradle validates this and fails the build otherwise, and the lint model
 // task reads them too.
 tasks.configureEach {
-    if (name.contains("Assets") || name.contains("Lint")) {
+    if (name.contains("Assets", ignoreCase = true) || name.contains("lint", ignoreCase = true)) {
         dependsOn(syncTvWeb, syncGuestAgent, syncHlsJs)
     }
 }
