@@ -83,7 +83,11 @@ class MainActivity : AppCompatActivity() {
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            // The packaged app is served over https and the app's own player
+            // page and media proxy live on the loopback server, so the only
+            // cleartext frame the app embeds is its own. The network security
+            // config keeps cleartext limited to 127.0.0.1 and localhost.
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
             mediaPlaybackRequiresUserGesture = false
