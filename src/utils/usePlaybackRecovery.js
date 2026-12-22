@@ -126,6 +126,23 @@ export function usePlaybackRecovery({
     setM3u8Url(res.streamUrl);
   }, [resolvedPlayerUrlRef, setResolvedPlayerUrl, setM3u8Url, setResolveError, setWebviewLoading, streamHeadersRef]);
 
+  const refreshServerList = useCallback(async () => {
+    const selected = selectionRef.current;
+    if (!selected?.sourceId || !selected.pageUrl) return [];
+    try {
+      const result = await window.electron?.listArabicServers?.({
+        sourceId: selected.sourceId, url: selected.pageUrl,
+      });
+      if (!result?.ok || selectionRef.current !== selected) return [];
+      const active = result.servers?.find(item => item.label === selected.serverLabel);
+      const next = { ...selected, servers: result.servers || [], serverId: active?.id ?? null };
+      setSelection(next);
+      return next.servers;
+    } catch {
+      return [];
+    }
+  }, [setSelection]);
+
   const refreshSelectedServer = useCallback(async () => {
     const selected = selectionRef.current;
     if (!selected?.sourceId || !selected.pageUrl || selected.serverId == null) return false;
@@ -206,7 +223,7 @@ export function usePlaybackRecovery({
   const canPick = playing && selection?.sourceId === playerSource &&
     selection?.servers?.length > 1 && selection.pageUrl && resolvedPlayerUrl && !pendingPage.current && !resolveError;
   const serverPicker = canPick ? {
-    selection, progressKey, onReady: switchPlayer, onClose: () => setPickerOpen(false),
+    selection, progressKey, onReady: switchPlayer, onRefresh: refreshServerList, onClose: () => setPickerOpen(false),
     isCurrent: () => resolvedPlayerUrlRef.current === resolvedPlayerUrl,
   } : null;
   return { pickNonce, setPickNonce, openWebview, retryPlayback, setSelection, serverPicker,

@@ -21,6 +21,7 @@ export default function ArabicServerPicker({
   progressKey,
   isCurrent,
   onReady,
+  onRefresh,
   onClose,
 }) {
   const { t } = useTranslation();
@@ -42,12 +43,14 @@ export default function ArabicServerPicker({
     };
   }, []);
 
-  function finish(result, server) {
+  async function finish(result, server) {
     if (controller.current?.signal.aborted || !isCurrent()) return;
     setProbe(null);
     setPending(null);
     if (!result?.ok || !result.playerUrl) {
       setFailed(server);
+      const refreshed = await onRefresh?.();
+      if (refreshed?.length) setFailed({ ...server, missing: !refreshed.some(item => item.label === server.label) });
       return;
     }
     onReady(result);
@@ -119,7 +122,7 @@ export default function ArabicServerPicker({
 
         {failed ? (
           <div role="alert" className="arabic-picker__sub" style={{ padding: "8px 10px" }}>
-            {failed.label} · {t("sources.unavailable")}
+            {failed.missing ? t("sources.embedwave.noSources") : `${failed.label} · ${t("sources.unavailable")}`}
           </div>
         ) : null}
 

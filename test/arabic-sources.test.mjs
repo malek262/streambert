@@ -1348,6 +1348,16 @@ test("server page authorization rejects an arbitrary URL before any network requ
   assert.equal(http.calls.length, 0);
 });
 
+test("a server token that rotated is rejected, never replaced by the page's first server", async () => {
+  const base = "https://mycima.test";
+  const pageUrl = `${base}/watch/one`;
+  const http = stubHttp(url => url === pageUrl ? { body: `<li data-watch="${base}/?edn_player=A">A</li><li data-watch="${base}/?edn_player=B">B</li>` } : null);
+  const layer = fastLayer({ http });
+  const result = await layer.resolveArabicServer({ sourceId: "mycima", url: pageUrl, serverId: "missing-server" });
+  assert.equal(result.ok, false);
+  assert.equal(http.calls.length, 1);
+});
+
 test("oversized playlist segment failures retain HTTP status when deciding validity", async () => {
   const verify = status => {
     const http = stubHttp(url => {
