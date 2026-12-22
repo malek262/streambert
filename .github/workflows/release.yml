@@ -96,5 +96,4 @@ jobs:
           gh release create "v${VERSION}" \
             --title "Streambert ${VERSION}" \
             --notes "Linux (deb, AppImage, rpm, Arch) and Android TV / Google TV (signed APK), both built from the same version." \
-            --generate-notes \
             release/*
