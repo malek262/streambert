@@ -1,0 +1,9 @@
+{
+  "defaultPlatform": "androidtv",
+  "platforms": {
+    "androidtv": {
+      "appId": "streambert-vj19j5k0"
+    }
+  },
+  "metroPort": 8081
+}

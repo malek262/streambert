@@ -20,6 +20,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
+import com.streambert.tv.stringOr
+import com.streambert.tv.stringOrNull
 import org.json.JSONObject
 import java.net.InetAddress
 import java.util.UUID
@@ -118,7 +120,7 @@ class Bridge(private val activity: MainActivity, private val webView: WebView) {
                 }
 
                 "dns.lookup" -> {
-                    val host = params.optString("hostname", "")
+                    val host = params.stringOr("hostname")
                     val addresses = JSONArray()
                     try {
                         for (address in InetAddress.getAllByName(host)) {
@@ -134,9 +136,9 @@ class Bridge(private val activity: MainActivity, private val webView: WebView) {
                     ok(id, JSONObject().put("addresses", addresses))
                 }
 
-                "secure.get" -> ok(id, JSONObject().put("value", secure.get(params.optString("key", "")) ?: JSONObject.NULL))
+                "secure.get" -> ok(id, JSONObject().put("value", secure.get(params.stringOr("key")) ?: JSONObject.NULL))
                 "secure.set" -> {
-                    secure.set(params.optString("key", ""), params.optString("value", ""))
+                    secure.set(params.stringOr("key"), params.stringOr("value"))
                     ok(id, JSONObject().put("ok", true))
                 }
 
@@ -171,7 +173,7 @@ class Bridge(private val activity: MainActivity, private val webView: WebView) {
                     ok(id, JSONObject().put("ok", activity.showNotification(params)))
                 }
                 "intent.open" -> {
-                    ok(id, JSONObject().put("ok", openExternal(params.optString("url", ""))))
+                    ok(id, JSONObject().put("ok", openExternal(params.stringOr("url"))))
                 }
                 "display.zoom" -> {
                     val factor = params.optDouble("factor", 1.0).coerceIn(0.5, 3.0)
@@ -203,10 +205,10 @@ class Bridge(private val activity: MainActivity, private val webView: WebView) {
                         }
                     }
                     player.register(
-                        params.optString("token", ""),
+                        params.stringOr("token"),
                         PlayerServer.Session(
-                            referer = params.optString("referer", "").ifEmpty { null },
-                            userAgent = params.optString("userAgent", "").ifEmpty { null },
+                            referer = params.stringOrNull("referer"),
+                            userAgent = params.stringOrNull("userAgent"),
                             headers = map,
                             allowPrivate = params.optBoolean("allowPrivate", false),
                         ),
@@ -214,11 +216,11 @@ class Bridge(private val activity: MainActivity, private val webView: WebView) {
                     ok(id, JSONObject())
                 }
                 "player.session.release" -> {
-                    player.release(params.optString("token", ""))
+                    player.release(params.stringOr("token"))
                     ok(id, JSONObject())
                 }
                 "player.render.result", "player.rewrite.result" -> {
-                    val requestId = params.optString("requestId", "")
+                    val requestId = params.stringOr("requestId")
                     pending.remove(requestId)?.complete(params)
                     ok(id, JSONObject())
                 }

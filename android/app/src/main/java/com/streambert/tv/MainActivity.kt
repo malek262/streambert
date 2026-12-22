@@ -28,6 +28,8 @@ import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.streambert.tv.bridge.Bridge
+import com.streambert.tv.net.BlockList
+import com.streambert.tv.stringOr
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
@@ -140,6 +142,12 @@ class MainActivity : AppCompatActivity() {
                     // the network.
                     if (response == null && url.path?.startsWith("/assets/") == true) return emptyResponse()
                     return response
+                }
+                // The app's own page is never filtered: the desktop blocks ads
+                // in the player session only.
+                if (isGuestRequest(request) && BlockList.isBlocked(url.toString(), isTrailerGuest(request))) {
+                    bridge.countBlockedRequest()
+                    return emptyResponse()
                 }
                 // Guest documents: the providers that refuse to be framed are
                 // loaded with the framing headers removed, as on desktop.
@@ -255,6 +263,33 @@ class MainActivity : AppCompatActivity() {
         ByteArrayInputStream(ByteArray(0)),
     )
 
+    private fun headerOf(request: WebResourceRequest, name: String): String? =
+        request.requestHeaders.entries
+            .firstOrNull { it.key.equals(name, ignoreCase = true) }
+            ?.value
+
+    /**
+     * A request made by a guest frame. The app's own document is the only
+     * main frame, and its sub-resources carry the packaged origin as referrer;
+     * a guest document announces itself with Sec-Fetch-Dest: iframe.
+     */
+    private fun isGuestRequest(request: WebResourceRequest): Boolean {
+        if (request.isForMainFrame) return false
+        if (request.url.host == ASSET_HOST) return false
+        val dest = headerOf(request, "Sec-Fetch-Dest")?.lowercase()
+        if (dest == "iframe" || dest == "frame") return true
+        val referer = headerOf(request, "Referer") ?: return true
+        return !referer.startsWith(APP_ORIGIN)
+    }
+
+    /** The desktop's trailer session keeps a few YouTube assets open. */
+    private fun isTrailerGuest(request: WebResourceRequest): Boolean {
+        val hosts = listOfNotNull(request.url.host, runCatching { Uri.parse(headerOf(request, "Referer") ?: "").host }.getOrNull())
+        return hosts.any { host ->
+            host.endsWith("youtube.com") || host.endsWith("youtube-nocookie.com")
+        }
+    }
+
     // ── Lifecycle and input ──────────────────────────────────────────────────
 
     override fun onPause() {
@@ -319,8 +354,8 @@ class MainActivity : AppCompatActivity() {
         }
         val notification = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(params.optString("title", "Streambert"))
-            .setContentText(params.optString("body", ""))
+            .setContentTitle(params.stringOr("title", "Streambert"))
+            .setContentText(params.stringOr("body"))
             .setSilent(params.optBoolean("silent", false))
             .build()
         return try {

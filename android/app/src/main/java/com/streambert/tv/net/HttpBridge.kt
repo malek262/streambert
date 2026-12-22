@@ -5,6 +5,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import com.streambert.tv.stringOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -29,8 +30,8 @@ class HttpBridge {
         .build()
 
     fun request(params: JSONObject): JSONObject {
-        val url = params.optString("url")
-        val method = params.optString("method", "GET").uppercase()
+        val url = params.stringOrNull("url") ?: return failure("URL_REJECTED", "missing url")
+        val method = (params.stringOrNull("method") ?: "GET").uppercase()
         val followRedirects = params.optBoolean("followRedirects", false)
         val maxBytes = params.optLong("maxBytes", DEFAULT_MAX_BYTES).coerceIn(1024, HARD_MAX_BYTES)
         val timeoutMs = params.optLong("timeoutMs", 30000).coerceIn(1000, 120000)
@@ -45,20 +46,27 @@ class HttpBridge {
             val names = headers.keys()
             while (names.hasNext()) {
                 val name = names.next()
+                if (headers.isNull(name)) continue
                 val value = headers.opt(name)?.toString() ?: continue
                 if (name.equals("content-length", true)) continue
                 builder.header(name, value)
             }
         }
 
-        val bodyBase64 = params.optString("bodyBase64", "")
-        val body = if (bodyBase64.isEmpty()) {
+        // A JSON null is not an empty string: optString would turn it into the
+        // literal "null" and every body-less request would carry a body, which
+        // OkHttp refuses on GET.
+        val bodyBase64 = params.stringOrNull("bodyBase64")
+        val body = if (bodyBase64.isNullOrEmpty()) {
             null
         } else {
             android.util.Base64.decode(bodyBase64, android.util.Base64.DEFAULT)
                 .toRequestBody("application/octet-stream".toMediaTypeOrNull())
         }
-        builder.method(method, body)
+        // OkHttp rejects a body on GET/HEAD; node allows one, but nothing in
+        // the ported modules sends it.
+        val sendable = if (method == "GET" || method == "HEAD") null else body
+        builder.method(method, sendable)
 
         val active = (if (followRedirects) client else noRedirectClient)
             .newBuilder()

@@ -1,6 +1,8 @@
 package com.streambert.tv.data
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -23,7 +25,18 @@ class SecureStore(context: Context) {
         val existing = store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry
         if (existing != null) return existing.secretKey
         val generator = KeyGenerator.getInstance("AES", ANDROID_KEYSTORE)
-        generator.init(256)
+        // The Android Keystore refuses a bare init(256): the key needs its
+        // purposes, block mode and padding declared.
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
         return generator.generateKey()
     }
 

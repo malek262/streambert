@@ -4,6 +4,7 @@ import android.content.res.AssetManager
 import com.streambert.tv.net.UrlGuard
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.streambert.tv.stringOr
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -126,7 +127,7 @@ class PlayerServer(
             return
         }
         val answer = askShell("player.render", JSONObject().put("token", token))
-        val body = answer?.optString("body", "").orEmpty()
+        val body = answer?.stringOr("body").orEmpty()
         if (answer == null || answer.optInt("status", 0) != 200) {
             respond(out, 404, "Not Found", "text/plain", "player page unavailable".toByteArray())
             return
@@ -186,7 +187,7 @@ class PlayerServer(
                             .put("token", token)
                             .put("text", text)
                             .put("playlistUrl", response.request.url.toString()),
-                    )?.optString("text", text) ?: text
+                    )?.stringOr("text") ?: text
                     respond(
                         out,
                         response.code,
