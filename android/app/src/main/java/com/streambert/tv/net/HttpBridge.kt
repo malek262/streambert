@@ -100,7 +100,12 @@ class HttpBridge {
         for (index in 0 until headers.size) {
             val name = headers.name(index).lowercase()
             val existing = out.opt(name)
-            if (existing == null) {
+            if (name == "set-cookie") {
+                // node hands the cookie jar an array; joining them breaks it.
+                val list = out.optJSONArray(name) ?: JSONArray()
+                list.put(headers.value(index))
+                out.put(name, list)
+            } else if (existing == null) {
                 out.put(name, headers.value(index))
             } else {
                 out.put(name, "$existing, ${headers.value(index)}")

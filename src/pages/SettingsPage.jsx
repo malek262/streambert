@@ -803,6 +803,8 @@ function VersionSection() {
         </div>
       </div>
 
+      <DiagnosticsPanel />
+
       {/* Auto-check toggle */}
       <div
         style={{
@@ -4848,5 +4850,63 @@ export default function SettingsPage({
         </div>
       </div>
     </>
+  );
+}
+
+function DiagnosticsPanel() {
+  const [lines, setLines] = useState([]);
+
+  useEffect(() => {
+    let alive = true;
+    window.electron
+      ?.readLog?.(60)
+      .then((entries) => {
+        if (!alive || !Array.isArray(entries)) return;
+        const picked = entries
+          .map((line) => String(line))
+          .filter((line) => /error|failed|bridge|dead|unreachable/i.test(line))
+          .slice(-15);
+        setLines(picked);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (!lines.length) return null;
+
+  return (
+    <div style={{ marginTop: 24 }}>
+      <div
+        style={{
+          fontSize: 12,
+          letterSpacing: 1.5,
+          textTransform: "uppercase",
+          color: "var(--text3)",
+          marginBottom: 8,
+        }}
+      >
+        Recent errors
+      </div>
+      <pre
+        style={{
+          margin: 0,
+          padding: 12,
+          borderRadius: 8,
+          background: "var(--surface2)",
+          border: "1px solid var(--border)",
+          color: "var(--text2)",
+          fontSize: 11,
+          lineHeight: 1.5,
+          maxHeight: 220,
+          overflow: "auto",
+          whiteSpace: "pre-wrap",
+          wordBreak: "break-word",
+        }}
+      >
+        {lines.join("\n")}
+      </pre>
+    </div>
   );
 }

@@ -35,31 +35,34 @@ class GuestDocumentLoader {
         .build()
 
     fun intercept(request: WebResourceRequest): WebResourceResponse? {
-        if (!request.method.equals("GET", ignoreCase = true)) return null
-        val url = request.url ?: return null
-        if (url.scheme != "http" && url.scheme != "https") return null
-        if (UrlGuard.check(url.toString()) != null) return null
-        if (!looksLikeDocument(request)) return null
-
-        val builder = Request.Builder().url(url.toString())
-        for ((name, value) in request.requestHeaders) {
-            val lower = name.lowercase()
-            if (lower in SKIP_REQUEST_HEADERS) continue
-            builder.header(name, value)
-        }
-        // The desktop loads a provider in a top-level guest, so the provider
-        // sees a plain navigation. A framed request announces itself through
-        // Sec-Fetch-Dest and the referrer, and some providers refuse it.
-        for (name in FETCH_METADATA_HEADERS) builder.removeHeader(name)
-        builder.header("Sec-Fetch-Dest", "document")
-        builder.header("Sec-Fetch-Mode", "navigate")
-        builder.header("Sec-Fetch-Site", "none")
-        builder.header("Sec-Fetch-User", "?1")
-
         return try {
-            client.newCall(builder.build()).execute().use { response ->
-                toWebResponse(response)
+            val url = request.url ?: return null
+            if (!request.method.equals("GET", ignoreCase = true)) return null
+            if (url.scheme != "http" && url.scheme != "https") return null
+            if (UrlGuard.check(url.toString()) != null) return null
+            if (!looksLikeDocument(request)) return null
+
+            val builder = Request.Builder().url(url.toString())
+            for ((name, value) in request.requestHeaders) {
+                val lower = name.lowercase()
+                if (lower in SKIP_REQUEST_HEADERS) continue
+                builder.header(name, value)
             }
+            // The desktop loads a provider in a top-level guest, so the provider
+            // sees a plain navigation. A framed request announces itself through
+            // Sec-Fetch-Dest and the referrer, and some providers refuse it.
+            for (name in FETCH_METADATA_HEADERS) builder.removeHeader(name)
+            builder.header("Sec-Fetch-Dest", "document")
+            builder.header("Sec-Fetch-Mode", "navigate")
+            builder.header("Sec-Fetch-Site", "none")
+            builder.header("Sec-Fetch-User", "?1")
+
+            // The response has to stay open: the WebView reads the body after
+            // this call returns.
+            val response = client.newCall(builder.build()).execute()
+            val web = toWebResponse(response)
+            if (web == null) response.close()
+            web
         } catch (_: Exception) {
             // Falling back to the WebView's own loader keeps the failure
             // visible instead of turning it into a blank frame.

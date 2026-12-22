@@ -42,6 +42,7 @@ class Bridge(private val activity: MainActivity, private val webView: WebView) {
     private val logs = LogStore(activity)
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
     private val cursor = GuestCursor(activity, webView)
+    private val currentMethod = ThreadLocal<String>()
 
     val player = PlayerServer(activity.assets) { event, data -> askShell(event, data) }
 
@@ -86,6 +87,7 @@ class Bridge(private val activity: MainActivity, private val webView: WebView) {
     }
 
     private fun dispatch(method: String, params: JSONObject, id: String) {
+        currentMethod.set(method)
         try {
             when (method) {
                 "app.info" -> ok(id, info())
@@ -277,6 +279,17 @@ class Bridge(private val activity: MainActivity, private val webView: WebView) {
     }
 
     private fun fail(id: String, code: String, message: String) {
+        // The renderer only sees the resolver's own wording, so the native
+        // reason is written to the diagnostics log.
+        runCatching {
+            logs.write(
+                JSONArray().put(
+                    JSONObject()
+                        .put("level", "error")
+                        .put("message", "${currentMethod.get() ?: "?"} failed: $code - $message"),
+                ),
+            )
+        }
         deliver(
             JSONObject()
                 .put("v", PROTOCOL)

@@ -173,7 +173,13 @@ class ClientRequest extends EventEmitter {
       if (this._destroyed) return;
       const headers = {};
       for (const [key, value] of Object.entries(result?.headers || {})) {
-        headers[String(key).toLowerCase()] = Array.isArray(value) ? value.join(", ") : value;
+        const name = String(key).toLowerCase();
+        if (name === "set-cookie") {
+          // node gives the cookie jar an array here.
+          headers[name] = Array.isArray(value) ? value : [value];
+        } else {
+          headers[name] = Array.isArray(value) ? value.join(", ") : value;
+        }
       }
       const payload = result?.bodyBase64 ? Buffer.from(result.bodyBase64, "base64") : Buffer.alloc(0);
       const response = new IncomingMessage(result?.status || 0, result?.statusText || "", headers, payload);
