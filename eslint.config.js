@@ -7,11 +7,14 @@ export default [
   {
     ignores: [
       "dist/**",
+      "build/**",
       "node_modules/**",
       "release/**",
       "screenshots/**",
       "public/**",
       "src/ipc/arabicParsers.js",
+      // Vendored, minified third-party code.
+      "tv/vendor/**",
     ],
   },
   js.configs.recommended,
