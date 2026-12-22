@@ -81,7 +81,7 @@ export async function checkForUpdates(source = DEFAULT_UPDATE_SOURCE) {
     if (name.endsWith(".appimage")) assets.appimage = downloadUrl;
     else if (name.endsWith(".deb")) assets.deb = downloadUrl;
     else if (name.endsWith(".exe")) assets.exe = downloadUrl;
-    // An Arch package is *.pkg.tar.zst; ".pacman" is not a real extension.
+    // electron-builder names the Arch package *.pacman.
     else if (name.endsWith(".pacman") || name.endsWith(".pkg.tar.zst")) assets.pacman = downloadUrl;
     else if (name.endsWith(".rpm")) assets.rpm = downloadUrl;
     else if (name.endsWith(".dmg")) assets.dmg = downloadUrl;

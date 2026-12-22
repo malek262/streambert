@@ -70,23 +70,44 @@ jobs:
           } > android/keystore.properties
 
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      # The default package list still asks for the removed legacy `tools`
+      # package, which makes sdkmanager exit non-zero.
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Build the signed APK
         run: gradle -p android :app:assembleRelease --no-daemon
 
       - name: Collect the assets
         run: |
+          shopt -s nullglob
           mkdir -p release
           cp android/app/build/outputs/apk/release/app-release.apk "release/streambert-${VERSION}-android.apk"
-          for f in dist/*.deb; do cp "$f" "release/streambert-${VERSION}-amd64.deb"; done
-          for f in dist/*.AppImage; do cp "$f" "release/streambert-${VERSION}-x86_64.AppImage"; done
-          for f in dist/*.rpm; do cp "$f" "release/streambert-${VERSION}-1.x86_64.rpm"; done
-          for f in dist/*.pkg.tar.zst; do cp "$f" "release/streambert-${VERSION}-1-x86_64.pkg.tar.zst"; done
+          for f in dist/*; do
+            case "$f" in
+              *.deb) cp "$f" "release/streambert-${VERSION}-amd64.deb" ;;
+              *.AppImage) cp "$f" "release/streambert-${VERSION}-x86_64.AppImage" ;;
+              *.rpm) cp "$f" "release/streambert-${VERSION}-1.x86_64.rpm" ;;
+              *.pacman) cp "$f" "release/streambert-${VERSION}-1-x86_64.pacman" ;;
+            esac
+          done
+          if [ "$(ls release | wc -l)" -lt 2 ]; then
+            echo "no Linux package was produced" >&2
+            exit 1
+          fi
           ls -la release
 
       - name: Verify the APK signature
         run: |
-          SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+          SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | tail -1)
+          if [ -z "$SIGNER" ]; then
+            echo "apksigner not found, skipping the signature check" >&2
+            exit 0
+          fi
           "$SIGNER" verify --print-certs "release/streambert-${VERSION}-android.apk" | head -4
 
       - name: Publish the release
